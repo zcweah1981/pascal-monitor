@@ -1,0 +1,86 @@
+.content .setup,.content .imported{max-width:1240px}
+.setup{--tint:color-mix(in srgb,var(--accent) 6%,var(--bg))}
+.demoLabel{font-size:12px;background:var(--soft);border:1px solid var(--line);padding:5px 10px;border-radius:8px;color:var(--sub)}
+.scanSteps{display:flex;align-items:center;margin:26px 0 30px;gap:14px}
+.scanSteps>span{display:flex;align-items:center;gap:8px;font-size:13px;white-space:nowrap;color:var(--sub)}
+.scanSteps>span:not(:last-child){flex:1}
+.scanSteps>span:not(:last-child):after{content:'';flex:1;height:1px;background:var(--line);margin-left:6px}
+.scanSteps b{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--soft);border:1px solid var(--line)}
+.scanSteps .current{color:var(--accent);font-weight:650}
+.scanSteps .current b{color:var(--inv);background:var(--accent);border-color:transparent}
+.scanSteps .done{color:var(--good)}
+.scanSteps .done b{border:none;background:none;font-size:17px}
+.installGrid,.pickGrid,.diagramLayout{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,29%);gap:28px;align-items:start}
+.installGrid{grid-template-columns:minmax(0,1.5fr) minmax(260px,1fr);border:1px solid var(--line);border-radius:18px;overflow:hidden;align-items:stretch;gap:0;margin-top:16px}
+.installGrid>div:first-child{padding:clamp(18px,3cqw,42px)}
+.hostArt,.graph{background:radial-gradient(color-mix(in srgb,var(--sub) 18%,transparent) 1px,transparent 1px) 0 0 / 17px 17px,var(--soft);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:25px 14px}
+.network,.network>div{display:flex;gap:16px;align-items:center;color:var(--accent)}
+.network{flex-direction:column;gap:10px}
+.network>div svg,.network>svg:last-child{background:var(--bg);border:1px solid var(--line);border-radius:15px;width:58px;height:58px;padding:14px;box-shadow:0 5px 12px #213c7510}
+.network>div:nth-child(3){color:var(--good)}
+.network>svg:last-child{width:92px;background:var(--accent);color:var(--inv)}
+.terminal{border-radius:12px;background:#0e1c31;color:#f1f6ff;margin:20px 0;padding:10px 16px 20px;overflow-wrap:anywhere}
+.terminal code{display:block;font-size:13px;white-space:pre-wrap;margin-top:13px;color:#7ff1cd}
+.terminal small{color:#bac8da}
+.terminal button{font-size:12px}
+.permission,.device,.resourceGroup label,.endRow,.integrationLinks{display:flex;gap:12px;align-items:center}
+.permission{align-items:flex-start;margin-bottom:10px}
+.permission>svg,.scanLine>.good{color:var(--good);width:22px;height:22px}
+.permission p{font-size:13px;margin-top:4px}
+.integrationLinks,.endRow{justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.integrationLinks{font-size:13px;color:var(--sub)}
+.scanResult,.summaryBox{border:1px solid var(--line);border-radius:16px;padding:24px}
+.scanResult{max-width:730px;margin:28px auto}
+.scanResult h3,.summaryBox h3{margin:14px 0}
+.scanResult progress{accent-color:var(--accent);width:100%;height:8px}
+.scanLine,.pickItem,.tally{padding:14px 0;border-bottom:1px solid var(--line);font-size:13px}
+.resourceGroup{margin-top:16px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.resourceGroup>.between{background:var(--soft);padding:10px 14px}
+.resourceGroup input[type=checkbox]{width:16px;height:16px;padding:0;margin:0;accent-color:var(--accent);cursor:pointer;flex-shrink:0}
+.pickItem{display:flex;justify-content:space-between;gap:10px;margin:0 14px;align-items:center;padding:10px 0;flex-wrap:wrap}
+.pickItem:last-child{border:none}
+.pickItem select{font-size:12px;padding:6px 8px}
+.device{text-align:left}
+.device svg{color:var(--sub)}
+.device small{display:block}
+.summaryBox{position:sticky;top:18px;background:var(--bg);box-shadow:0 6px 22px #173c6d08;padding:20px}
+.summaryBox h3:first-child{margin-top:0}
+.summaryBox>button{width:100%;margin-top:10px}
+.figures{display:flex;gap:12px;justify-content:space-between;margin:18px 0 6px}
+.figures>div,.summaryBox p{color:var(--sub);font-size:12px}
+.figures b{display:block;color:var(--accent);font-size:24px}
+.summaryBox p.warn{color:var(--warn)}
+.imported .viewTabs{margin:12px 0 20px}
+.graph{border-radius:15px;border:1px solid var(--line);min-height:415px;gap:17px}
+.graphNode{flex-direction:column;gap:5px;background:var(--bg);border:1px solid var(--line);font-size:12px;padding:12px 8px;min-width:95px;box-shadow:0 3px 9px #102f5208}
+.graphNode svg{width:23px;height:23px;color:var(--accent)}
+.graphNode.marked{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+.chain{display:flex;align-items:center;gap:3px;justify-content:center;flex-wrap:wrap}
+.chain>svg{color:var(--sub)}
+@container content (max-width:980px){
+ .chain{flex-direction:column}.chain>svg{transform:rotate(90deg)}
+ .graphNode{min-width:150px}
+}
+@container content (max-width:740px){
+ .scanSteps{gap:3px;margin:18px 0}
+ .scanSteps>span{flex-direction:column;flex:1;gap:5px;font-size:11px}
+ .scanSteps>span:not(:last-child):after{display:none}
+ .installGrid,.pickGrid,.diagramLayout{grid-template-columns:1fr;gap:12px}
+ .installGrid .hostArt{display:none}
+ .summaryBox{position:static}
+ .pickGrid .summaryBox{position:sticky;bottom:0;padding:10px;z-index:1}
+ .pickGrid .summaryBox h3,.summaryBox .tally,.pickGrid .summaryBox p:not(.warn){display:none}
+ .figures{margin:0}
+ .figures b{display:inline;font-size:16px;margin-right:6px}
+ .pickGrid .summaryBox button{width:auto}
+ .scanResult{padding:16px}
+ .pickItem select{margin-left:28px}
+ .integrationLinks{justify-content:flex-start;gap:3px}
+ .diagramLayout .summaryBox{position:sticky;bottom:0;grid-row:2;padding:12px}
+ .diagramLayout .summaryBox h3,.diagramLayout .summaryBox p{margin:4px 0}
+ .diagramLayout .summaryBox .scanLine{padding:4px 0}
+}
+@container content (min-width:981px) and (max-width:1220px){.chain{flex-wrap:nowrap;gap:1px}.chain>svg{width:13px}.graphNode{min-width:0;padding:10px 5px;overflow-wrap:anywhere;flex:1}.graphNode small{font-size:11px}.graph>.graphNode{flex:0;min-width:100px}}
+.cloudHead{margin:22px 0 12px}.setup .scanResult{overflow-wrap:anywhere}.graphNode{max-width:148px}.pickGrid .summaryBox p.warn{margin:6px 0}.pickItem label{cursor:pointer}.scanResult input[type=range]{width:100%}
+.compactName{display:none}@container content (min-width:981px) and (max-width:1220px){.graphNode .fullName{display:none}.graphNode .compactName{display:block}.graphNode{padding-inline:2px}}
+@container content (min-width:981px) and (max-width:1220px){.chain{width:100%}.chain .graphNode{min-height:102px}.chain .compactName,.chain small{white-space:nowrap;font-size:11px}}

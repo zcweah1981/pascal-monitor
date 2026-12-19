@@ -1,0 +1,55 @@
+.app{--bar:56px;padding-top:var(--bar)}
+.app>.sidebar{top:var(--bar);padding-top:14px}
+.app dialog .sidebar{padding-top:64px}
+.app .content .summaryBox{top:calc(var(--bar) + 16px)}
+html{scroll-padding-top:64px}
+.globalBar{position:fixed;inset:0 0 auto;height:var(--bar);z-index:8;display:flex;align-items:center;background:#111d31;color:#f5f8ff;border-bottom:1px solid #ffffff18;gap:22px;padding:0 24px 0 20px;font-size:13px}
+.globalBar button{white-space:nowrap;font-size:13px;gap:7px}
+.globalBar .homeLink{width:164px;font-weight:700;font-size:17px;justify-content:flex-start;padding:0;letter-spacing:-.4px}
+.homeLink i,.profile b{display:grid;place-items:center;width:30px;height:30px;color:white}
+.homeLink i{font:italic 900 23px Arial;background:linear-gradient(145deg,#58a8ff,#2445ff);border-radius:10px 10px 10px 3px}
+.dark .homeLink i{background:linear-gradient(145deg,#29dbb2,#007e72)}
+.globalBar>button:hover,.barLinks button:hover,.barLinks .here,.findTrigger:hover{background:#ffffff12;color:#fff}
+.globalBar .drawerTrigger{display:none}
+.spaceName,.globalSearch,.barLinks{display:flex;align-items:center;gap:8px}
+.spaceName{padding-left:20px;border-left:1px solid #ffffff30;white-space:nowrap}
+.spaceName small{font-size:11px;color:#b6d6ff;background:#294065;padding:1px 6px;border-radius:5px}
+.globalSearch{position:relative;max-width:440px;flex:1;min-width:0;margin:0 auto;background:#ffffff09;border:1px solid #ffffff28;border-radius:7px;padding-right:9px}
+.globalSearch input:not([type=range]){background:transparent;border:none;padding:6px 0;flex:1;font-size:13px;outline:none}
+.globalSearch input::placeholder,.globalSearch kbd,.findTrigger{color:#b7c5db}
+.globalSearch:focus-within{border-color:#77afff}
+.globalSearch kbd{padding:0 5px;border:1px solid #ffffff33;border-radius:4px}
+.barLinks{gap:4px;margin-left:auto}
+.barLinks .profile{padding-right:0}
+.profile b{border-radius:50%;background:#405986;font-size:13px}
+.profile svg{width:13px}
+.alerts{position:relative;margin:0 8px}
+.alerts sup{position:absolute;right:0;top:0;background:#316fff;border-radius:12px;font-size:10px;padding:0 4px}
+.barPanel{position:absolute;top:calc(100% + 6px);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:9px;box-shadow:0 12px 40px #08172c29}
+.results{inset-inline:0;max-height:65vh;overflow:auto}
+.barPanel button{width:100%;justify-content:space-between;text-align:left;padding:10px}
+.profileMenu{right:15px;width:230px}
+.profileMenu>b,.profileMenu>small{display:block;padding:6px 10px}
+.billingSummary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:24px}
+.billingSummary h2,.billingSummary h3{margin-top:7px}
+.cloudPage .scroll,.cloudPage h3{margin-top:16px}
+.cloudPage .invite{margin:20px 0}
+.cloudPage .invite input{width:min(100%,320px)}
+.cloudPage .scroll td button{color:var(--accent)}
+@media(max-width:1000px){.spaceName{display:none}.globalBar{gap:10px;padding-inline:12px}}
+@media(max-width:760px){
+ .globalBar .drawerTrigger{display:flex}
+ .globalBar{gap:5px;padding-inline:7px}
+ .globalBar .homeLink{width:32px}
+ .homeLink span,.globalSearch input,.globalSearch kbd,.profile svg,.barLinks button:not(.alerts) svg{display:none}
+ .globalSearch{margin:0 0 0 auto;max-width:34px;padding:0;border:0;background:none}
+ .globalSearch.searching{position:fixed;inset:7px 10px auto;max-width:none;background:#233551;z-index:2;padding:3px 8px}
+ .globalSearch.searching input{display:block}
+ .barLinks{margin:0;gap:0}
+ .alerts{margin:0 2px}
+ .barLinks button{padding-inline:6px}
+ .app .content .summaryBox{top:auto}
+ .cloudPage .scroll table{min-width:580px}
+ .billingSummary{padding:16px;gap:16px}
+}
+@media(max-width:360px){.barLinks .alerts{display:none}}
