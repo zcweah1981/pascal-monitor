@@ -16,6 +16,7 @@
 
 ## 入口
 
+- [新会话先读 · 产品、原型与开发交接](docs/HANDOFF.md)
 - [产品与阶段计划](PLAN.md)
 - [项目约定](AGENTS.md)
 - [设计验收](design-qa.md)
