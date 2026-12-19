@@ -3,8 +3,15 @@ dist/
 Pascal-Monitor.html
 .env
 .env.*
+*.env
 !.env.example
+.tools/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
 *.log
 *.pem
 *.key
 .DS_Store
+output/playwright/

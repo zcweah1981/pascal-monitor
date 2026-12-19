@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "host": "orion-01",
+  "collectedAt": "2026-01-01T00:00:00Z",
+  "docker": "ok",
+  "proxy": "ok",
+  "services": [
+    {"name":"caddy-edge","instance":"c1","networks":["pine-net","whale-net"],"state":"running"},
+    {"name":"pine-web","instance":"c2","project":"pine","service":"web","slot":1,"networks":["pine-net"],"state":"running"},
+    {"name":"pine-postgres","instance":"c3","project":"pine","service":"postgres","slot":1,"networks":["pine-net"],"state":"running","database":true},
+    {"name":"whale-api","instance":"c4","project":"whale","service":"api","slot":1,"networks":["whale-net"],"state":"running"},
+    {"name":"pine-stage","instance":"c5","project":"pine","service":"stage","slot":1,"state":"stopped","test":true},
+    {"name":"migrate-once","instance":"c6","state":"exited","oneOff":true},
+    {"name":"worker-07","instance":"c7","state":"running"}
+  ],
+  "routes": [
+    {"domain":"pine.example","proxy":"caddy-edge","upstream":"web","network":"pine-net","certificate":true},
+    {"domain":"whale.example","proxy":"caddy-edge","upstream":"api","network":"whale-net"}
+  ]
+}

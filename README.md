@@ -1,28 +1,47 @@
 # Pascal Monitor
 
-面向个人开发者与小工作室的监控工作台。该目录是独立项目根目录，具有独立的 Git、npm 锁文件、测试和构建流程。开发仅在此目录进行。
+面向个人开发者、OPC 和小型工作室的轻量监控平台。目标是让用户安装一次 Agent，确认发现结果后，按项目查看依赖，按资源反查影响。
 
-当前阶段为 React + Vite 交互原型，所有主机、发现、账单和账号操作均为模拟，不使用生产凭据。演示状态按浏览器来源保存。
+当前有两条独立运行的路径。**浏览器是交互原型**，使用模拟数据，**Go 命令是本地发现预览**，从脱敏 JSON 计算候选和关系。两者尚未连接。没有在线采集、监控入库、真实告警、支付或账户系统。
 
-## 开发
+## 交互原型
 
-使用 Node.js 22 或 24 与 npm。首次运行 npm ci 安装依赖。
+使用 Node.js 22 或 24 与 npm，在仓库根目录执行。首次检出运行 `npm ci`，已有本项目服务时直接打开页面。
 
-| 命令 | 作用 |
+```powershell
+npm run dev
+```
+
+[今日简报](http://127.0.0.1:5206/) · [安装与集成](http://127.0.0.1:5206/?view=install) · [资源总表](http://127.0.0.1:5206/?view=assets) · [费用中心](http://127.0.0.1:5206/?view=cloud) · [用户管理](http://127.0.0.1:5206/?view=users)
+
+选择“模拟连接并扫描”体验接入。演示导入记录按浏览器来源保留。页面命令是示例，请勿用于安装。
+
+```powershell
+npm run offline
+npm test
+```
+
+`npm run offline` 先运行 `npm run build`，再生成根目录单文件 `Pascal-Monitor.html`。只验证静态托管时可运行 `npm run build` 和 `npm run test:sites`。`npm test` 也只跑托管测试，需要已构建的 `dist/`。
+
+## 发现预览
+
+使用 Go 1.23 或更高版本，仅依赖标准库。以下为 PowerShell 命令，若 Go 未在 PATH 中，可用本机 Go 可执行文件路径代替 `go`。
+
+```powershell
+go test ./...
+go vet ./...
+Get-Content -Raw -Encoding utf8 internal/discovery/testdata/orion.json | go run ./cmd/discovery-preview
+```
+
+[Orion-01 样本](internal/discovery/testdata/orion.json) 应得到 13 项候选、10 项推荐和 8 条关系。共享主机和代理各计一次。命令只读标准输入，不扫描本机、不连接 Docker、不创建监控。详见 [快照与归类规则](docs/discovery.md)。
+
+## 仓库导航
+
+| 入口 | 用途 |
 | --- | --- |
-| npm run dev | 仅本机预览，默认 http://127.0.0.1:5206 |
-| npm run offline | 构建 dist 和独立的 Pascal-Monitor.html |
-| npm test | 构建后验证静态资源和路由 |
-
-## 入口
-
-- [新会话先读 · 产品、原型与开发交接](docs/HANDOFF.md)
-- [产品与阶段计划](PLAN.md)
-- [项目约定](AGENTS.md)
-- [设计验收](design-qa.md)
-- [工作台与导航](src/Console.jsx)
-- [全局栏、账单和成员](src/Shell.jsx)
-- [自动发现原型](src/Discovery.jsx)
-- [示例数据](src/data.js)
-
-运行后使用 /?view=install 体验首次接入，/?view=assets 查看资源分类，/?view=cloud 查看费用，/?view=users 管理成员。qa 保存各版设计验收截图。worker 为静态托管入口，实际监控后端与采集 Agent 尚待开发。
+| [开发交接](docs/HANDOFF.md) · [产品计划](PLAN.md) · [开发规范](AGENTS.md) | 接手顺序、里程碑和验收边界 |
+| [浏览器入口](src/main.jsx) · [工作台](src/prototype/Console.jsx) · [发现向导](src/prototype/Discovery.jsx) | 原型交互、导航与状态 |
+| [全局栏](src/prototype/Shell.jsx) · [示例数据](src/prototype/data.js) · [图表](src/prototype/Charts.jsx) | 账号、订阅与场景演练 |
+| [设计验收](docs/design/design-qa.md) · [对照页](http://127.0.0.1:5206/docs/design/review.html) | 历史截图与明暗主题比对，对照页加 `?night` 查看深色 |
+| [预览命令](cmd/discovery-preview/main.go) · [发现核心](internal/discovery/) | 输入输出、协议、归类及 Go 测试 |
+| [构建工具](scripts/) · [静态 Worker](worker/index.js) · [托管测试](tests/sites-worker.test.mjs) | Sites 静态包与离线文件 |

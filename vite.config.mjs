@@ -9,8 +9,12 @@ export default defineConfig({
     include: ["react", "react-dom/client"],
   },
   server: {
-    host: "0.0.0.0",
+    host: "127.0.0.1",
     allowedHosts: ["terminal.local"],
+    fs: {
+      deny: [".env", ".env.*", "*.env", "*.{crt,pem,key,db,sqlite}", "**/.git/**", "**/.tools/**"],
+    },
+    watch: { ignored: ["**/.tools/**"] },
     warmup: {
       clientFiles: ["./src/main.jsx"],
     },
