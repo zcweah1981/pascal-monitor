@@ -18,6 +18,7 @@ import {
   ArrowsClockwise,
 } from '@phosphor-icons/react'
 import { candidates, groups, names, projectId, confirmRows } from './workspace.js'
+import { Spark } from './Charts'
 import './discovery.css'
 
 const symbols = { 域名: Globe, 'TLS 证书': LockKey, Docker: Cube, VPS: HardDrives, 网站: Pulse, 数据库: Database }
@@ -40,7 +41,7 @@ function Chip({ r }) {
     </span>
   )
 }
-export function Setup({ rows, denied, commit, show, go, role, projects, open, allowExtra }) {
+export function Setup({ rows, denied, commit, show, views, go, role, projects, open, allowExtra }) {
   const [step, set] = useState(0),
     [mode, switchMode] = useState(0),
     [limited, limit] = useState(false),
@@ -65,6 +66,7 @@ export function Setup({ rows, denied, commit, show, go, role, projects, open, al
   const all = confirmRows(rows, selected, role)
   const [result, finish] = useState('')
   const permissionChanged = rows.length > 0 && (denied !== limited || (!limited && rows.some((r) => r.limited)))
+  const activeProject = projects.find((p) => p.id === result)
   const [error, fail] = useState('')
   function confirm() {
     const resolved = all.map((r) =>
@@ -455,40 +457,45 @@ export function Setup({ rows, denied, commit, show, go, role, projects, open, al
           <p className="good">
             Orion-01 · 已登记 {rows.length} 项资源，归入 {groups(rows).length} 个项目。
           </p>
-          <div className="endRow">
-            <button onClick={() => next(0)}>返回安装</button>
-            <button onClick={() => go('assets')}>资源中心</button>
-            <button onClick={() => go('projects')}>查看全部项目</button>
-          </div>
-          {result ? (
-            <>
+          {activeProject ? (
+            <div className="imported">
               <div className="between">
-                <select aria-label="已接入项目" value={result} onChange={(e) => finish(e.target.value)}>
-                  {projects
-                    .filter((p) => p.agent)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
+                <div className="row">
+                  <select aria-label="已接入项目" value={result} onChange={(e) => finish(e.target.value)}>
+                    {projects.filter((p) => p.agent).map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}</option>
                     ))}
-                </select>
-                <button onClick={() => show(result)}>
-                  查看项目拓扑
-                  <ArrowRight />
+                  </select>
+                  <small>{activeProject.nodes.length} 项资源 · 模拟数据</small>
+                </div>
+                <button onClick={() => show(result, 'notices')}>
+                  配置通知 <ArrowRight />
                 </button>
               </div>
-              <AgentMap project={projects.find((p) => p.id === result)} open={open} />
-            </>
+              <div className="viewTabs" aria-label="项目视图">
+                {Object.entries(views).map(([key, [title]]) => (
+                  <button key={key} aria-current={key === 'map' ? 'page' : undefined} onClick={() => show(result, key)}>
+                    {title}
+                  </button>
+                ))}
+              </div>
+              <AgentMap key={result} project={activeProject} open={open} onList={() => show(result, 'list')} />
+            </div>
           ) : (
             <p>已接入主机，等待首次采样。可返回安装补扫。</p>
           )}
+          <div className="endRow">
+            <button onClick={() => next(0)}>返回安装</button>
+            <button onClick={() => go('assets')}>资源中心</button>
+            <button className="primary" onClick={() => go('projects')}>查看全部项目</button>
+          </div>
         </>
       )}
     </main>
   )
 }
 
-export function AgentMap({ project, selected, choose, open }) {
+export function AgentMap({ project, selected, choose, open, onList }) {
   const [focus, pick] = useState(null)
   const list = project.nodes
   const r = list.find((n) => n.key === (selected ?? focus)) || list.find((n) => n.cat === '网站') || list[0]
@@ -540,16 +547,18 @@ export function AgentMap({ project, selected, choose, open }) {
             {node(host)}
           </>
         )}
-        {routes.map((chain) => (
-          <div className="chain" key={chain.map((n) => n.id).join('/')}>
-            {chain.map((n, i) => (
-              <React.Fragment key={n.id}>
-                {i > 0 && <ArrowRight />}
-                {node(n)}
-              </React.Fragment>
-            ))}
-          </div>
-        ))}
+        <div className="graphPaths">
+          {routes.map((chain) => (
+            <div className="chain" key={chain.map((n) => n.id).join('/')}>
+              {chain.map((n, i) => (
+                <React.Fragment key={n.id}>
+                  {i > 0 && <ArrowRight />}
+                  {node(n)}
+                </React.Fragment>
+              ))}
+            </div>
+          ))}
+        </div>
         <small>箭头仅表示有证据的依赖，其他资源单独列出。</small>
       </div>
       <div className="summaryBox">
@@ -558,10 +567,13 @@ export function AgentMap({ project, selected, choose, open }) {
         <b className={r.status}>{r.value}</b>
         <p>{r.proof}</p>
         <div className="scanLine">归属 · {r.projectIds.map((id) => names.find((_, g) => projectId(g) === id)).join('、')}</div>
-        {r.fields.探测周期 && <div className="scanLine">每 {r.fields.探测周期} 探测</div>}
-        <button className="border" onClick={() => open(r, project.id)}>
-          完整资源详情
-        </button>
+        {r.fields.探测周期 && <div className="scanLine">每 {r.fields.探测周期}探测</div>}
+        {r.metric.length > 0 && <Spark v={r.metric[0][1]} />}
+        {onList ? (
+          <button className="border" onClick={onList}>查看明细表</button>
+        ) : (
+          <button className="border" onClick={() => open(r, project.id)}>完整资源详情</button>
+        )}
       </div>
     </div>
   )

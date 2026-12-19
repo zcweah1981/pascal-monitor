@@ -29,8 +29,29 @@ async (base) => {
     await click(name)
   }
   const result = []
+  const checkHeader = async (dark) => {
+    const issues = await page.evaluate(async (dark) => {
+      const bar = document.querySelector('.globalBar')
+      const logo = bar.querySelector('img')
+      await logo.decode()
+      const style = getComputedStyle(bar)
+      const rect = bar.getBoundingClientRect()
+      const sidebar = document.querySelector('.app > .sidebar')
+      const faults = []
+      if (style.position !== 'fixed' || rect.top || rect.width !== document.documentElement.clientWidth)
+        faults.push('顶栏未独立通栏')
+      if (innerWidth > 760 && sidebar?.getBoundingClientRect().top !== rect.bottom) faults.push('侧栏与顶栏错位')
+      if (innerWidth <= 760 && !document.querySelector('dialog .sidebar')) faults.push('窄屏缺少导航抽屉')
+      if (style.backgroundColor !== (dark ? 'rgb(17, 30, 37)' : 'rgb(255, 255, 255)')) faults.push('顶栏未跟随主题')
+      if (bar.querySelector('.profile').getBoundingClientRect().right > innerWidth) faults.push('账号菜单溢出')
+      return faults
+    }, dark)
+    check(!issues.length, issues.join(','))
+    return page.locator('.homeLink img').getAttribute('src')
+  }
   try {
     await go('brief&empty=1')
+    const lightLogo = await checkHeader(false)
     await contains('main', '还没有项目')
     await click('查看示例项目')
     await contains('.heading', '5 个项目 · 40 个资源')
@@ -68,7 +89,17 @@ async (base) => {
     await click('确认并生成拓扑')
     await contains('main.setup > p.good', '10 项资源，归入 2 个项目')
     await contains('.graph', '待验证')
-    await click('查看项目拓扑')
+    await contains('.imported', '7 项资源')
+    check((await page.locator('.imported .viewTabs button').count()) === 5, '初始化后项目视图缺失')
+    check(!(await page.locator('.summaryBox .spark').count()), '未采样就显示趋势')
+    await click('切换深色')
+    check((await checkHeader(true)) !== lightLogo, '主题标志未切换')
+    await click('切换浅色')
+    await page.getByLabel('已接入项目').selectOption('whale')
+    await contains('.imported', '5 项资源')
+    await contains('.summaryBox', 'whale.example')
+    await page.getByLabel('已接入项目').selectOption('pine')
+    await click('拓扑图')
     check((await page.locator('.graphNode').count()) === 7, '共享主机、代理应各出现一次')
     await click('概览')
     check(!(await text('main')).includes('已验证'), '导入后不应直接判为健康')
@@ -195,6 +226,7 @@ async (base) => {
     ]) {
       await page.setViewportSize({ width, height })
       await go('map&project=pine')
+      await checkHeader(true)
       for (const title of ['概览', '拓扑图', '明细表', '性能', '回放']) {
         await page.locator('.viewTabs').getByRole('button', { name: title }).click()
         check(

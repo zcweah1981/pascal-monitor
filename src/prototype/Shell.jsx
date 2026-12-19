@@ -12,6 +12,8 @@ import {
   CheckCircle,
 } from '@phosphor-icons/react'
 import './shell.css'
+import lightMark from './pascal-light.svg?inline'
+import darkMark from './pascal-dark.svg?inline'
 
 import { roles, permissions } from './workspace.js'
 import { useTable } from './Table.jsx'
@@ -47,7 +49,11 @@ export function useAccount() {
   return { role, setRole, keep, setKeep, ...permissions(role), cycle, setCycle, team, setTeam, log, record }
 }
 
-export function TopBar({ page, go, account, menu, options, risk }) {
+export function TopBar({ page, go, account, menu, options, risk, dark, switchMode }) {
+  const mark = dark ? darkMark : lightMark
+  useEffect(() => {
+    document.querySelector('link[rel="icon"]').href = mark
+  }, [mark])
   const [panel, open] = useState(''),
     [term, search] = useState('')
   const bar = useRef(),
@@ -108,7 +114,7 @@ export function TopBar({ page, go, account, menu, options, risk }) {
         </button>
       )}
       <button className="homeLink" aria-label="Pascal Monitor" onClick={() => visit(workspace ? 'brief' : 'platform')}>
-        <i>P</i>
+        <img src={mark} width="36" height="36" alt="" />
         <span>Pascal Monitor</span>
       </button>
       {workspace && (
@@ -198,6 +204,9 @@ export function TopBar({ page, go, account, menu, options, risk }) {
               {role === t && <CheckCircle />}
             </button>
           ))}
+          {!workspace && (
+            <button onClick={switchMode}>{dark ? '切换浅色' : '切换深色'}</button>
+          )}
           {!workspace && (
             <button onClick={() => visit('platform')}>
               <ShieldCheck />

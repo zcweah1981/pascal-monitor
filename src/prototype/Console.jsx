@@ -226,8 +226,8 @@ export function App() {
     seek(clock(p.time))
     go(dest, { pid: p.id, resource: Object.hasOwn(views, dest) ? p.nodes[index ?? p.focus]?.key : null })
   }
-  function show(id) {
-    if (id) project(id, 'map')
+  function show(id, view = 'map') {
+    if (id) project(id, view)
     else table('VPS')
   }
   const [origin, setOrigin] = use(null)
@@ -1142,6 +1142,7 @@ export function App() {
             denied,
             commit,
             show,
+            views,
             go,
             role: account.role,
             projects: all,
@@ -1193,7 +1194,7 @@ export function App() {
   }
   return (
     <div className={'app ' + themes[+dark] + (account.workspace ? '' : ' platformOnly')}>
-      <TopBar {...{ page, go, account, menu, options, risk: risk.length }} />
+      <TopBar {...{ page, go, account, menu, options, risk: risk.length, dark, switchMode }} />
       {account.workspace && (
         <>
           {floating && <button aria-label="收起侧栏" className="railShade" onClick={() => floatMenu(false)} />}

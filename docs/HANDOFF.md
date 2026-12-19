@@ -59,7 +59,7 @@ npm run dev
 
 ![归类与选择](design/qa/pick.png)
 
-[确认后的拓扑图](design/qa/result.png) · [深色拓扑图](design/qa/orion-dark.png)
+[独立顶栏浅色拓扑](design/qa/setup-light.png) · [独立顶栏深色拓扑](design/qa/setup-dark.png) · [移动端拓扑](design/qa/setup-mobile.png)。截图已触发模拟首次采样。顶部与侧栏同步使用蓝白或墨绿主题，标志随主题切换。
 
 ## 4. 代码地图与缺口
 

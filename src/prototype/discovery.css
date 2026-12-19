@@ -84,3 +84,43 @@
 .cloudHead{margin:22px 0 12px}.setup .scanResult{overflow-wrap:anywhere}.graphNode{max-width:148px}.pickGrid .summaryBox p.warn{margin:6px 0}.pickItem label{cursor:pointer}.scanResult input[type=range]{width:100%}
 .compactName{display:none}@container content (min-width:981px) and (max-width:1220px){.graphNode .fullName{display:none}.graphNode .compactName{display:block}.graphNode{padding-inline:2px}}
 @container content (min-width:981px) and (max-width:1220px){.chain{width:100%}.chain .graphNode{min-height:102px}.chain .compactName,.chain small{white-space:nowrap;font-size:11px}}
+/* Keep unconnected nodes beside the chain without inventing a dependency. */
+.graphPaths {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.graphPaths .chain { min-width: 0 }
+.graphPaths .graphNode { min-height: 96px }
+.diagramLayout .summaryBox .spark { margin-top: 10px; width: 76px; height: 30px }
+.setup .endRow>button:first-child:not(:last-child) { margin-right: auto; color: var(--sub) }
+.setup:has(.imported) { padding-bottom: 24px }
+.imported .graph { min-height: clamp(345px, calc(100vh - 465px), 415px) }
+.dark .terminal { background: var(--soft); color: var(--ink); border: 1px solid var(--line) }
+.dark .terminal code { color: var(--accent) }
+.dark .terminal small { color: var(--sub) }
+@container content (min-width:981px) and (max-width:1220px){
+ .graphPaths { gap: 12px }
+ .graphPaths .chain { width: auto; flex: 1 1 auto }
+ .graphPaths .chain:has(> :only-child) { flex: 0 1 96px }
+ .graphPaths .chain .graphNode { min-width: 80px }
+}
+@container content (max-width:980px){
+ .graphPaths { flex-direction: column }
+}
+@container content (max-width:740px){
+ .imported>.between { gap: 4px }
+ .imported>.between button { padding-inline: 0 }
+ .imported .viewTabs { margin: 8px 0 14px }
+ .setup .endRow { gap: 4px }
+ .setup .endRow button { padding-inline: 9px }
+ .diagramLayout .summaryBox { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px }
+ .diagramLayout .summaryBox>small,.diagramLayout .summaryBox p,.diagramLayout .summaryBox .scanLine { grid-column: 1 / -1 }
+ .diagramLayout .summaryBox .spark { display: none }
+ .diagramLayout .summaryBox button { grid-column: 1 / -1; margin-top: 4px; padding-block: 7px }
+ .diagramLayout .summaryBox h3 { overflow-wrap: anywhere }
+ .diagramLayout .summaryBox b { font-size: 12px }
+}
