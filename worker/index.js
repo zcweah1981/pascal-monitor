@@ -3,7 +3,8 @@ export default {
     const response = await env.ASSETS.fetch(request);
     const acceptsHtml = request.headers.get("accept")?.includes("text/html");
 
-    if (response.status !== 404 || !acceptsHtml || !["GET", "HEAD"].includes(request.method)) {
+    const path = new URL(request.url).pathname;
+    if (path === "/api" || path.startsWith("/api/") || response.status !== 404 || !acceptsHtml || !["GET", "HEAD"].includes(request.method)) {
       return response;
     }
 

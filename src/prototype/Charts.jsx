@@ -1,6 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react'
-import * as ec from 'echarts'
+import * as ec from 'echarts/core'
+import {LineChart,ScatterChart} from 'echarts/charts'
+import {GridComponent,TooltipComponent} from 'echarts/components'
+import {CanvasRenderer} from 'echarts/renderers'
 import {clock,hh} from './data'
+ec.use([LineChart,ScatterChart,GridComponent,TooltipComponent,CanvasRenderer])
 export function Plot({make,className='',tap}){
 const ref=useRef()
 useEffect(()=>{

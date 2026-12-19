@@ -2,7 +2,7 @@
 
 面向个人开发者、OPC 和小型工作室的轻量监控平台。目标是让用户安装一次 Agent，确认发现结果后，按项目查看依赖，按资源反查影响。
 
-当前有两条独立运行的路径。**浏览器是交互原型**，使用模拟数据，**Go 命令是本地发现预览**，从脱敏 JSON 计算候选和关系。两者尚未连接。没有在线采集、监控入库、真实告警、支付或账户系统。
+当前有两条独立运行的路径。**浏览器是交互原型**，使用模拟数据，**Go 命令是本地发现预览**，从脱敏 JSON 计算候选和关系。原型使用 Go 生成的脱敏预览文件，浏览器运行时不连接 Go 服务。没有在线采集、监控入库、真实告警、支付或账户系统。
 
 ## 交互原型
 
@@ -14,14 +14,14 @@ npm run dev
 
 [今日简报](http://127.0.0.1:5206/) · [安装与集成](http://127.0.0.1:5206/?view=install) · [资源总表](http://127.0.0.1:5206/?view=assets) · [费用中心](http://127.0.0.1:5206/?view=cloud) · [用户管理](http://127.0.0.1:5206/?view=users)
 
-选择“模拟连接并扫描”体验接入。演示导入记录按浏览器来源保留。页面命令是示例，请勿用于安装。
+选择“模拟连接并扫描”体验接入。[首次接入视图](http://127.0.0.1:5206/?empty=1) 可隐藏内置示例，保留本机导入记录。导入后先显示待验证，打开“模拟场景”选择“模拟首次采样”查看读数。页面命令是示例，请勿用于安装。
 
 ```powershell
 npm run offline
 npm test
 ```
 
-`npm run offline` 先运行 `npm run build`，再生成根目录单文件 `Pascal-Monitor.html`。只验证静态托管时可运行 `npm run build` 和 `npm run test:sites`。`npm test` 也只跑托管测试，需要已构建的 `dist/`。
+`npm run offline` 先运行 `npm run build`，再生成根目录单文件 `Pascal-Monitor.html`。只验证静态托管时可运行 `npm run build` 和 `npm run test:sites`。`npm test` 运行托管和工作空间测试，需要已构建的 `dist/`。`npm run test:workspace` 可单独运行模型测试。
 
 ## 发现预览
 
@@ -35,11 +35,32 @@ Get-Content -Raw -Encoding utf8 internal/discovery/testdata/orion.json | go run 
 
 [Orion-01 样本](internal/discovery/testdata/orion.json) 应得到 13 项候选、10 项推荐和 8 条关系。共享主机和代理各计一次。命令只读标准输入，不扫描本机、不连接 Docker、不创建监控。详见 [快照与归类规则](docs/discovery.md)。
 
+修改 Go 归类算法或脱敏输入后，用 `node scripts/sync-discovery.mjs` 更新原型样本。运行 `npm run check:discovery` 对照正常及未授权预览，两条命令都需要 PATH 中的 Go。
+
+## 浏览器回归
+
+确认本项目开发服务正在 127.0.0.1:5206 运行，使用已有 Chrome 与 Playwright CLI。在仓库根目录执行以下 PowerShell 命令。CLI 仅用于本地验证，无需在前端添加运行依赖。
+
+```powershell
+New-Item -ItemType Directory -Path output/playwright -Force | Out-Null
+Push-Location output/playwright
+try {
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check open http://127.0.0.1:5206/ --browser=chrome
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
+} finally {
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check close
+  Pop-Location
+}
+```
+
+[回归脚本](tests/prototype.browser.js) 在独立浏览器上下文中执行，成功时输出六组通过的场景。检查结果中不能有 `### Error`。测试不会连接真实主机、投递通知或扣费。
+
 ## 仓库导航
 
 | 入口 | 用途 |
 | --- | --- |
 | [开发交接](docs/HANDOFF.md) · [产品计划](PLAN.md) · [开发规范](AGENTS.md) | 接手顺序、里程碑和验收边界 |
+| [工作空间模型](docs/workspace.md) · [模型实现](src/prototype/workspace.js) | 项目、资源、关系、权限和监控状态 |
 | [浏览器入口](src/main.jsx) · [工作台](src/prototype/Console.jsx) · [发现向导](src/prototype/Discovery.jsx) | 原型交互、导航与状态 |
 | [全局栏](src/prototype/Shell.jsx) · [示例数据](src/prototype/data.js) · [图表](src/prototype/Charts.jsx) | 账号、订阅与场景演练 |
 | [设计验收](docs/design/design-qa.md) · [对照页](http://127.0.0.1:5206/docs/design/review.html) | 历史截图与明暗主题比对，对照页加 `?night` 查看深色 |

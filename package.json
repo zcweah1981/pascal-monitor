@@ -8,7 +8,9 @@
     "build": "vite build && node scripts/prepare-sites-build.mjs",
     "preview": "vite preview",
     "test:sites": "node --test tests/sites-worker.test.mjs",
-    "test": "npm run test:sites",
+    "test": "node --test tests/*.test.mjs",
+    "test:workspace": "node --test tests/workspace.test.mjs",
+    "check:discovery": "node scripts/sync-discovery.mjs --check",
     "offline": "npm run build && node scripts/offline.mjs"
   },
   "dependencies": {

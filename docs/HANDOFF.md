@@ -1,6 +1,6 @@
 # Pascal Monitor 开发交接
 
-> **接手结论**　M0 交互原型和 M1 第一项已可分别运行。Go 命令能对脱敏快照做确定性归类，尚未连接浏览器或真实主机。下一步是经授权的 Linux 只读采集验证。
+> **接手结论**　M0 交互原型和 M1 第一项已可分别运行。原型使用 Go 生成的两份脱敏预览，统一项目、资源与监控状态。浏览器没有实时后端或真实主机连接。下一步是经授权的 Linux 只读采集验证。
 
 项目独立维护，仓库为 [zcweah1981/pascal-monitor](https://github.com/zcweah1981/pascal-monitor)。交互原型保留在 `src/prototype/`，本地发现规则见 [快照说明](discovery.md)。请先核对 [项目规范](../AGENTS.md) 和工作区状态，不读取或提交本地部署环境文件。本文不提供生产访问授权。
 
@@ -29,7 +29,7 @@ git remote
 npm run dev
 ```
 
-入口为 [本机工作台](http://127.0.0.1:5206/)。在另一个终端运行 `npm run offline` 后运行 `npm test`，生成的 `Pascal-Monitor.html` 可离线打开。离线文件和 dist 均为构建产物。四项测试覆盖托管资源、路由回退、错误处理和打包文件。它们没有验证 Agent、支付、租户隔离或真实告警。
+入口为 [本机工作台](http://127.0.0.1:5206/)。在另一个终端运行 `npm run offline` 后运行 `npm test`，生成的 `Pascal-Monitor.html` 可离线打开。离线文件和 dist 均为构建产物。测试覆盖静态托管和工作空间模型，另有独立的 [浏览器回归](../README.md#浏览器回归)。它们没有验证 Agent、支付、租户隔离或真实告警。
 
 | 操作入口 | 核对内容 |
 | --- | --- |
@@ -37,7 +37,7 @@ npm run dev
 | [项目](http://127.0.0.1:5206/?view=projects) | 从左侧二级菜单进入具体项目。在概览、拓扑图、明细表、性能、回放间切换，点击节点查看证据。 |
 | [资源](http://127.0.0.1:5206/?view=assets) | 独立进入 VPS、Docker、网站、域名、TLS 证书、DNS、数据库、Worker、云平台、备份、SEO。检查分类计数、筛选、排序和详情。 |
 | [安装与集成](http://127.0.0.1:5206/?view=install) | 依次体验正常连接、连接超时、容器权限不足。页面中的命令为占位示例，不可用于生产。 |
-| [费用中心](http://127.0.0.1:5206/?view=cloud) / [用户管理](http://127.0.0.1:5206/?view=users) | 展开账单、模拟取消续费与降级、邀请成员。右上角头像可切换所有者、只读成员、平台管理员。 |
+| [费用中心](http://127.0.0.1:5206/?view=cloud) / [用户管理](http://127.0.0.1:5206/?view=users) | 展开账单、模拟取消续费、选择优先主机、核对降级和恢复清单、邀请成员。右上角头像可切换所有者、管理员、只读成员、平台管理员。 |
 | 左侧事件、AI 助手、通知设置 | 查看事件证据、切换 AI 客户端、预览通知。没有实际模型调用、MCP 连接或消息投递。 |
 
 **界面基准**　顶部全局栏放工作空间、全局搜索（快捷键 /）、费用、用户、消息和账号。左栏只放监控导航和工具，项目与资源均可展开，正文不再重复整排分类。右侧为工作区。桌面完整侧栏、平板图标栏、手机抽屉，浅色和深色共用同一信息结构。拓扑和回放属于项目内部视图。
@@ -48,14 +48,14 @@ npm run dev
 
 ## 3. 接手时先走一遍的验收场景
 
-在全新浏览器上下文中打开安装页。演示结果保存在当前来源的 localStorage，键为 `pascal-demo-orion-v1`。同一端口可能沿用迁移前的演示数据。切换端口、主机名或打开离线文件可能得到独立状态。账号与订阅演练只在当前页面会话中保留。
+在全新浏览器上下文中打开安装页。演示结果保存在当前来源的 localStorage，键为 `pascal-demo-orion-v1`。同一端口可能沿用迁移前的演示数据。切换端口、主机名或打开离线文件可能得到独立状态。角色、订阅阶段及优先主机保存在当前标签页的 sessionStorage。成员、模拟通知与对话不跨刷新保存。访问 [首次接入](http://127.0.0.1:5206/?empty=1) 隐藏内置项目，不清空已导入的资源。
 
 1. 选择 Linux、Docker 或 Docker Compose，点“模拟连接并扫描”。正常场景显示 Orion-01 共 13 项候选。
 2. 推荐勾选 10 项。共享主机与代理 2 项、松果文档 5 项、蓝鲸相册 3 项。默认排除已停止的 pine-stage、已退出的 migrate-once 和归属未知的 worker-07。
-3. 点击全选，未归类项应阻止确认。把 worker-07 指定给蓝鲸相册后可继续。再恢复推荐选择，检查预览和实际导入一致。
-4. 确认后应新增 2 个项目、10 个唯一资源。默认简报变为 7 个项目、50 项资源。两个项目均能看到共享主机和代理。复扫只剩 3 项待确认，已导入项不重复。
-5. 用独立演示上下文测试权限不足。容器与数据库应显示未授权，先导入可见项再补扫。连接超时应能重新配对。取消向导不应创建新资源。
-6. 用内置 Hermes 中文站演示双线路和证书风险，再看星桥商城的数据库连接预警。拾光周报、山海图库、北辰笔记用来对比任务、额度及备份场景。这些是设计样例，不能据此判断真实服务状态或扩张首版范围。
+3. 点击全选，批量选择可监控项，停止和一次性任务仍需单独勾选。未归类项应阻止确认。把 worker-07 指定给蓝鲸相册后可继续。再恢复推荐选择，检查预览和实际导入一致。
+4. 确认后应新增 2 个项目、10 个唯一资源。核对待验证状态和空趋势，选择模拟场景中的“模拟首次采样”后才应出现读数。默认简报变为 7 个项目、50 项资源。两个项目均能看到共享主机和代理。复扫只剩 3 项待确认，已导入项不重复。
+5. 用独立演示上下文测试权限不足。容器与数据库应显示未授权，6 项可见资源中仅推荐主机，另外 5 项暂不推断项目。先登记主机，再正常补扫 9 项。连接超时应能重新配对。取消向导不应创建新资源。
+6. 用内置 Hermes 中文站演示双线路和证书风险，再看星桥商城的数据库连接预警。拾光周报、山海图库、北辰笔记用来对比心跳、图片回源及备份场景。这些是设计样例，不能据此判断真实服务状态或扩张首版范围。
 
 ![归类与选择](design/qa/pick.png)
 
@@ -65,14 +65,17 @@ npm run dev
 
 | 文件 | 接手要点 |
 | --- | --- |
-| [main.jsx](../src/main.jsx) → [Console.jsx](../src/prototype/Console.jsx) | 当前实际入口，包含导航、页面状态、项目和资源联动。内置项目与导入项目目前走两套渲染逻辑。 |
-| [Discovery.jsx](../src/prototype/Discovery.jsx) | Setup 负责五步接入，Imported 负责导入后的视图。inventory 和 paths 是固定数组，扫描进度由定时器驱动，复扫依赖示例 ID。 |
+| [main.jsx](../src/main.jsx) → [Console.jsx](../src/prototype/Console.jsx) | 当前实际入口，包含导航、页面状态、项目和资源联动。所有项目使用同一工作空间与五视图，拓扑按已有证据展示线路或节点链。 |
+| [Discovery.jsx](../src/prototype/Discovery.jsx) | Setup 负责五步接入，AgentMap 按预览关系渲染，进度仍为模拟。 |
+| [WorkspacePages.jsx](../src/prototype/WorkspacePages.jsx) / [ProjectTools.jsx](../src/prototype/ProjectTools.jsx) | 简报、项目列表和事件复用项目摘要。AI 问答与通知预览按当前项目展示。 |
+| [Table.jsx](../src/prototype/Table.jsx) | 项目明细、资源、成员和账单共用的排序、分页与窄屏控件。 |
+| [工作空间](../src/prototype/workspace.js) / [说明](workspace.md) | 两种来源统一按资源键去重，项目成员关系、状态和套餐暂停集中计算。复扫读取 Go 脱敏预览，保留已确认归属。 |
 | [Shell.jsx](../src/prototype/Shell.jsx) | TopBar、useAccount、CloudPage。角色和订阅是前端状态，界面禁用操作不能代替服务端鉴权。 |
 | [data.js](../src/prototype/data.js) / [Charts.jsx](../src/prototype/Charts.jsx) | 项目示例、场景推演、ECharts 图形和模拟时间序列。正式模式不得用示例填补缺失数据。 |
 | [monitor.css](../src/prototype/monitor.css) / [discovery.css](../src/prototype/discovery.css) / [shell.css](../src/prototype/shell.css) | 通用主题和响应式容器、发现向导、顶部栏与 Cloud 工作区。 |
 | [worker/index.js](../worker/index.js) / [打包脚本](../scripts/prepare-sites-build.mjs) / [测试](../tests/sites-worker.test.mjs) | 静态站点托管和测试。当前没有实际的监控服务端、采集器、数据库、调度器、支付或身份系统。 |
 
-浏览器原型使用 React 19、JavaScript/JSX、Vite、ECharts、Phosphor。Go [预览命令](../cmd/discovery-preview/main.go) 调用 [发现包](../internal/discovery/)，不依赖原型数据。TypeScript 迁移尚未开始。建议先统一两类项目的数据接口，让演示和真实数据通过显式模式隔离。真实模式空数据、离线、未授权和采集中要有独立状态。
+浏览器原型使用 React 19、JavaScript/JSX、Vite、ECharts、Phosphor。Go [预览命令](../cmd/discovery-preview/main.go) 调用 [发现包](../internal/discovery/)，不依赖原型数据。TypeScript 迁移尚未开始。正式入口须与原型分离，使用相同的领域语义并重新验证服务端授权。真实模式空数据、离线、未授权和采集中要有独立状态。
 
 ## 5. M1 首个可交付功能
 

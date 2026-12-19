@@ -103,12 +103,10 @@ func Classify(s Snapshot) (Preview, error) {
 			c.Evidence = "compose:" + v.Project + "/" + v.Service
 			c.Confidence = "high"
 			c.Recommended = c.Excluded == ""
-			if c.Recommended {
-				host.Projects = append(host.Projects, v.Project)
-			}
 		}
 		services[v.Name] = c
 	}
+	proxyTargets := map[string][]string{}
 	for _, r := range s.Routes {
 		site := Candidate{
 			Key: s.Host + "/site/" + r.Domain, Kind: "site", Name: r.Domain,
@@ -122,7 +120,7 @@ func Classify(s Snapshot) (Preview, error) {
 			site.Confidence = "high"
 			site.Excluded = cmp.Or(c.Excluded, services[target.Name].Excluded)
 			site.Recommended = site.Excluded == ""
-			c.Projects = append(c.Projects, target.Project)
+			proxyTargets[proxy.Name] = append(proxyTargets[proxy.Name], target.Project)
 			c.Evidence = "proxy-routes"
 			c.Confidence = "high"
 			c.Recommended = c.Recommended || site.Recommended
@@ -140,10 +138,21 @@ func Classify(s Snapshot) (Preview, error) {
 			p.Edges = append(p.Edges, Edge{dns.Key, tls.Key, "tls-domain"}, Edge{tls.Key, site.Key, "tls-site"})
 		}
 	}
-	p.Candidates = append(p.Candidates, host)
 	for _, c := range services {
+		targets := proxyTargets[c.Name]
+		slices.Sort(targets)
+		targets = slices.Compact(targets)
+		// A proxy proven to serve several projects is shared infrastructure.
+		// Its deployment stack remains in the key, not a new customer project.
+		if len(targets) > 1 {
+			c.Projects = targets
+		} else {
+			c.Projects = append(c.Projects, targets...)
+		}
+		host.Projects = append(host.Projects, c.Projects...)
 		p.Candidates = append(p.Candidates, *c)
 	}
+	p.Candidates = append(p.Candidates, host)
 	for i := range p.Candidates {
 		c := &p.Candidates[i]
 		slices.Sort(c.Projects)

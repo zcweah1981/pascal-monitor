@@ -53,3 +53,16 @@ html{scroll-padding-top:64px}
  .billingSummary{padding:16px;gap:16px}
 }
 @media(max-width:360px){.barLinks .alerts{display:none}}
+
+/* Reuse the workspace palette for checks without a current reading. */
+.app.platformOnly{padding-left:0}
+.pending,.paused{color:var(--sub)}
+.denied{color:var(--warn)}
+.compactSort{display:none}
+@container content (max-width:760px){
+ .compactSort{display:flex}
+ .projectBar>.between,.cloudPage>.between,.content .heading{flex-wrap:wrap;gap:8px}
+ .projectBar .row,.cloudPage>.between .row,.content .heading .row{flex-wrap:wrap;max-width:100%}
+ .projectBar .identity strong{overflow-wrap:anywhere}
+ .cloudPage .invite{flex-wrap:wrap}
+}

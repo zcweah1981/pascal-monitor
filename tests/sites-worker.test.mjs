@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 import worker from "../worker/index.js";
 
@@ -44,6 +44,7 @@ test("falls back to index.html for an unknown app route", async () => {
 test("does not turn missing API or write requests into the app shell", async () => {
   for (const request of [
     new Request("https://example.test/api/missing", { headers: { accept: "application/json" } }),
+    new Request("https://example.test/api/missing", { headers: { accept: "text/html" } }),
     new Request("https://example.test/flow", { method: "POST", headers: { accept: "text/html" } }),
   ]) {
     let calls = 0;
@@ -62,7 +63,12 @@ test("does not turn missing API or write requests into the app shell", async () 
 });
 
 test("emits the files required by Sites packaging", async () => {
-  await access(new URL("../dist/client/index.html", import.meta.url));
+  const client = new URL("../dist/client/", import.meta.url);
+  const html = await readFile(new URL("index.html", client), "utf8");
+  const assets = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+)"/g)].map((match) => match[1]);
+  assert.ok(assets.some((file) => file.endsWith(".js")));
+  assert.ok(assets.some((file) => file.endsWith(".css")));
+  for (const file of assets) await access(new URL(file, client));
   await access(new URL("../dist/server/index.js", import.meta.url));
   await access(new URL("../dist/.openai/hosting.json", import.meta.url));
 });

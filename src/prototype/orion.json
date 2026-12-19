@@ -1,0 +1,288 @@
+{
+  "normal": {
+    "version": 1,
+    "host": "orion-01",
+    "collectedAt": "2026-01-01T00:00:00Z",
+    "docker": "ok",
+    "proxy": "ok",
+    "candidates": [
+      {
+        "key": "orion-01/certificate/pine.example",
+        "kind": "certificate",
+        "name": "pine.example",
+        "projects": [
+          "pine"
+        ],
+        "evidence": "tls+route:caddy-edge/pine-net/web",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/compose/pine/postgres/1",
+        "kind": "database",
+        "name": "pine-postgres",
+        "instance": "c3",
+        "projects": [
+          "pine"
+        ],
+        "evidence": "compose:pine/postgres",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/compose/pine/stage/1",
+        "kind": "container",
+        "name": "pine-stage",
+        "instance": "c5",
+        "projects": [
+          "pine"
+        ],
+        "evidence": "compose:pine/stage",
+        "confidence": "high",
+        "recommended": false,
+        "excluded": "test"
+      },
+      {
+        "key": "orion-01/compose/pine/web/1",
+        "kind": "container",
+        "name": "pine-web",
+        "instance": "c2",
+        "projects": [
+          "pine"
+        ],
+        "evidence": "compose:pine/web",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/compose/whale/api/1",
+        "kind": "container",
+        "name": "whale-api",
+        "instance": "c4",
+        "projects": [
+          "whale"
+        ],
+        "evidence": "compose:whale/api",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/domain/pine.example",
+        "kind": "domain",
+        "name": "pine.example",
+        "projects": [
+          "pine"
+        ],
+        "evidence": "route:caddy-edge/pine-net/web",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/domain/whale.example",
+        "kind": "domain",
+        "name": "whale.example",
+        "projects": [
+          "whale"
+        ],
+        "evidence": "route:caddy-edge/whale-net/api",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/host",
+        "kind": "host",
+        "name": "orion-01",
+        "projects": [
+          "pine",
+          "whale"
+        ],
+        "evidence": "host",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/instance/c1",
+        "kind": "container",
+        "name": "caddy-edge",
+        "instance": "c1",
+        "projects": [
+          "pine",
+          "whale"
+        ],
+        "evidence": "proxy-routes",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/instance/c6",
+        "kind": "container",
+        "name": "migrate-once",
+        "instance": "c6",
+        "projects": [],
+        "evidence": "no-compose-labels",
+        "confidence": "low",
+        "recommended": false,
+        "excluded": "one-off"
+      },
+      {
+        "key": "orion-01/instance/c7",
+        "kind": "container",
+        "name": "worker-07",
+        "instance": "c7",
+        "projects": [],
+        "evidence": "no-compose-labels",
+        "confidence": "low",
+        "recommended": false
+      },
+      {
+        "key": "orion-01/site/pine.example",
+        "kind": "site",
+        "name": "pine.example",
+        "projects": [
+          "pine"
+        ],
+        "evidence": "route:caddy-edge/pine-net/web",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/site/whale.example",
+        "kind": "site",
+        "name": "whale.example",
+        "projects": [
+          "whale"
+        ],
+        "evidence": "route:caddy-edge/whale-net/api",
+        "confidence": "high",
+        "recommended": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "orion-01/certificate/pine.example",
+        "to": "orion-01/site/pine.example",
+        "evidence": "tls-site"
+      },
+      {
+        "from": "orion-01/domain/pine.example",
+        "to": "orion-01/certificate/pine.example",
+        "evidence": "tls-domain"
+      },
+      {
+        "from": "orion-01/domain/pine.example",
+        "to": "orion-01/site/pine.example",
+        "evidence": "route-domain"
+      },
+      {
+        "from": "orion-01/domain/whale.example",
+        "to": "orion-01/site/whale.example",
+        "evidence": "route-domain"
+      },
+      {
+        "from": "orion-01/instance/c1",
+        "to": "orion-01/compose/pine/web/1",
+        "evidence": "route:caddy-edge/pine-net/web"
+      },
+      {
+        "from": "orion-01/instance/c1",
+        "to": "orion-01/compose/whale/api/1",
+        "evidence": "route:caddy-edge/whale-net/api"
+      },
+      {
+        "from": "orion-01/site/pine.example",
+        "to": "orion-01/instance/c1",
+        "evidence": "route:caddy-edge/pine-net/web"
+      },
+      {
+        "from": "orion-01/site/whale.example",
+        "to": "orion-01/instance/c1",
+        "evidence": "route:caddy-edge/whale-net/api"
+      }
+    ]
+  },
+  "limited": {
+    "version": 1,
+    "host": "orion-01",
+    "collectedAt": "2026-01-01T00:00:00Z",
+    "docker": "denied",
+    "proxy": "ok",
+    "candidates": [
+      {
+        "key": "orion-01/certificate/pine.example",
+        "kind": "certificate",
+        "name": "pine.example",
+        "projects": [],
+        "evidence": "tls+route-unresolved",
+        "confidence": "low",
+        "recommended": false
+      },
+      {
+        "key": "orion-01/domain/pine.example",
+        "kind": "domain",
+        "name": "pine.example",
+        "projects": [],
+        "evidence": "route-unresolved",
+        "confidence": "low",
+        "recommended": false
+      },
+      {
+        "key": "orion-01/domain/whale.example",
+        "kind": "domain",
+        "name": "whale.example",
+        "projects": [],
+        "evidence": "route-unresolved",
+        "confidence": "low",
+        "recommended": false
+      },
+      {
+        "key": "orion-01/host",
+        "kind": "host",
+        "name": "orion-01",
+        "projects": [],
+        "evidence": "host",
+        "confidence": "high",
+        "recommended": true
+      },
+      {
+        "key": "orion-01/site/pine.example",
+        "kind": "site",
+        "name": "pine.example",
+        "projects": [],
+        "evidence": "route-unresolved",
+        "confidence": "low",
+        "recommended": false
+      },
+      {
+        "key": "orion-01/site/whale.example",
+        "kind": "site",
+        "name": "whale.example",
+        "projects": [],
+        "evidence": "route-unresolved",
+        "confidence": "low",
+        "recommended": false
+      }
+    ],
+    "edges": [
+      {
+        "from": "orion-01/certificate/pine.example",
+        "to": "orion-01/site/pine.example",
+        "evidence": "tls-site"
+      },
+      {
+        "from": "orion-01/domain/pine.example",
+        "to": "orion-01/certificate/pine.example",
+        "evidence": "tls-domain"
+      },
+      {
+        "from": "orion-01/domain/pine.example",
+        "to": "orion-01/site/pine.example",
+        "evidence": "route-domain"
+      },
+      {
+        "from": "orion-01/domain/whale.example",
+        "to": "orion-01/site/whale.example",
+        "evidence": "route-domain"
+      }
+    ]
+  }
+}

@@ -105,6 +105,25 @@ func TestExcludeNonProduction(t *testing.T) {
 	}
 }
 
+func TestOwnershipIndependentOfSelection(t *testing.T) {
+	s := orion(t)
+	s.Services[0].Project, s.Services[0].Service, s.Services[0].Slot = "infra", "caddy", 1
+	for i := range s.Services {
+		if s.Services[i].Project == "pine" {
+			s.Services[i].State = "stopped"
+		}
+	}
+	p := preview(t, s)
+	for _, c := range []Candidate{find(t, p, "host", s.Host), find(t, p, "container", "caddy-edge")} {
+		if !slices.Equal(c.Projects, []string{"pine", "whale"}) {
+			t.Fatal(c)
+		}
+	}
+	if find(t, p, "container", "pine-web").Recommended {
+		t.Fatal("stopped service recommended")
+	}
+}
+
 func TestRescanAndReplacement(t *testing.T) {
 	s := orion(t)
 	p := preview(t, s)
