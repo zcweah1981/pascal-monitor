@@ -36,6 +36,9 @@ var nginxBlock = regexp.MustCompile(`^\s*server\s*\{\s*listen\s+443\s+ssl\s*;\s*
 var comment = regexp.MustCompile(`(?m)#[^\n]*`)
 
 func parseRoutes(cfg Config, data []byte) ([]discovery.Route, error) {
+	if cfg.Format == "caddy" && cfg.Network == "" {
+		return caddySites(cfg.Proxy, data)
+	}
 	pattern := caddyBlock
 	if cfg.Format == "nginx" {
 		pattern = nginxBlock

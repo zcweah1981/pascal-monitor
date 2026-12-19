@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Host, Socket                 string
 	Format, File, Proxy, Network string
+	DockerListFD, ConfigFD       int
 }
 
 type reader func(string) ([]byte, error)
@@ -22,13 +23,24 @@ func (c Config) Valid() bool {
 	if !discovery.ValidIdentifier(c.Host) || c.Socket != "" && !filepath.IsAbs(c.Socket) {
 		return false
 	}
-	if c.Format == "" && c.File == "" && c.Proxy == "" && c.Network == "" {
-		return true
+	for _, fd := range []int{c.DockerListFD, c.ConfigFD} {
+		if fd != 0 && fd < 3 {
+			return false
+		}
 	}
-	if (c.Format != "nginx" && c.Format != "caddy") || !filepath.IsAbs(c.File) {
+	if c.DockerListFD != 0 && (c.Socket != "" || c.DockerListFD == c.ConfigFD) {
 		return false
 	}
-	return discovery.ValidIdentifier(c.Proxy) && discovery.ValidIdentifier(c.Network)
+	if c.ConfigFD != 0 && c.File != "" {
+		return false
+	}
+	if c.Format == "" && c.File == "" && c.ConfigFD == 0 && c.Proxy == "" && c.Network == "" {
+		return true
+	}
+	if (c.Format != "nginx" && c.Format != "caddy") || c.ConfigFD == 0 && !filepath.IsAbs(c.File) {
+		return false
+	}
+	return discovery.ValidIdentifier(c.Proxy) && (discovery.ValidIdentifier(c.Network) || c.Format == "caddy" && c.Network == "")
 }
 
 func base(host string) discovery.Snapshot {
@@ -41,7 +53,31 @@ func base(host string) discovery.Snapshot {
 
 // Discover requires a validated configuration. Errors never contain source paths or payloads.
 func Discover(cfg Config) (discovery.Snapshot, []string) {
-	return discover(cfg, containerList, proxyFile)
+	docker, proxy := containerList, proxyFile
+	if cfg.DockerListFD != 0 {
+		docker = inherited(cfg.DockerListFD, 4<<20)
+	}
+	if cfg.ConfigFD != 0 {
+		proxy = inherited(cfg.ConfigFD, 1<<20)
+	}
+	return discover(cfg, docker, proxy)
+}
+
+// A local launcher can hand down bounded regular files without granting
+// the agent access to the Docker control socket or a configuration directory.
+func inherited(fd int, limit int64) reader {
+	return func(string) ([]byte, error) {
+		f := os.NewFile(uintptr(fd), "inherited")
+		if f == nil {
+			return nil, invalid
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() {
+			return nil, invalid
+		}
+		return bounded(f, limit)
+	}
 }
 
 func discover(cfg Config, docker, proxy reader) (discovery.Snapshot, []string) {
@@ -58,7 +94,7 @@ func discover(cfg Config, docker, proxy reader) (discovery.Snapshot, []string) {
 		issues = append(issues, module+":unavailable")
 		return "unchecked"
 	}
-	if cfg.Socket != "" {
+	if cfg.Socket != "" || cfg.DockerListFD != 0 {
 		data, err := docker(cfg.Socket)
 		if err == nil {
 			s.Services, err = parseContainers(data)
@@ -72,7 +108,10 @@ func discover(cfg Config, docker, proxy reader) (discovery.Snapshot, []string) {
 			s.Services = []discovery.Service{}
 		}
 	}
-	if cfg.File != "" {
+	if cfg.File != "" || cfg.ConfigFD != 0 {
+		if cfg.Format == "caddy" && cfg.Network == "" {
+			s.Version = 2
+		}
 		data, err := proxy(cfg.File)
 		if err == nil {
 			s.Routes, err = parseRoutes(cfg, data)

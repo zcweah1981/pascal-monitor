@@ -32,13 +32,21 @@ type Service struct {
 	OneOff   bool     `json:"oneOff,omitempty"`
 }
 
-// Route describes one HTTPS root per domain. Certificate requires separate TLS evidence.
+// V1 names a single service and network. V2 records literal upstreams per
+// domain without inferring which shared network carried the traffic.
 type Route struct {
-	Domain      string `json:"domain"`
-	Proxy       string `json:"proxy"`
-	Upstream    string `json:"upstream"`
-	Network     string `json:"network"`
-	Certificate bool   `json:"certificate,omitempty"`
+	Domain      string    `json:"domain"`
+	Proxy       string    `json:"proxy"`
+	Upstream    string    `json:"upstream,omitempty"`
+	Network     string    `json:"network,omitempty"`
+	Bindings    []Binding `json:"bindings,omitempty"`
+	Certificate bool      `json:"certificate,omitempty"`
+}
+
+type Binding struct {
+	Upstream    string `json:"upstream,omitempty"`
+	Conditional bool   `json:"conditional,omitempty"`
+	Unresolved  string `json:"unresolved,omitempty"`
 }
 
 var invalid = errors.New("无效的发现快照，请检查版本、字段和模块状态")
@@ -59,6 +67,8 @@ var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 // ValidIdentifier applies the same v1 grammar before a collector opens a source.
 func ValidIdentifier(value string) bool { return identifier.MatchString(value) }
 
+func ValidDomain(value string) bool { return len(value) <= 253 && domain.MatchString(value) }
+
 var domain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func moduleValid(status string, count int) bool {
@@ -74,7 +84,7 @@ func (s Snapshot) Validate() error {
 }
 
 func (s Snapshot) valid() bool {
-	if s.Version != 1 || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
+	if (s.Version != 1 && s.Version != 2) || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
 		!moduleValid(s.Docker, len(s.Services)) || !moduleValid(s.Proxy, len(s.Routes)) {
 		return false
 	}
@@ -103,11 +113,35 @@ func (s Snapshot) valid() bool {
 	}
 	seen := map[string]bool{}
 	for _, r := range s.Routes {
-		if seen[r.Domain] || len(r.Domain) > 253 || !domain.MatchString(r.Domain) || !identifier.MatchString(r.Proxy) ||
-			!identifier.MatchString(r.Upstream) || !identifier.MatchString(r.Network) {
+		if seen[r.Domain] || !ValidDomain(r.Domain) || !identifier.MatchString(r.Proxy) {
 			return false
 		}
 		seen[r.Domain] = true
+		if s.Version == 1 {
+			if r.Bindings != nil || !identifier.MatchString(r.Upstream) || !identifier.MatchString(r.Network) {
+				return false
+			}
+			continue
+		}
+		if r.Network != "" || r.Upstream != "" || len(r.Bindings) == 0 {
+			return false
+		}
+		defaultSeen := false
+		for _, b := range r.Bindings {
+			if b.Unresolved != "" {
+				if b.Upstream != "" || (b.Unresolved != "external" && b.Unresolved != "unix" && b.Unresolved != "redirect") {
+					return false
+				}
+			} else if !identifier.MatchString(b.Upstream) {
+				return false
+			}
+			if !b.Conditional {
+				if defaultSeen {
+					return false
+				}
+				defaultSeen = true
+			}
+		}
 	}
 	return true
 }

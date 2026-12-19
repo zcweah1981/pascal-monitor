@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -55,24 +56,51 @@ func (v Service) exclusion() string {
 	}
 }
 
-// Match the exact upstream service on a network shared with this proxy.
-// Several matching slots are ambiguous even if they share a project.
-func (r Route) match(services []Service) (Service, Service, bool) {
+// A name collision across shared networks is ambiguous. A single container
+// sharing multiple networks remains one target, with every network in evidence.
+func (r Route) match(b Binding, services []Service) (Service, Service, string, bool) {
+	if b.Unresolved != "" {
+		return Service{}, Service{}, "", false
+	}
 	var proxy, target Service
-	count := 0
 	for _, v := range services {
-		if !slices.Contains(v.Networks, r.Network) {
-			continue
-		}
 		if v.Name == r.Proxy {
 			proxy = v
-		}
-		if v.Service == r.Upstream {
-			target = v
-			count++
+			break
 		}
 	}
-	return proxy, target, count == 1 && proxy.Name != "" && proxy.Name != target.Name
+	var networks []string
+	for _, v := range services {
+		if v.Service != b.Upstream && !(r.Network == "" && v.Name == b.Upstream) {
+			continue
+		}
+		var shared []string
+		for _, n := range v.Networks {
+			if (r.Network == "" || r.Network == n) && slices.Contains(proxy.Networks, n) {
+				shared = append(shared, n)
+			}
+		}
+		if len(shared) == 0 {
+			continue
+		}
+		if target.Name != "" || v.Name == proxy.Name || v.Project == "" {
+			return Service{}, Service{}, "", false
+		}
+		networks, target = shared, v
+	}
+	if target.Name == "" {
+		return Service{}, Service{}, "", false
+	}
+	slices.Sort(networks)
+	proof := "route:" + r.Proxy + "/" + strings.Join(slices.Compact(networks), ",") + "/" + b.Upstream
+	if r.Network == "" {
+		scope := "default"
+		if b.Conditional {
+			scope = "conditional"
+		}
+		proof += "/" + r.Domain + "/" + scope
+	}
+	return proxy, target, proof, true
 }
 
 // Classify produces a preview only. Keys are scoped to the authenticated
@@ -112,20 +140,37 @@ func Classify(s Snapshot) (Preview, error) {
 			Key: s.Host + "/site/" + r.Domain, Kind: "site", Name: r.Domain,
 			Projects: []string{}, Evidence: "route-unresolved", Confidence: "low",
 		}
-		if proxy, target, ok := r.match(s.Services); ok {
+		bindings := r.Bindings
+		if s.Version == 1 {
+			bindings = []Binding{{Upstream: r.Upstream}}
+		}
+		for _, binding := range bindings {
+			if binding.Unresolved != "" && site.Evidence == "route-unresolved" && len(bindings) == 1 {
+				site.Evidence = "route-unresolved:" + binding.Unresolved
+			}
+			proxy, target, proof, ok := r.match(binding, s.Services)
+			if !ok {
+				continue
+			}
 			c := services[proxy.Name]
-			proof := "route:" + r.Proxy + "/" + r.Network + "/" + r.Upstream
-			site.Projects = []string{target.Project}
-			site.Evidence = proof
-			site.Confidence = "high"
-			site.Excluded = cmp.Or(c.Excluded, services[target.Name].Excluded)
-			site.Recommended = site.Excluded == ""
+			site.Projects = append(site.Projects, target.Project)
+			excluded := cmp.Or(c.Excluded, services[target.Name].Excluded)
+			if !binding.Conditional {
+				site.Evidence = proof
+				site.Confidence = "high"
+				site.Excluded = excluded
+				site.Recommended = excluded == ""
+			} else if site.Evidence == "route-unresolved" {
+				site.Evidence = "conditional-only"
+			}
 			proxyTargets[proxy.Name] = append(proxyTargets[proxy.Name], target.Project)
 			c.Evidence = "proxy-routes"
 			c.Confidence = "high"
-			c.Recommended = c.Recommended || site.Recommended
+			c.Recommended = c.Recommended || excluded == ""
 			p.Edges = append(p.Edges, Edge{site.Key, c.Key, proof}, Edge{c.Key, target.key(s.Host), proof})
 		}
+		slices.Sort(site.Projects)
+		site.Projects = slices.Compact(site.Projects)
 		dns := site
 		dns.Kind, dns.Key = "domain", s.Host+"/domain/"+r.Domain
 		p.Candidates = append(p.Candidates, dns, site)
