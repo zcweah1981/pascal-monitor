@@ -1,8 +1,8 @@
 # Pascal Monitor 开发交接
 
-> **接手结论**　M0 交互原型和 M1 第一项已可分别运行。原型使用 Go 生成的两份脱敏预览，统一项目、资源与监控状态。浏览器没有实时后端或真实主机连接。下一步是经授权的 Linux 只读采集验证。
+> **接手结论**　M0 交互原型和 M1 第一项已可分别运行。原型使用 Go 生成的两份脱敏预览，统一项目、资源与监控状态。浏览器没有实时后端或真实主机连接。[Linux Agent](linux-agent.md) 已验证普通用户基础采样和隔离的模拟容器、代理输入。真实服务清单比对仍待授权。
 
-项目独立维护，仓库为 [zcweah1981/pascal-monitor](https://github.com/zcweah1981/pascal-monitor)。交互原型保留在 `src/prototype/`，本地发现规则见 [快照说明](discovery.md)。请先核对 [项目规范](../AGENTS.md) 和工作区状态，不读取或提交本地部署环境文件。本文不提供生产访问授权。
+项目独立维护，仓库为 [zcweah1981/pascal-monitor](https://github.com/zcweah1981/pascal-monitor)。交互原型保留在 `src/prototype/`，本地发现规则见 [快照说明](discovery.md)。请先核对 [项目规范](../AGENTS.md) 和工作区状态。可按任务读取本地部署环境文件的必要字段，不得输出或提交凭据。本文不提供生产访问授权。
 
 ## 1. 产品取舍
 
@@ -73,7 +73,7 @@ npm run dev
 | [Shell.jsx](../src/prototype/Shell.jsx) | TopBar、useAccount、CloudPage。角色和订阅是前端状态，界面禁用操作不能代替服务端鉴权。 |
 | [data.js](../src/prototype/data.js) / [Charts.jsx](../src/prototype/Charts.jsx) | 项目示例、场景推演、ECharts 图形和模拟时间序列。正式模式不得用示例填补缺失数据。 |
 | [monitor.css](../src/prototype/monitor.css) / [discovery.css](../src/prototype/discovery.css) / [shell.css](../src/prototype/shell.css) | 通用主题和响应式容器、发现向导、顶部栏与 Cloud 工作区。 |
-| [worker/index.js](../worker/index.js) / [打包脚本](../scripts/prepare-sites-build.mjs) / [测试](../tests/sites-worker.test.mjs) | 静态站点托管和测试。当前没有实际的监控服务端、采集器、数据库、调度器、支付或身份系统。 |
+| [worker/index.js](../worker/index.js) / [打包脚本](../scripts/prepare-sites-build.mjs) / [测试](../tests/sites-worker.test.mjs) | 静态站点托管和测试。当前没有实际的监控服务端、数据库、调度器、支付或身份系统。 |
 
 浏览器原型使用 React 19、JavaScript/JSX、Vite、ECharts、Phosphor。Go [预览命令](../cmd/discovery-preview/main.go) 调用 [发现包](../internal/discovery/)，不依赖原型数据。TypeScript 迁移尚未开始。正式入口须与原型分离，使用相同的领域语义并重新验证服务端授权。真实模式空数据、离线、未授权和采集中要有独立状态。
 
@@ -113,4 +113,4 @@ npm run dev
 
 ## 7. 可直接交给新 Codex 会话的起始任务
 
-> 先读本文、PLAN.md、README.md 和 AGENTS.md，复跑 Go 测试与脱敏预览。继续 M1 第 2 项，先实现普通权限下的 Linux 只读基础采集，再按授权加入 Docker Compose 和 Caddy/Nginx 路由元数据。沿用发现协议，按模块区分未检查、未授权与空结果。仅在范围明确的隔离测试机实测，记录字段白名单、权限降级和复扫证据。未获真实环境授权时只验证本地脱敏输入，不接生产、不执行远程安装、不发通知。
+> 先复跑 Go 测试及快照预览。M1.2 已能单次采集，下一步在明确授权的隔离测试栈比对真实 Compose 与代理元数据、遗漏、误归和权限降级。不要使用部署机或上传原始配置。

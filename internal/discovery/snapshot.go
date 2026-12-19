@@ -55,10 +55,22 @@ func Decode(r io.Reader) (Snapshot, error) {
 }
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+
+// ValidIdentifier applies the same v1 grammar before a collector opens a source.
+func ValidIdentifier(value string) bool { return identifier.MatchString(value) }
+
 var domain = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func moduleValid(status string, count int) bool {
 	return status == "ok" || (status == "denied" || status == "unchecked") && count == 0
+}
+
+// Validate applies the same input checks to collector output as to JSON input.
+func (s Snapshot) Validate() error {
+	if !s.valid() {
+		return invalid
+	}
+	return nil
 }
 
 func (s Snapshot) valid() bool {
