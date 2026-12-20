@@ -3,6 +3,7 @@ import { Copy, DownloadSimple, ArrowRight } from '@phosphor-icons/react'
 import { installCommand } from './install.js'
 
 export function Install({ host, code, discovery }) {
+  const [resident, select] = useState(false)
   const [mode, set] = useState('host')
   const [options, update] = useState({ socket: '', file: '', proxy: '', network: '' })
   const [hashes, manifest] = useState(null)
@@ -13,7 +14,7 @@ export function Install({ host, code, discovery }) {
       .then(manifest)
       .catch(() => manifest({}))
   }, [])
-  const command = installCommand({ origin: location.origin, host, hashes, mode, ...options })
+  const command = installCommand({ origin: location.origin, host, hashes, mode, resident, ...options })
   function field(name, label, example) {
     return (
       <label>
@@ -73,7 +74,26 @@ export function Install({ host, code, discovery }) {
           {mode === 'nginx' && field('network', '共享网络', '填写代理和上游所在的网络名')}
         </>
       )}
-      <strong>2　在目标主机用普通用户运行 Bash 命令</strong>
+      <label>
+        2　运行方式
+        <select
+          value={resident ? 'service' : 'once'}
+          onChange={(e) => {
+            select(e.target.value === 'service')
+            notify('')
+          }}
+        >
+          <option value="once">前台试用 · 关闭终端后停止</option>
+          <option value="service">常驻运行 · 开机自启</option>
+        </select>
+      </label>
+      {resident && (
+        <small>
+          使用专用普通用户登录，需 systemd 用户服务。管理员先为该账号执行 sudo loginctl enable-linger
+          用户名。凭据仅保存在此用户的私有目录。
+        </small>
+      )}
+      <strong>在目标主机用普通用户运行 Bash 命令</strong>
       {command ? (
         <>
           <pre>{command}</pre>
@@ -92,7 +112,10 @@ export function Install({ host, code, discovery }) {
         </small>
       )}
       <small>
-        需要 curl 和 sha256sum。每次安装创建独立私有目录，前台运行，Ctrl+C 停止。不会重启服务或写入系统配置。
+        需要 curl 和 sha256sum。
+        {resident
+          ? '不覆盖同名服务。检查状态可执行 systemctl --user status pascal-agent-' + host + '.service'
+          : '每次安装创建独立私有目录，前台运行，Ctrl+C 停止。'}
       </small>
       <strong>3　在终端提示时输入配对码</strong>
       <code>{code}</code>

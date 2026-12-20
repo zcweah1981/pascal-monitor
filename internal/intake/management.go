@@ -27,7 +27,9 @@ type overview struct {
 	Members                 []member
 	Devices                 []device
 	Audit                   []entry
-	Scan                    *scanView `json:",omitempty"`
+	Scan                    *scanView   `json:",omitempty"`
+	Catalog                 *catalog    `json:",omitempty"`
+	Plan                    *importPlan `json:",omitempty"`
 }
 
 func deviceState(revoked bool, heartbeat, now int64) string {
@@ -146,8 +148,19 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		o.Scan, err = loadScan(tx, o.Space, in.Host, in.Revision)
 		return o, err
 	}
+	if op == "catalog" && in.Space != "" {
+		o.Catalog, err = readCatalog(tx, o.Space)
+		return o, err
+	}
 	if in.Space == "" || o.Role == "viewer" {
 		return o, invalid
+	}
+	if op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" {
+		err = o.catalogAction(tx, op, in, now)
+		if err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
 	}
 	target := in.Name
 	switch op {

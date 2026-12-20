@@ -39,15 +39,18 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
-	Space       string `json:"space"`
-	Name        string `json:"name"`
-	Title       string `json:"title"`
-	Password    string `json:"password"`
-	NewPassword string `json:"newPassword"`
-	Code        string `json:"code"`
-	Role        string `json:"role"`
-	Host        string `json:"host"`
-	Revision    int64  `json:"revision"`
+	Space       string   `json:"space"`
+	Name        string   `json:"name"`
+	Title       string   `json:"title"`
+	Password    string   `json:"password"`
+	NewPassword string   `json:"newPassword"`
+	Code        string   `json:"code"`
+	Role        string   `json:"role"`
+	Host        string   `json:"host"`
+	Revision    int64    `json:"revision"`
+	Choices     []choice `json:"choices,omitempty"`
+	PreviewID   string   `json:"previewId,omitempty"`
+	Generation  int64    `json:"generation,omitempty"`
 }
 
 func audit(tx *sql.Tx, now int64, user, space, action, target string) error {
@@ -64,7 +67,7 @@ func newSpace(tx *sql.Tx, title, user string) (string, error) {
 		return "", badBody
 	}
 	id := "ws-" + secret()[:24]
-	if _, err := tx.Exec("INSERT INTO spaces VALUES(?,?)", id, title); err != nil {
+	if _, err := tx.Exec("INSERT INTO spaces(id,title) VALUES(?,?)", id, title); err != nil {
 		return "", err
 	}
 	_, err := tx.Exec("INSERT INTO members VALUES(?,?,'owner')", id, user)

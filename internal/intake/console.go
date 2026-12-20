@@ -78,7 +78,11 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 			return
 		}
 		var in input
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		limitBytes := int64(4096)
+		if r.PathValue("action") == "preview" {
+			limitBytes = 4 << 20
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limitBytes))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
 			w.WriteHeader(400)

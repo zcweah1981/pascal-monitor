@@ -54,6 +54,11 @@ test('installation only renders validated arguments and never embeds a credentia
   const cmd = installCommand(good)
   assert.ok(cmd.includes('sha256sum -c -') && cmd.includes('read -r -s') && cmd.includes('-format caddy'))
   assert.ok(!cmd.includes(good.code))
+  const unit = installCommand({ ...good, resident: true })
+  assert.match(unit, /systemctl --user enable --now pascal-agent-vps-01.service/)
+  assert.match(unit, /ExecStart=.*connect .* -docker-socket \/run\/list.sock -format caddy/)
+  assert.ok(unit.includes('NoNewPrivileges=true') && !unit.includes(good.code) && !unit.includes('sudo'))
+  assert.equal(installCommand({ ...good, resident: true, file: '/tmp/foo%h' }), '')
   for (const change of [
     { host: 'aa;exit' },
     { proxy: 'a\nb' },

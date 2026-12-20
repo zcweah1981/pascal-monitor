@@ -211,3 +211,38 @@
     max-width: none;
   }
 }
+.projectOptions {
+  max-height: 35vh;
+  overflow: auto;
+}
+.fields .projectOptions label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  padding: 6px;
+}
+.fields .projectOptions input {
+  width: auto;
+  accent-color: var(--accent);
+}
+.scanGroups h2,
+.scanPage p {
+  overflow-wrap: anywhere;
+}
+.scanPage .row,
+.scanGroups {
+  flex-wrap: wrap;
+}
+.scanPage .records select {
+  padding: 5px 8px;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .scanGroups {
+    gap: 12px;
+  }
+  .scanPage .row {
+    max-width: 100%;
+  }
+}

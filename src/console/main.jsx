@@ -8,6 +8,8 @@ import {
   DesktopTower,
   Eye,
   EyeSlash,
+  Stack,
+  Database,
   HardDrives,
   Graph,
   Key,
@@ -30,7 +32,7 @@ import dark from '../prototype/pascal-dark.svg?inline'
 import '../prototype/monitor.css'
 import '../prototype/shell.css'
 import './console.css'
-import { Discovery } from './Discovery.jsx'
+import { CatalogPage } from './Catalog.jsx'
 import { Install } from './Install.jsx'
 
 const roles = { owner: '所有者', admin: '管理员', viewer: '只读成员' }
@@ -38,11 +40,16 @@ const states = { online: '在线', offline: '离线', paired: '等待心跳', pe
 const pages = {
   devices: ['设备管理', HardDrives],
   discovery: ['资源发现', Graph],
+  projects: ['项目', Stack],
+  resources: ['资源', Database],
   members: ['成员权限', UsersThree],
   spaces: ['工作空间', Buildings],
   audit: ['操作记录', ListChecks],
 }
 const actions = {
+  confirm: '确认入库',
+  'project-rename': '项目改名',
+  'project-merge': '合并项目',
   create: '创建工作空间',
   rename: '重命名',
   invite: '邀请成员',
@@ -702,6 +709,8 @@ function App() {
                   {space.Title} ·{' '}
                   {
                     {
+                      projects: '查看已确认的项目、共享资源和拓扑关系',
+                      resources: '仅显示已入库资源，首次检查前为待验证',
                       discovery: '按设备查看采集结果、候选项目与依赖关系',
                       devices: '每 15 秒刷新，连续 90 秒未收到心跳记为离线',
                       members: '所有者管理空间和角色，管理员管理设备及只读成员',
@@ -728,9 +737,12 @@ function App() {
                 {error}
               </p>
             )}
-            {page === 'discovery' ? (
-              <Discovery
-                key={data.Space}
+            {['discovery', 'projects', 'resources'].includes(page) ? (
+              <CatalogPage
+                Modal={Modal}
+                page={page}
+                go={go}
+                key={data.Space + page + target}
                 data={data}
                 initial={target}
                 request={request}

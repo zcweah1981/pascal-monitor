@@ -138,17 +138,95 @@ func TestUpgradeAndConsole(t *testing.T) {
 	do(&admin, "revoke", input{Space: b, Host: "host"}, 403)
 	do(&owner, "discovery", input{Host: "host"}, 400)
 	do(&viewer, "discovery", in, 409)
-	snap := discovery.Snapshot{Host: "host", Version: 2, CollectedAt: now, Docker: "ok", Proxy: "unchecked",
+	snap := discovery.Snapshot{Host: "host", Version: 2, CollectedAt: now, Docker: "ok", Proxy: "ok",
 		Services: []discovery.Service{{Name: "web", State: "running", Instance: "first", Project: "studio", Service: "web", Slot: 1}}}
 	if _, err := db.save(token, snap); err != nil {
 		t.Fatal(err)
 	}
+	draft := input{Space: a, Host: "host", Revision: 1}
+	for _, n := range do(&owner, "discovery", draft, 200).Scan.Graph.Candidates {
+		draft.Choices = append(draft.Choices, choice{Key: n.Key, Projects: []string{"共享", "新项目", "共享"}, Mode: "monitor"})
+	}
+	do(&viewer, "preview", draft, 403)
+	do(&admin, "catalog", input{Space: b}, 403)
+	bad := draft
+	bad.Choices = []choice{draft.Choices[0], draft.Choices[0]}
+	do(&owner, "preview", bad, 400)
+	confirm := input{Space: a, Host: "host", Revision: 1, PreviewID: do(&admin, "preview", draft, 200).Plan.ID}
+	do(&owner, "confirm", confirm, 409)
+	do(&viewer, "confirm", confirm, 403)
+	do(&admin, "cancel-preview", confirm, 200)
+	do(&admin, "confirm", confirm, 409)
+	if len(do(&viewer, "catalog", in, 200).Catalog.Resources) != 0 {
+		t.Fatal("preview wrote resources")
+	}
+	confirm.PreviewID = do(&admin, "preview", draft, 200).Plan.ID
+	now = now.Add(601 * time.Second)
+	do(&admin, "confirm", confirm, 409)
+	now = now.Add(300 * time.Second)
+	do(&owner, "preview", draft, 409)
+	now = now.Add(-901 * time.Second)
+	stale := confirm
+	stale.PreviewID = do(&admin, "preview", draft, 200).Plan.ID
+	confirm.PreviewID = do(&admin, "preview", draft, 200).Plan.ID
+	if _, err := db.Exec("CREATE TRIGGER failcheck BEFORE INSERT ON checks BEGIN SELECT RAISE(ABORT,'fail'); END"); err != nil {
+		t.Fatal(err)
+	}
+	do(&admin, "confirm", confirm, 503)
+	if len(do(&owner, "catalog", in, 200).Catalog.Projects) != 0 {
+		t.Fatal("partial import")
+	}
+	if _, err := db.Exec("DROP TRIGGER failcheck"); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan bool, 2)
+	for range 2 {
+		go func() {
+			o, e := db.manage("confirm", admin, confirm)
+			results <- e == nil && o.Plan != nil && o.Plan.Confirmed
+		}()
+	}
+	for range 2 {
+		if !<-results {
+			t.Fatal("concurrent replay")
+		}
+	}
+	if !do(&admin, "confirm", confirm, 200).Plan.Confirmed {
+		t.Fatal("replay")
+	}
+	do(&admin, "confirm", stale, 409)
+	c := do(&viewer, "catalog", in, 200).Catalog
+	if c.Generation != 1 || len(c.Projects) != 2 || len(c.Resources) != 2 || len(c.Resources[0].Projects) != 2 || len(c.Resources[0].Checks) != 1 {
+		t.Fatal("catalog")
+	}
+	if len(do(&owner, "catalog", input{Space: b}, 200).Catalog.Resources) != 0 {
+		t.Fatal("scope")
+	}
+	edit := input{Space: a, Generation: 1, Name: c.Projects[0].ID, Title: "改名"}
+	do(&owner, "project-rename", edit, 200)
+	edit.Title = c.Projects[1].Title
+	do(&admin, "project-merge", edit, 409)
+	edit.Generation++
+	do(&admin, "project-merge", edit, 200)
+	draft.Generation = 3
+	draft.Choices[0].Mode = "ignore"
+	draft.Choices[1].Mode = "record"
+	draft.Choices[1].Projects = []string{edit.Title}
+	confirm.PreviewID = do(&admin, "preview", draft, 200).Plan.ID
+	do(&admin, "confirm", confirm, 200)
+	c = do(&owner, "catalog", in, 200).Catalog
+	if len(c.Projects) != 1 || len(c.Resources) != 2 || len(c.Resources[0].Projects) != 1 || len(c.Resources[0].Checks)+len(c.Resources[1].Checks) != 1 {
+		t.Fatal("update")
+	}
+	draft.Generation++
+	confirm.PreviewID = do(&admin, "preview", draft, 200).Plan.ID
 	snap.CollectedAt = now.Add(time.Second)
 	snap.Docker = "denied"
 	snap.Services = nil
 	if _, err := db.save(token, snap); err != nil {
 		t.Fatal(err)
 	}
+	do(&admin, "confirm", confirm, 409)
 	latest := do(&viewer, "discovery", in, 200).Scan
 	if latest.Revision != 2 || latest.Graph.Docker != "denied" || len(latest.Graph.Candidates) != 1 {
 		t.Fatal("missing incomplete scan")

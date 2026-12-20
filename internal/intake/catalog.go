@@ -1,0 +1,451 @@
+package intake
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+)
+
+const catalogSchema = `
+ALTER TABLE spaces ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE projects(
+ space TEXT NOT NULL REFERENCES spaces(id),id TEXT NOT NULL,title TEXT NOT NULL,
+ PRIMARY KEY(space,id),UNIQUE(space,title));
+CREATE TABLE resources(
+ space TEXT NOT NULL REFERENCES spaces(id),key TEXT NOT NULL,host TEXT NOT NULL,revision INTEGER NOT NULL,node BLOB NOT NULL,
+ PRIMARY KEY(space,key),FOREIGN KEY(space,host,revision) REFERENCES scans(workspace,host,revision));
+CREATE TABLE project_resources(
+ space TEXT NOT NULL,project TEXT NOT NULL,resource TEXT NOT NULL,
+ PRIMARY KEY(space,project,resource),FOREIGN KEY(space,project) REFERENCES projects(space,id),
+ FOREIGN KEY(space,resource) REFERENCES resources(space,key));
+CREATE TABLE dependencies(
+ space TEXT NOT NULL,source TEXT NOT NULL,target TEXT NOT NULL,evidence TEXT NOT NULL,
+ PRIMARY KEY(space,source,target,evidence),FOREIGN KEY(space,source) REFERENCES resources(space,key),
+ FOREIGN KEY(space,target) REFERENCES resources(space,key));
+CREATE TABLE checks(
+ space TEXT NOT NULL,resource TEXT NOT NULL,kind TEXT NOT NULL,seconds INTEGER NOT NULL CHECK(seconds>0),
+ PRIMARY KEY(space,resource,kind),FOREIGN KEY(space,resource) REFERENCES resources(space,key));
+CREATE TABLE ignored(
+ space TEXT NOT NULL REFERENCES spaces(id),key TEXT NOT NULL,PRIMARY KEY(space,key));
+CREATE TABLE imports(
+ space TEXT NOT NULL REFERENCES spaces(id),id TEXT NOT NULL,actor TEXT NOT NULL,host TEXT NOT NULL,revision INTEGER NOT NULL,
+ generation INTEGER NOT NULL,expires INTEGER NOT NULL,confirmed INTEGER,plan BLOB NOT NULL,
+ PRIMARY KEY(space,id),FOREIGN KEY(space,host,revision) REFERENCES scans(workspace,host,revision));
+PRAGMA user_version=3;`
+
+type project struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+type check struct {
+	Kind    string `json:"kind"`
+	Seconds int    `json:"seconds"`
+}
+type resource struct {
+	discovery.Candidate
+	Host     string  `json:"host"`
+	Revision int64   `json:"revision"`
+	Checks   []check `json:"checks"`
+}
+type catalog struct {
+	Generation int64            `json:"generation"`
+	Projects   []project        `json:"projects"`
+	Resources  []*resource      `json:"resources"`
+	Edges      []discovery.Edge `json:"edges"`
+	Ignored    []string         `json:"ignored"`
+}
+
+func readCatalog(tx *sql.Tx, space string) (*catalog, error) {
+	c := &catalog{Projects: []project{}, Resources: []*resource{}, Edges: []discovery.Edge{}, Ignored: []string{}}
+	if err := tx.QueryRow("SELECT generation FROM spaces WHERE id=?", space).Scan(&c.Generation); err != nil {
+		return nil, err
+	}
+	index := map[string]*resource{}
+	err := scanRows(tx, "SELECT id,title FROM projects WHERE space=? ORDER BY title", func(r *sql.Rows) error {
+		var p project
+		if e := r.Scan(&p.ID, &p.Title); e != nil {
+			return e
+		}
+		c.Projects = append(c.Projects, p)
+		return nil
+	}, space)
+	if err != nil {
+		return nil, err
+	}
+	err = scanRows(tx, "SELECT host,revision,node FROM resources WHERE space=? ORDER BY key", func(r *sql.Rows) error {
+		var data []byte
+		n := &resource{Checks: []check{}}
+		if e := r.Scan(&n.Host, &n.Revision, &data); e != nil {
+			return e
+		}
+		if e := json.Unmarshal(data, &n.Candidate); e != nil {
+			return e
+		}
+		n.Projects = []string{}
+		index[n.Key] = n
+		c.Resources = append(c.Resources, n)
+		return nil
+	}, space)
+	if err != nil {
+		return nil, err
+	}
+	err = scanRows(tx, `SELECT r.resource,p.title FROM project_resources r JOIN projects p ON p.space=r.space AND p.id=r.project
+ WHERE r.space=? ORDER BY p.title`, func(r *sql.Rows) error {
+		var key, title string
+		if e := r.Scan(&key, &title); e != nil {
+			return e
+		}
+		index[key].Projects = append(index[key].Projects, title)
+		return nil
+	}, space)
+	if err != nil {
+		return nil, err
+	}
+	err = scanRows(tx, "SELECT resource,kind,seconds FROM checks WHERE space=? ORDER BY resource,kind", func(r *sql.Rows) error {
+		var key string
+		var plan check
+		if e := r.Scan(&key, &plan.Kind, &plan.Seconds); e != nil {
+			return e
+		}
+		index[key].Checks = append(index[key].Checks, plan)
+		return nil
+	}, space)
+	if err != nil {
+		return nil, err
+	}
+	err = scanRows(tx, "SELECT source,target,evidence FROM dependencies WHERE space=? ORDER BY source,target,evidence", func(r *sql.Rows) error {
+		var e discovery.Edge
+		if err := r.Scan(&e.From, &e.To, &e.Evidence); err != nil {
+			return err
+		}
+		c.Edges = append(c.Edges, e)
+		return nil
+	}, space)
+	if err != nil {
+		return nil, err
+	}
+	err = scanRows(tx, "SELECT key FROM ignored WHERE space=? ORDER BY key", func(r *sql.Rows) error {
+		var key string
+		if e := r.Scan(&key); e != nil {
+			return e
+		}
+		c.Ignored = append(c.Ignored, key)
+		return nil
+	}, space)
+	return c, err
+}
+
+type choice struct {
+	Key      string   `json:"key"`
+	Projects []string `json:"projects"`
+	Mode     string   `json:"mode"`
+}
+type importRow struct {
+	choice
+	Reused bool    `json:"reused"`
+	Checks []check `json:"checks"`
+}
+type importPlan struct {
+	ID        string           `json:"id"`
+	Expires   int64            `json:"expires"`
+	Confirmed bool             `json:"confirmed"`
+	Rows      []importRow      `json:"rows"`
+	Edges     []discovery.Edge `json:"edges"`
+}
+
+func rules(kind string) []check {
+	switch kind {
+	case "site":
+		return []check{{"http", 300}}
+	case "domain":
+		return []check{{"dns", 1800}, {"expiry", 86400}}
+	case "certificate":
+		return []check{{"tls", 86400}}
+	default:
+		return []check{{kind, 30}}
+	}
+}
+func validProject(title string) bool {
+	return validTitle(title) && strings.TrimSpace(title) == title && title != "?" && title != "*" && strings.IndexFunc(title, unicode.IsControl) < 0
+}
+
+func prepare(scan *scanView, c *catalog, choices []choice, now int64) (*importPlan, error) {
+	if len(choices) != len(scan.Graph.Candidates) {
+		return nil, badBody
+	}
+	known := make(map[string]bool)
+	for _, r := range c.Resources {
+		known[r.Key] = true
+	}
+	selected := make(map[string]bool)
+	plan := &importPlan{ID: secret(), Expires: now + 600, Edges: []discovery.Edge{}}
+	seen := map[string]bool{}
+	count := 0
+	kinds := map[string]string{}
+	for _, n := range scan.Graph.Candidates {
+		kinds[n.Key] = n.Kind
+	}
+	for _, v := range choices {
+		if kinds[v.Key] == "" || seen[v.Key] {
+			return nil, badBody
+		}
+		seen[v.Key] = true
+		row := importRow{choice: v, Reused: known[v.Key], Checks: []check{}}
+		switch v.Mode {
+		case "ignore":
+			row.Projects = nil
+		case "monitor", "record":
+			if len(v.Projects) == 0 || len(v.Projects) > 1024 {
+				return nil, badBody
+			}
+			slices.Sort(v.Projects)
+			row.Projects = slices.Compact(v.Projects)
+			for _, title := range row.Projects {
+				if !validProject(title) {
+					return nil, badBody
+				}
+			}
+			if v.Mode == "monitor" {
+				row.Checks = rules(kinds[v.Key])
+			}
+			selected[v.Key] = true
+			count++
+		default:
+			return nil, badBody
+		}
+		plan.Rows = append(plan.Rows, row)
+	}
+	if count == 0 {
+		return nil, badBody
+	}
+	for _, edge := range scan.Graph.Edges {
+		if selected[edge.From] && selected[edge.To] {
+			plan.Edges = append(plan.Edges, edge)
+		}
+	}
+	return plan, nil
+}
+
+func freshScan(tx *sql.Tx, space, host string, revision, now int64) (*scanView, error) {
+	var active bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE workspace=? AND host=? AND credential IS NOT NULL)", space, host).Scan(&active); err != nil {
+		return nil, err
+	}
+	if !active {
+		return nil, conflict
+	}
+	s, err := loadScan(tx, space, host, 0)
+	if err != nil {
+		return nil, err
+	}
+	if s.Revision != revision || now-s.Received > 900 || now-s.Graph.CollectedAt.Unix() > 900 {
+		return nil, conflict
+	}
+	return s, nil
+}
+
+// The preview is a server-owned plan. Clients can only confirm its opaque ID.
+func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) error {
+	var generation int64
+	if err := tx.QueryRow("SELECT generation FROM spaces WHERE id=?", o.Space).Scan(&generation); err != nil {
+		return err
+	}
+	if op == "project-rename" || op == "project-merge" {
+		if generation != in.Generation {
+			return conflict
+		}
+		if err := editProject(tx, o.Space, op, in.Name, in.Title); err != nil {
+			return err
+		}
+		return o.changed(tx, op, in.Title, now)
+	}
+	if !discovery.ValidIdentifier(in.Host) || in.Revision <= 0 {
+		return badBody
+	}
+	if op == "preview" {
+		if generation != in.Generation {
+			return conflict
+		}
+		scan, err := freshScan(tx, o.Space, in.Host, in.Revision, now)
+		if err != nil {
+			return err
+		}
+		c, err := readCatalog(tx, o.Space)
+		if err != nil {
+			return err
+		}
+		o.Plan, err = prepare(scan, c, in.Choices, now)
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(o.Plan)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM imports WHERE confirmed IS NULL AND expires<=?", now); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO imports(space,id,actor,host,revision,generation,expires,plan) VALUES(?,?,?,?,?,?,?,?)`, o.Space, o.Plan.ID, o.User, in.Host, in.Revision, generation, o.Plan.Expires, body)
+		return err
+	}
+	var body []byte
+	var base int64
+	var done bool
+	err := tx.QueryRow(`SELECT generation,confirmed IS NOT NULL,plan FROM imports
+ WHERE space=? AND id=? AND actor=? AND host=? AND revision=?`, o.Space, in.PreviewID, o.User, in.Host, in.Revision).Scan(&base, &done, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return conflict
+	}
+	if err != nil {
+		return err
+	}
+	if op == "cancel-preview" {
+		if done {
+			return conflict
+		}
+		_, err = tx.Exec("DELETE FROM imports WHERE space=? AND id=?", o.Space, in.PreviewID)
+		return err
+	}
+	if err = json.Unmarshal(body, &o.Plan); err != nil {
+		return err
+	}
+	o.Plan.Confirmed = true
+	if done {
+		return nil
+	}
+	if base != generation || now >= o.Plan.Expires {
+		return conflict
+	}
+	scan, err := freshScan(tx, o.Space, in.Host, in.Revision, now)
+	if err != nil {
+		return err
+	}
+	if err = applyPlan(tx, o.Space, scan, o.Plan); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE imports SET confirmed=? WHERE space=? AND id=?", now, o.Space, o.Plan.ID); err != nil {
+		return err
+	}
+	return o.changed(tx, op, in.Host, now)
+}
+
+func (o *overview) changed(tx *sql.Tx, op, target string, now int64) error {
+	if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
+		return err
+	}
+	return audit(tx, now, o.User, o.Space, op, target)
+}
+
+func editProject(tx *sql.Tx, space, op, id, title string) error {
+	if !validProject(title) {
+		return badBody
+	}
+	var source string
+	err := tx.QueryRow("SELECT title FROM projects WHERE space=? AND id=?", space, id).Scan(&source)
+	if errors.Is(err, sql.ErrNoRows) || source == title {
+		return conflict
+	}
+	if err != nil {
+		return err
+	}
+	var target string
+	err = tx.QueryRow("SELECT id FROM projects WHERE space=? AND title=?", space, title).Scan(&target)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if op == "project-rename" {
+		if target != "" {
+			return conflict
+		}
+		_, err = tx.Exec("UPDATE projects SET title=? WHERE space=? AND id=?", title, space, id)
+		return err
+	}
+	if target == "" {
+		return conflict
+	}
+	if _, err = tx.Exec(`INSERT INTO project_resources SELECT space,?,resource FROM project_resources WHERE space=? AND project=? ON CONFLICT DO NOTHING`, target, space, id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM project_resources WHERE space=? AND project=?", space, id); err != nil {
+		return err
+	}
+	_, err = tx.Exec("DELETE FROM projects WHERE space=? AND id=?", space, id)
+	return err
+}
+
+func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan) error {
+	nodes := map[string]discovery.Candidate{}
+	for _, n := range s.Graph.Candidates {
+		nodes[n.Key] = n
+	}
+	// Only refresh dependencies between two explicitly selected endpoints.
+	if s.Graph.Docker == "ok" && s.Graph.Proxy == "ok" {
+		selected := []string{}
+		for _, row := range p.Rows {
+			if row.Mode != "ignore" {
+				selected = append(selected, row.Key)
+			}
+		}
+		keys, err := json.Marshal(selected)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`WITH selected AS (SELECT value FROM json_each(?))
+ DELETE FROM dependencies WHERE space=? AND source IN selected AND target IN selected`, string(keys), space); err != nil {
+			return err
+		}
+	}
+	for _, r := range p.Rows {
+		if r.Mode == "ignore" {
+			if !r.Reused {
+				if _, err := tx.Exec("INSERT INTO ignored VALUES(?,?) ON CONFLICT DO NOTHING", space, r.Key); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		n := nodes[r.Key]
+		n.Projects = nil
+		data, err := json.Marshal(n)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`INSERT INTO resources VALUES(?,?,?,?,?) ON CONFLICT(space,key) DO UPDATE SET
+  revision=excluded.revision,node=excluded.node`, space, r.Key, s.Graph.Host, s.Revision, data); err != nil {
+			return err
+		}
+		for _, q := range []string{
+			"DELETE FROM ignored WHERE space=? AND key=?",
+			"DELETE FROM project_resources WHERE space=? AND resource=?",
+			"DELETE FROM checks WHERE space=? AND resource=?",
+		} {
+			if _, err = tx.Exec(q, space, r.Key); err != nil {
+				return err
+			}
+		}
+		for _, name := range r.Projects {
+			if _, err = tx.Exec("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(space,title) DO NOTHING", space, secret()[:24], name); err != nil {
+				return err
+			}
+			if _, err = tx.Exec("INSERT INTO project_resources SELECT space,id,? FROM projects WHERE space=? AND title=?", r.Key, space, name); err != nil {
+				return err
+			}
+		}
+		for _, rule := range r.Checks {
+			if _, err = tx.Exec("INSERT INTO checks VALUES(?,?,?,?)", space, r.Key, rule.Kind, rule.Seconds); err != nil {
+				return err
+			}
+		}
+	}
+	for _, e := range p.Edges {
+		if _, err := tx.Exec("INSERT INTO dependencies VALUES(?,?,?,?) ON CONFLICT DO NOTHING", space, e.From, e.To, e.Evidence); err != nil {
+			return err
+		}
+	}
+	return nil
+}

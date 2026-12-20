@@ -1,0 +1,472 @@
+import React, { useEffect, useState } from 'react'
+import { Discovery, Table, Topology } from './Discovery.jsx'
+import { kinds, describe, evidence, routes, projectNames } from './discovery.js'
+
+const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过' }
+const matches = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
+function schedule(checks) {
+  return (
+    checks
+      .map(
+        (c) =>
+          (kinds[c.kind] || { expiry: '到期时间' }[c.kind] || c.kind.toUpperCase()) +
+          ' · ' +
+          (c.seconds === 86400 ? '每天' : c.seconds < 60 ? c.seconds + ' 秒' : c.seconds / 60 + ' 分钟'),
+      )
+      .join('、') || '—'
+  )
+}
+
+function Assign({ row, names, save, close, Modal }) {
+  const [selected, set] = useState(row.projects)
+  const [title, edit] = useState('')
+  const projects = [...new Set([...selected, title.trim()].filter(Boolean))]
+  return (
+    <Modal close={close}>
+      <form
+        className="fields"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save(projects)
+        }}
+      >
+        <h2>纠正项目归属</h2>
+        <strong>{row.node.name}</strong>
+        <small>{evidence(row.node)} · 可多选，共享资源只登记一次</small>
+        <div className="projectOptions">
+          {names.map((name) => (
+            <label key={name}>
+              <input
+                type="checkbox"
+                checked={selected.includes(name)}
+                onChange={(e) => set(e.target.checked ? [...selected, name] : selected.filter((p) => p !== name))}
+              />
+              {name}
+            </label>
+          ))}
+        </div>
+        <label>
+          新项目名称
+          <input
+            maxLength={48}
+            value={title}
+            onChange={(e) => edit(e.target.value)}
+            placeholder="也可创建一个项目"
+          />
+        </label>
+        <button className="primary" disabled={!projects.length}>
+          保存归属
+        </button>
+      </form>
+    </Modal>
+  )
+}
+
+function Initialize({ scan, catalog: initial, request, data, query, exit, go, Modal }) {
+  const [catalog] = useState(initial)
+  const { host, candidates } = scan.graph
+  const [rows, update] = useState(() => {
+    const known = new Map(catalog.resources.map((n) => [n.key, n]))
+    return candidates.map((node) => {
+      const { key, recommended, excluded, projects } = node
+      const prior = known.get(key)
+      const mode = prior
+        ? prior.checks.length
+          ? 'monitor'
+          : 'record'
+        : recommended && !excluded && !catalog.ignored.includes(key)
+          ? 'monitor'
+          : 'ignore'
+      return {
+        key,
+        node,
+        mode,
+        projects: prior?.projects || (projects.length ? projects : node.kind === 'host' ? [host] : []),
+      }
+    })
+  })
+  const [editing, edit] = useState(null)
+  const [plan, preview] = useState(null)
+  const [error, warn] = useState('')
+  const [busy, lock] = useState(false)
+  const active = rows.filter((r) => r.mode !== 'ignore')
+  const missing = active.filter((r) => !r.projects.length || r.projects.some((p) => Array.from(p).length > 48))
+  const names = [
+    ...new Set([
+      ...catalog.projects.map((p) => p.title),
+      ...projectNames(scan.graph),
+      ...rows.flatMap((r) => r.projects),
+    ]),
+  ]
+  function change(key, patch) {
+    update(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+  }
+  async function submit(op) {
+    if (busy) return
+    lock(true)
+    warn('')
+    try {
+      const args = { space: data.Space, host, revision: scan.revision }
+      if (op === 'preview') {
+        const choices = rows.map(({ key, mode, projects }) => ({ key, mode, projects }))
+        preview((await request(op, { ...args, choices, generation: catalog.generation })).Plan)
+      } else {
+        await request(op, { ...args, previewId: plan.id })
+        if (op === 'confirm') go('projects')
+        else preview(null)
+      }
+    } catch (e) {
+      if (op === 'cancel-preview' && e.status === 409) preview(null)
+      warn(
+        e.status === 409
+          ? '快照、归属或预览已变化，请退出后重新初始化。'
+          : e.status === 400
+            ? '请核对归属，项目名限 48 字，不能单独使用 * 或 ?。'
+            : e.message,
+      )
+    } finally {
+      lock(false)
+    }
+  }
+  const index = new Map(rows.map((r) => [r.key, r.node]))
+  const planned = (plan?.rows || []).filter((r) => r.mode !== 'ignore')
+  const titles = [...new Set(planned.flatMap((r) => r.projects))]
+  const added = titles.filter((t) => !catalog.projects.some((p) => p.title === t))
+  const values = (r) => [
+    r.node.name,
+    kinds[r.node.kind],
+    describe(r.node, scan),
+    r.projects.join('、') || '待指定',
+    modes[r.mode],
+  ]
+  const details = (r) => [
+    index.get(r.key).name,
+    kinds[index.get(r.key).kind],
+    r.mode === 'ignore'
+      ? r.reused
+        ? '保持原配置'
+        : '跳过'
+      : (r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
+    r.projects?.join('、') || '—',
+    schedule(r.checks),
+  ]
+  return (
+    <section className="scanPage">
+      <div className="between scanGroups">
+        <h2>{plan ? '初始化预览' : '确认归属与监控范围'}</h2>
+        <div className="row">
+          <button disabled={busy} onClick={() => (plan ? submit('cancel-preview') : exit())}>
+            {plan ? '返回修改' : '退出初始化'}
+          </button>
+          <button
+            className="primary"
+            disabled={busy || !active.length || !!missing.length}
+            onClick={() => submit(plan ? 'confirm' : 'preview')}
+          >
+            {plan ? '确认入库' : '初始化预览'}
+          </button>
+        </div>
+      </div>
+      <p>
+        {host} · 第 {scan.revision} 版 · 纳入监控 {rows.filter((r) => r.mode === 'monitor').length} · 仅登记{' '}
+        {rows.filter((r) => r.mode === 'record').length} · 跳过 {rows.length - active.length}
+      </p>
+      {error && (
+        <p role="alert" className="red">
+          {error}
+        </p>
+      )}
+      {plan ? (
+        <>
+          <p>
+            涉及 {titles.length} 个项目，新增 {added.length} 个 · 复用 {planned.filter((r) => r.reused).length}{' '}
+            项资源 · {plan.edges.length} 条依赖 · {planned.flatMap((r) => r.checks).length} 项检查计划
+          </p>
+          <small>
+            确认后保存全部选择，检查状态为待验证。预览有效至 {new Date(plan.expires * 1000).toLocaleTimeString()}
+            ，快照须在 15 分钟内。
+          </small>
+          <Table
+            key={'review' + query}
+            items={plan.rows.filter((r) => matches(details(r), query))}
+            columns={['资源名称', '类型', '处理方式', '项目归属', '计划频率']}
+            values={details}
+          />
+        </>
+      ) : (
+        <>
+          <small>
+            点击资源名称修改归属。仅登记会移除该资源的检查计划，跳过会保留已入库的配置。搜索和筛选只影响显示。
+          </small>
+          {!!missing.length && <p className="warn">{missing.length} 项需要指定有效项目，请点击资源名称修改。</p>}
+          <Table
+            key={'choose' + query}
+            items={rows.filter((r) => matches(values(r), query))}
+            columns={['资源名称', '类型', '采集时状态', '项目归属', '处理方式']}
+            values={values}
+            select={edit}
+            renderLast={(r) => (
+              <select
+                aria-label={'处理方式 ' + r.node.name}
+                value={r.mode}
+                onChange={(e) => change(r.key, { mode: e.target.value })}
+              >
+                {Object.entries(modes).map(([k, v]) => (
+                  <option value={k} key={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            )}
+          />
+          {editing && (
+            <Assign
+              Modal={Modal}
+              row={editing}
+              names={names}
+              close={() => edit(null)}
+              save={(projects) => {
+                change(editing.key, { projects })
+                edit(null)
+              }}
+            />
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function Library({ catalog, data, query, page, request, go, reload }) {
+  const { resources, projects, edges, generation } = catalog
+  const [id, pick] = useState('')
+  const [host, filter] = useState('')
+  const [key, select] = useState('')
+  const [graph, show] = useState(false)
+  const [op, action] = useState('')
+  const [title, edit] = useState('')
+  const [error, warn] = useState('')
+  const [busy, lock] = useState(false)
+  const project = projects.find((p) => p.id === id)
+  const members = (p) => resources.filter((n) => n.projects.includes(p.title))
+  const list = project ? members(project) : resources
+  const hosts = [...new Set(list.map((n) => n.host))]
+  const current = hosts.includes(host) ? host : graph ? hosts[0] : ''
+  const scan = { graph: { candidates: list.filter((n) => !current || n.host === current), edges } }
+  const model = routes(scan.graph, '')
+  const selected = model.nodes.find((n) => n.key === key)
+  const node = selected || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
+  function choose(p) {
+    pick(p?.id || '')
+    show(!!p)
+    filter('')
+    select('')
+    action('')
+    warn('')
+  }
+  async function save() {
+    lock(true)
+    try {
+      await request(op, { space: data.Space, generation, name: id, title: title.trim() })
+      choose()
+      reload()
+    } catch (e) {
+      warn(e.message)
+    } finally {
+      lock(false)
+    }
+  }
+  if (!resources.length)
+    return (
+      <div className="empty">
+        <h3>还没有确认入库的资源</h3>
+        <button className="primary" onClick={() => go('discovery')}>
+          查看资源发现
+        </button>
+      </div>
+    )
+  if (page === 'projects' && !project) {
+    const summary = (p) => {
+      const all = members(p)
+      return [
+        p.title,
+        all.some((n) => n.kind === 'site') ? '含网站入口' : '无网站入口',
+        all.length,
+        all.filter((n) => n.projects.length > 1).length,
+        all.filter((n) => n.checks.length).length,
+      ]
+    }
+    return (
+      <section className="scanPage">
+        <Table
+          key={query}
+          items={projects.filter((p) => matches(summary(p), query))}
+          columns={['项目名称', '入口类型', '资源', '共享资源', '待验证']}
+          values={summary}
+          select={choose}
+        />
+      </section>
+    )
+  }
+  const values = (n) => [n.name, kinds[n.kind], n.projects.join('、'), n.host, describe(n), schedule(n.checks)]
+  return (
+    <section className="scanPage">
+      {project && (
+        <div className="between scanGroups">
+          <div className="row">
+            <button onClick={() => choose()}>全部项目</button>
+            <h2>{project.title}</h2>
+            <small>{list.length} 项资源</small>
+          </div>
+          {data.Role !== 'viewer' && (
+            <div className="row">
+              {['project-rename', 'project-merge'].map((k, i) => (
+                <button
+                  key={k}
+                  disabled={busy || (i === 1 && projects.length === 1)}
+                  onClick={() => {
+                    action(k)
+                    edit('')
+                    warn('')
+                  }}
+                >
+                  {i ? '合并项目' : '重命名'}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {op && data.Role !== 'viewer' && (
+        <div className="row scanGroups">
+          {op === 'project-rename' ? (
+            <input
+              aria-label="新项目名"
+              placeholder="新项目名"
+              value={title}
+              maxLength={48}
+              onChange={(e) => edit(e.target.value)}
+            />
+          ) : (
+            <>
+              <select aria-label="合并目标" value={title} onChange={(e) => edit(e.target.value)}>
+                <option value="">选择目标项目</option>
+                {projects
+                  .filter((p) => p.id !== id)
+                  .map((p) => (
+                    <option key={p.id}>{p.title}</option>
+                  ))}
+              </select>
+              <small>归属将移到目标项目，原项目将移除。</small>
+            </>
+          )}
+          <button onClick={() => action('')}>取消</button>
+          <button className="primary" disabled={busy || !title.trim()} onClick={save}>
+            {op === 'project-rename' ? '确认改名' : '确认合并'}
+          </button>
+          {error && (
+            <span className="red" role="alert">
+              {error}
+            </span>
+          )}
+        </div>
+      )}
+      {project && (
+        <div className="scanTabs">
+          <button aria-pressed={graph} onClick={() => show(true)}>
+            拓扑图
+          </button>
+          <button aria-pressed={!graph} onClick={() => show(false)}>
+            明细表
+          </button>
+        </div>
+      )}
+      {hosts.length > 1 && (
+        <select aria-label="筛选设备" value={current} onChange={(e) => filter(e.target.value)}>
+          {!graph && <option value="">全部设备</option>}
+          {hosts.map((h) => (
+            <option key={h}>{h}</option>
+          ))}
+        </select>
+      )}
+      {graph && node ? (
+        <Topology
+          scan={scan}
+          model={model}
+          query={query}
+          node={node}
+          set={select}
+          detail={() => {
+            select(node.key)
+            show(false)
+          }}
+        />
+      ) : (
+        <>
+          {selected && (
+            <aside className="scanDetail">
+              <strong>
+                {selected.name} · {describe(selected)}
+              </strong>
+              <div>
+                {selected.host} · 第 {selected.revision} 版 · {evidence(selected)}
+              </div>
+              <div>归属 · {selected.projects.join('、')}</div>
+              <div>检查计划 · {schedule(selected.checks)}</div>
+              <button onClick={() => select('')}>收起详情</button>
+            </aside>
+          )}
+          <Table
+            key={query + current}
+            items={model.nodes.filter((n) => matches(values(n), query))}
+            columns={['资源名称', '类型', '项目归属', '设备', '状态', '检查计划']}
+            values={values}
+            select={(n) => select(n.key)}
+          />
+        </>
+      )}
+    </section>
+  )
+}
+
+export function CatalogPage(props) {
+  const { data, request, page } = props
+  const [catalog, set] = useState(null)
+  const [scan, start] = useState(null)
+  const [error, warn] = useState(false)
+  const [tick, refresh] = useState(0)
+  useEffect(() => {
+    if (page === 'discovery' && !scan) return
+    let canceled = false
+    request('catalog', { space: data.Space })
+      .then((r) => {
+        if (!canceled) {
+          set(r.Catalog)
+          warn(false)
+        }
+      })
+      .catch(() => {
+        if (!canceled) warn(true)
+      })
+    return () => {
+      canceled = true
+    }
+  }, [data, scan, tick, page])
+  if (page === 'discovery' && (!scan || data.Role === 'viewer'))
+    return <Discovery {...props} initialize={data.Role === 'viewer' ? null : start} />
+  if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>
+  if (!catalog) return <p>正在读取项目…</p>
+  return scan ? (
+    <Initialize
+      {...props}
+      scan={scan}
+      catalog={catalog}
+      exit={() => {
+        set(null)
+        start(null)
+      }}
+    />
+  ) : (
+    <Library {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
+  )
+}

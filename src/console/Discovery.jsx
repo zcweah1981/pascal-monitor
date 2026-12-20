@@ -38,7 +38,7 @@ function matches(n, text) {
     .toLowerCase()
     .includes(text.toLowerCase().trim())
 }
-function Table({ items, columns, values, select, renderLast }) {
+export function Table({ items, columns, values, select, renderLast }) {
   const [filter, set] = useState('')
   const rows = items.filter((x) => !filter || values(x)[1] === filter)
   const table = useTable(rows, columns, values, filter)
@@ -90,7 +90,7 @@ function Table({ items, columns, values, select, renderLast }) {
   )
 }
 
-function Topology({ scan, model, query, node, set, detail }) {
+export function Topology({ scan, model, query, node, set, detail }) {
   const panel = useRef()
   function inspect(key) {
     set(key)
@@ -167,10 +167,16 @@ function Topology({ scan, model, query, node, set, detail }) {
         <strong className={node.excluded ? 'warn' : ''}>{describe(node, scan)}</strong>
         <p>{evidence(node)}</p>
         <div>归属 · {node.projects.join('、') || '待确认'}</div>
-        <div>
-          建议 · {node.excluded ? '暂不纳入' : node.recommended ? '可纳入预览' : '人工核对'} ·{' '}
-          {node.confidence === 'high' ? '高' : '低'}置信度
-        </div>
+        {node.checks ? (
+          <div>
+            来自 {node.host} · 第 {node.revision} 版
+          </div>
+        ) : (
+          <div>
+            建议 · {node.excluded ? '暂不纳入' : node.recommended ? '可纳入预览' : '人工核对'} ·{' '}
+            {node.confidence === 'high' ? '高' : '低'}置信度
+          </div>
+        )}
         {node.instance && <div>实例 · {node.instance.slice(0, 12)}</div>}
         {!!connections.length && (
           <div>
@@ -239,7 +245,7 @@ function Result({ scan, prior, query }) {
             {g.candidates.some((n) => n.projects.length > 1) && <option value="*">共享资源</option>}
           </select>
           <span>{nodes.length} 项资源</span>
-          <small>仅预览 · 尚未创建监控</small>
+          <small>发现快照 · 归属以入库为准</small>
         </div>
         <small>采集于 {new Date(g.collectedAt).toLocaleString('zh-CN', { hour12: false })}</small>
       </div>
@@ -301,7 +307,7 @@ function Result({ scan, prior, query }) {
   )
 }
 
-export function Discovery({ data, initial, request, query, states, add }) {
+export function Discovery({ data, initial, request, query, states, add, initialize }) {
   const devices = data.Devices || []
   const [choice, choose] = useState(initial)
   const device = devices.find((d) => d.Host === choice) || devices.find((d) => d.Revision) || devices[0]
@@ -378,6 +384,11 @@ export function Discovery({ data, initial, request, query, states, add }) {
               下一版
               <ArrowRight />
             </button>
+            {initialize && scan && current === latest && device.State !== 'revoked' && (
+              <button className="primary" onClick={() => initialize(scan)}>
+                选择资源并初始化
+              </button>
+            )}
             {!!rev && <button onClick={() => version(0)}>最新</button>}
           </div>
         )}
