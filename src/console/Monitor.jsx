@@ -12,7 +12,7 @@ const delivery = {
   uncertain: '待核对',
   cancelled: '已取消',
 }
-const when = (t) => (t ? new Date(t * 1000).toLocaleString('zh-CN', { hour12: false }) : '—')
+export const when = (t) => (t ? new Date(t * 1000).toLocaleString('zh-CN', { hour12: false }) : '—')
 const search = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
 const fields = {
   CPU: ['CPU', '%'],
@@ -91,7 +91,7 @@ function Spark({ points, metric, small }) {
     </svg>
   )
 }
-export function Trend({ resource, space, request }) {
+export function Trend({ resource, space, request, expanded = false }) {
   const [resolution, precision] = useState(''),
     [period, range] = useState(1),
     [metric, choose] = useState(''),
@@ -177,6 +177,24 @@ export function Trend({ resource, space, request }) {
             ))}
           </select>
           <Spark points={rows} metric={selected} />
+          {expanded && (
+            <div className="split policyGrid">
+              {available
+                .filter((k) => k !== selected && k !== 'State')
+                .map((k) => {
+                  const nums = rows.map((p) => value(p, k)).filter((x) => x != null)
+                  return (
+                    <section key={k}>
+                      <h3>{fields[k][0]}</h3>
+                      <Spark points={rows} metric={k} />
+                      <small>
+                        图中范围 {fixed(Math.min(...nums))} – {fixed(Math.max(...nums))} {fields[k][1]}
+                      </small>
+                    </section>
+                  )
+                })}
+            </div>
+          )}
           <small>
             {when(rows[0].At)} 至 {when(rows.at(-1).At)} · {series.length} 个有效点
           </small>

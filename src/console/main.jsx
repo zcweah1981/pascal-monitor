@@ -57,6 +57,7 @@ const pages = {
 const actions = {
   ack: '确认告警',
   protocol: '修改网站协议',
+  'scope-policy': '调整分级监控策略',
   'save-policy': '保存监控策略',
   'save-destination': '配置通知渠道',
   'remove-destination': '移除通知配置',

@@ -1,6 +1,7 @@
+import { impactPaths } from './discovery.js'
 import React, { useState, useEffect } from 'react'
 
-const groups = [
+export const groups = [
   [
     '采集与探测',
     [
@@ -303,19 +304,23 @@ export function Destination({ channel, title, close, Modal, act, custom }) {
 export function Impact({ event, catalog, go }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
   const edges = catalog.edges || []
-  function walk(from, to) {
-    const seen = new Set([event.Key])
-    for (const k of seen) for (const e of edges) if (e[from] === k) seen.add(e[to])
-    seen.delete(event.Key)
-    return [...seen].map((k) => nodes.get(k)).filter(Boolean)
-  }
+  const behind = impactPaths(edges, event.Key)
+  const incoming = impactPaths(edges, event.Key, true)
   const target = nodes.get(event.Key)
-  const active = catalog.events.filter((e) => !e.Ended && e.Cluster === event.Cluster)
-  const roots = walk('from', 'to').filter((n) => ['warn', 'bad'].includes(n.latest?.State))
+  const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
+  const roots = [...behind.keys()]
+    .map((k) => nodes.get(k))
+    .filter((n) => ['warn', 'bad'].includes(n?.latest?.State))
+    .sort((a, b) => behind.get(b.key).length - behind.get(a.key).length)
   const impacted =
     event.Rule === 'offline' || target?.kind === 'host'
-      ? catalog.resources.filter((n) => n.host === target?.host && n.key !== event.Key)
-      : walk('to', 'from')
+      ? catalog.resources.filter(
+          (n) =>
+            n.host === target?.host &&
+            n.key !== event.Key &&
+            (event.Rule !== 'offline' || ['host', 'container', 'database'].includes(n.kind)),
+        )
+      : [...incoming.keys()].map((k) => nodes.get(k)).filter(Boolean)
   const projects = [...new Set([target, ...impacted].flatMap((n) => n?.projects || []))]
   return (
     <section className="event impactPanel">
@@ -335,18 +340,28 @@ export function Impact({ event, catalog, go }) {
           : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
       <div className="row">
-        <b>优先排查</b>
+        <b>优先排查 · 当前读数</b>
         {(roots.length ? roots : [target]).filter(Boolean).map((n) => (
           <button key={n.key} onClick={() => go('resources', n.key)}>
             {n.name}
           </button>
         ))}
       </div>
+      <small>
+        关联资源中，目前异常或超限 {impacted.filter((n) => ['bad', 'warn'].includes(n.latest?.State)).length}{' '}
+        项，缺少有效读数 {impacted.filter((n) => !n.latest || n.latest.State === 'unknown').length} 项。
+      </small>
       <div className="row">
         <b>关联资源 · {impacted.length}</b>
         {impacted.map((n) => (
           <button key={n.key} onClick={() => go('resources', n.key)}>
-            {n.name} · {n.latest?.Text || '无读数'}
+            {incoming.has(n.key)
+              ? [...incoming.get(n.key)]
+                  .reverse()
+                  .map((k) => nodes.get(k)?.name)
+                  .join(' → ')
+              : n.name}{' '}
+            · {n.name} {n.latest?.Text || '无读数'}
           </button>
         ))}
       </div>

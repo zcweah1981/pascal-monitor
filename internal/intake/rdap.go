@@ -105,7 +105,11 @@ func (db *Store) evaluateDomains(tx *sql.Tx, space string, p policy, now int64) 
 		return err
 	}
 	for _, r := range records {
-		r.describe(now, p.Domain)
+		pol, e := resolveResource(tx, space, r.key, p)
+		if e != nil {
+			return e
+		}
+		r.describe(now, pol.Domain)
 		if r.State != "unknown" {
 			if e := db.incident(tx, space, r.key, "expiry", r.State == "bad", r.Domain+" · "+r.Text, now); e != nil {
 				return e
@@ -125,7 +129,11 @@ func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now
 		if e := row.Scan(&key, &r.Domain, &r.Checked, &r.Expires); e != nil {
 			return e
 		}
-		r.describe(now, p.Domain)
+		pol, err := resolveResource(tx, space, key, p)
+		if err != nil {
+			return err
+		}
+		r.describe(now, pol.Domain)
 		n := index[key]
 		n.Registration = &r
 		if r.State == "bad" && n.Latest != nil && n.Latest.State == "ok" {
@@ -185,7 +193,7 @@ func (db *Store) registerDomains(ctx context.Context) {
 	if _, e = tx.Exec("INSERT INTO registrations VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET domain=excluded.domain,checked=excluded.checked,expires=excluded.expires", space, key, name, now, reg.Expires); e != nil {
 		return
 	}
-	p, e := getPolicy(tx, space)
+	p, e := effective(tx, space, key)
 	if e != nil {
 		return
 	}

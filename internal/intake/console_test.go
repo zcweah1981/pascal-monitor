@@ -198,6 +198,14 @@ func TestUpgradeAndConsole(t *testing.T) {
 	c := do(&viewer, "catalog", in, 200).Catalog
 	query := input{Space: a, Target: c.Resources[0].Key, Revision: 24}
 	do(&viewer, "history", query, 200)
+	boardInput := input{Space: a, Target: c.Projects[0].ID, Revision: 24}
+	if do(&viewer, "workbench", boardInput, 200).Board.Effective[c.Resources[0].Key]["Interval"] != 30 {
+		t.Fatal("project policy")
+	}
+	do(&viewer, "scope-policy", boardInput, 403)
+	boardInput.Space = b
+	do(&viewer, "workbench", boardInput, 403)
+	do(&owner, "workbench", boardInput, 409)
 	for _, op := range []string{"ack", "policy", "save-policy", "mute", "save-destination", "remove-destination", "protocol", "notifications", "channel", "test-channel"} {
 		do(&viewer, op, query, 403)
 	}

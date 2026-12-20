@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
@@ -28,6 +29,8 @@ func downloadRoutes(mux *http.ServeMux) {
 		sum := sha256.Sum256(b)
 		hashes[arch] = hex.EncodeToString(sum[:])
 		mux.HandleFunc("GET /downloads/"+name, func(w http.ResponseWriter, r *http.Request) {
+			// Match the installer's download budget without relaxing API timeouts.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(120 * time.Second))
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Disposition", "attachment; filename="+name)
 			w.Header().Set("X-Content-Type-Options", "nosniff")

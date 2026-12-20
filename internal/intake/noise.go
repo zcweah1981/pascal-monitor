@@ -50,9 +50,9 @@ func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message
 		if p.Merge && rule == "check" {
 			// Follow each direction separately so sibling services are not merged via a shared proxy.
 			e = tx.QueryRow(`WITH RECURSIVE
- upstream(k) AS (SELECT source FROM dependencies WHERE space=? AND target=? UNION SELECT source FROM dependencies JOIN upstream ON target=k WHERE space=?),
- downstream(k) AS (SELECT target FROM dependencies WHERE space=? AND source=? UNION SELECT target FROM dependencies JOIN downstream ON source=k WHERE space=?)
- SELECT cluster FROM incidents WHERE space=? AND rule='check' AND ended=0 AND id<>? AND (resource IN upstream OR resource IN downstream) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id).Scan(&cluster)
+ upstream(k,proof) AS (SELECT source,evidence FROM dependencies WHERE space=? AND target=? UNION SELECT source,evidence FROM dependencies JOIN upstream ON target=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence)),
+ downstream(k,proof) AS (SELECT target,evidence FROM dependencies WHERE space=? AND source=? UNION SELECT target,evidence FROM dependencies JOIN downstream ON source=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence))
+ SELECT cluster FROM incidents WHERE space=? AND rule='check' AND ended=0 AND id<>? AND (resource IN (SELECT k FROM upstream) OR resource IN (SELECT k FROM downstream)) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id).Scan(&cluster)
 			if e == nil {
 				_, e = tx.Exec("UPDATE incidents SET cluster=? WHERE id=?", cluster, id)
 				return e

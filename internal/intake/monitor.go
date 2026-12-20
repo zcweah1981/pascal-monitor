@@ -29,6 +29,7 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
+	Seconds                          int64 `json:",omitempty"`
 	At                               int64
 	State, Text                      string
 	CPU, Memory, Disk                *float64
@@ -152,7 +153,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if err != nil {
 		return err
 	}
-	if p.At <= prev.At || p.At-prev.At < seconds*3/4 {
+	if p.At <= prev.At || p.At-prev.At < seconds-min(3, seconds/4) {
 		return nil
 	}
 	gap := p.At - prev.At
@@ -160,7 +161,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 		cpu := 100 * float64(*p.Counter-*prev.Counter) / (float64(gap) * 1e9)
 		p.CPU = &cpu
 	}
-	pol, e := getPolicy(tx, space)
+	pol, e := effective(tx, space, key)
 	if e != nil {
 		return e
 	}
@@ -185,6 +186,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 			}
 		}
 	}
+	p.Seconds = seconds
 	raw, e := json.Marshal(p)
 	if e != nil {
 		return e
@@ -293,6 +295,13 @@ func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now
 		if n, _ := res.RowsAffected(); n == 0 {
 			return conflict
 		}
+		action := "静默"
+		if until == 0 {
+			action = "取消静默"
+		}
+		if _, e = tx.Exec("INSERT INTO incident_actions(incident,at,action) SELECT id,?,? FROM incidents WHERE space=? AND ended=0 AND cluster=(SELECT cluster FROM incidents WHERE space=? AND id=?)", now, action, o.Space, o.Space, in.Target); e != nil {
+			return e
+		}
 		return audit(tx, now, o.User, o.Space, op, fmt.Sprintf("%s %d", in.Target, until))
 	case "ack":
 		res, e := tx.Exec("UPDATE incidents SET phase='ack',actor=? WHERE space=? AND id=? AND phase='open' AND ended=0", o.User, o.Space, in.Target)
@@ -301,6 +310,9 @@ func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return conflict
+		}
+		if _, e = tx.Exec("INSERT INTO incident_actions(incident,at,action) VALUES(?,?,'确认')", in.Target, now); e != nil {
+			return e
 		}
 	case "protocol":
 		if in.Name != "https" && in.Name != "http" {

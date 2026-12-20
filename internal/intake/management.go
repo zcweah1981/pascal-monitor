@@ -22,6 +22,7 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Board                   *board            `json:",omitempty"`
 	Policy                  *policy           `json:",omitempty"`
 	Usage                   *usage            `json:",omitempty"`
 	History                 []point           `json:",omitempty"`
@@ -153,6 +154,19 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		o.Scan, err = loadScan(tx, o.Space, in.Host, in.Revision)
 		return o, err
 	}
+	if op == "workbench" && in.Space != "" {
+		err = o.projectBoard(tx, in, now)
+		return o, err
+	}
+	if op == "scope-policy" && in.Space != "" {
+		if o.Role == "viewer" {
+			return o, invalid
+		}
+		if err = db.saveScope(tx, &o, in, now); err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
+	}
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
 		if err == nil {
@@ -183,6 +197,13 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" {
 		err = o.catalogAction(tx, op, in, now)
+		if err == nil && (op == "project-merge" || op == "confirm") {
+			var p policy
+			p, err = getPolicy(tx, o.Space)
+			if err == nil {
+				err = db.evaluateDomains(tx, o.Space, p, now)
+			}
+		}
 		if err != nil {
 			return o, err
 		}

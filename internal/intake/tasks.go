@@ -45,7 +45,7 @@ func expireJobs(tx *sql.Tx, space, host string, now int64) error {
 func (o *overview) taskAction(tx *sql.Tx, op string, in input, now int64) error {
 	d := new(deviceDetail)
 	o.Detail = d
-	pol, e := getPolicy(tx, o.Space)
+	pol, e := devicePolicy(tx, o.Space, in.Host)
 	if e != nil {
 		return e
 	}
@@ -182,7 +182,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		pol, e := getPolicy(tx, space)
+		pol, e := devicePolicy(tx, space, host)
 		if e != nil {
 			return nil, e
 		}

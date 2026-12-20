@@ -96,7 +96,7 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 		if _, e = tx.Exec("INSERT INTO policies VALUES(?,?) ON CONFLICT(space) DO UPDATE SET config=excluded.config", o.Space, raw); e != nil {
 			return e
 		}
-		if _, e = tx.Exec(`UPDATE checks SET seconds=CASE kind WHEN 'http' THEN ? WHEN 'dns' THEN ? WHEN 'tls' THEN 86400 ELSE ? END WHERE space=?`, p.Website, p.DNS, p.Interval, o.Space); e != nil {
+		if e = refreshChecks(tx, o.Space); e != nil {
 			return e
 		}
 		if _, e = tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); e != nil {

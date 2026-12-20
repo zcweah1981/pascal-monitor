@@ -1,3 +1,4 @@
+import { Workbench } from './Workbench.jsx'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
@@ -247,7 +248,15 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
   const [id, pick] = useState(start?.id || '')
   const [host, filter] = useState(focus?.host || '')
   const [key, select] = useState(focus?.key || '')
-  const [graph, show] = useState(!!start)
+  const [view, switchView] = useState(start && focus ? '拓扑图' : page === 'projects' ? '概览' : '明细表')
+  const graph = view === '拓扑图'
+  function openView(next, n) {
+    if (n) {
+      select(n.key)
+      filter(n.host)
+    }
+    switchView(next)
+  }
   const [op, action] = useState('')
   const [title, edit] = useState('')
   const [error, warn] = useState('')
@@ -263,7 +272,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
   const node = selected || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
     pick(p?.id || '')
-    show(!!p)
+    switchView('概览')
     filter('')
     select('')
     action('')
@@ -313,7 +322,15 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
       </section>
     )
   }
-  const values = (n) => [n.name, kinds[n.kind], n.projects.join('、'), n.host, describe(n), schedule(n.checks)]
+  const values = (n) => [
+    n.name,
+    kinds[n.kind],
+    n.projects.join('、'),
+    n.host,
+    describe(n),
+    schedule(n.checks),
+    n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
+  ]
   return (
     <section className="scanPage">
       {project && (
@@ -362,7 +379,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
                     <option key={p.id}>{p.title}</option>
                   ))}
               </select>
-              <small>归属将移到目标项目，原项目将移除。</small>
+              <small>归属将移到目标项目，原项目及其项目策略将移除。资源级策略保留。</small>
             </>
           )}
           <button onClick={() => action('')}>取消</button>
@@ -377,92 +394,100 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
         </div>
       )}
       {project && (
-        <div className="scanTabs">
-          <button aria-pressed={graph} onClick={() => show(true)}>
-            拓扑图
-          </button>
-          <button aria-pressed={!graph} onClick={() => show(false)}>
-            明细表
-          </button>
-        </div>
+        <Workbench
+          key={id}
+          focus={key}
+          {...{ project, list, catalog, data, query, view, openView, request, go, reload }}
+        />
       )}
-      {hosts.length > 1 && (
-        <select aria-label="筛选设备" value={current} onChange={(e) => filter(e.target.value)}>
-          {!graph && <option value="">全部设备</option>}
-          {hosts.map((h) => (
-            <option key={h}>{h}</option>
-          ))}
-        </select>
-      )}
-      {graph && node ? (
-        <Topology
-          scan={scan}
-          model={model}
-          query={query}
-          node={node}
-          set={select}
-          detail={() => {
-            select(node.key)
-            show(false)
-          }}
-        >
-          {node.checks.length > 0 && <Trend key={node.key} resource={node} request={request} space={data.Space} />}
-        </Topology>
-      ) : (
+      {(graph || view === '明细表') && (
         <>
-          {selected && (
-            <aside className="scanDetail">
-              <strong>
-                {selected.name} · {describe(selected)}
-              </strong>
-              <div>
-                {selected.host} · 第 {selected.revision} 版 · {evidence(selected)}
-              </div>
-              <div>归属 · {selected.projects.join('、')}</div>
-              <div>检查计划 · {schedule(selected.checks)}</div>
-              {selected.protocol && (
-                <div className="row">
-                  检查协议 · {selected.protocol.toUpperCase()}
-                  {data.Role !== 'viewer' && (
-                    <button
-                      className="border"
-                      disabled={busy}
-                      onClick={async () => {
-                        lock(true)
-                        warn('')
-                        try {
-                          await request('protocol', {
-                            space: data.Space,
-                            target: selected.key,
-                            name: selected.protocol === 'https' ? 'http' : 'https',
-                          })
-                          reload()
-                        } catch (e) {
-                          warn(e.message)
-                        } finally {
-                          lock(false)
-                        }
-                      }}
-                    >
-                      切换到 {selected.protocol === 'https' ? 'HTTP' : 'HTTPS'}
-                    </button>
-                  )}
-                  {error && <small role="alert">{error}</small>}
-                </div>
-              )}
-              {selected.checks.length > 0 && (
-                <Trend key={selected.key} resource={selected} request={request} space={data.Space} />
-              )}
-              <button onClick={() => select('')}>收起详情</button>
-            </aside>
+          {hosts.length > 1 && (
+            <select aria-label="筛选设备" value={current} onChange={(e) => filter(e.target.value)}>
+              {!graph && <option value="">全部设备</option>}
+              {hosts.map((h) => (
+                <option key={h}>{h}</option>
+              ))}
+            </select>
           )}
-          <Table
-            key={query + current}
-            items={model.nodes.filter((n) => matches(values(n), query))}
-            columns={['资源名称', '类型', '项目归属', '设备', '状态', '检查计划']}
-            values={values}
-            select={(n) => select(n.key)}
-          />
+          {graph && node ? (
+            <Topology
+              scan={scan}
+              model={model}
+              query={query}
+              node={node}
+              set={select}
+              detail={() => {
+                select(node.key)
+                switchView('明细表')
+              }}
+            >
+              {node.checks.length > 0 && (
+                <button className="border" onClick={() => openView('性能', node)}>
+                  查看性能
+                </button>
+              )}
+              {node.checks.length > 0 && (
+                <Trend key={node.key} resource={node} request={request} space={data.Space} />
+              )}
+            </Topology>
+          ) : (
+            <>
+              {selected && (
+                <aside className="scanDetail">
+                  <strong>
+                    {selected.name} · {describe(selected)}
+                  </strong>
+                  <div>
+                    {selected.host} · 第 {selected.revision} 版 · {evidence(selected)}
+                  </div>
+                  <div>归属 · {selected.projects.join('、')}</div>
+                  <div>检查计划 · {schedule(selected.checks)}</div>
+                  {selected.protocol && (
+                    <div className="row">
+                      检查协议 · {selected.protocol.toUpperCase()}
+                      {data.Role !== 'viewer' && (
+                        <button
+                          className="border"
+                          disabled={busy}
+                          onClick={async () => {
+                            lock(true)
+                            warn('')
+                            try {
+                              await request('protocol', {
+                                space: data.Space,
+                                target: selected.key,
+                                name: selected.protocol === 'https' ? 'http' : 'https',
+                              })
+                              reload()
+                            } catch (e) {
+                              warn(e.message)
+                            } finally {
+                              lock(false)
+                            }
+                          }}
+                        >
+                          切换到 {selected.protocol === 'https' ? 'HTTP' : 'HTTPS'}
+                        </button>
+                      )}
+                      {error && <small role="alert">{error}</small>}
+                    </div>
+                  )}
+                  {selected.checks.length > 0 && (
+                    <Trend key={selected.key} resource={selected} request={request} space={data.Space} />
+                  )}
+                  <button onClick={() => select('')}>收起详情</button>
+                </aside>
+              )}
+              <Table
+                key={query + current}
+                items={model.nodes.filter((n) => matches(values(n), query))}
+                columns={['资源名称', '类型', '项目归属', '设备', '状态', '检查计划', '最近采样']}
+                values={values}
+                select={(n) => select(n.key)}
+              />
+            </>
+          )}
         </>
       )}
     </section>

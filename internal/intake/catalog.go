@@ -266,6 +266,11 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		if err := editProject(tx, o.Space, op, in.Name, in.Title); err != nil {
 			return err
 		}
+		if op == "project-merge" {
+			if err := refreshChecks(tx, o.Space); err != nil {
+				return err
+			}
+		}
 		return o.changed(tx, op, in.Title, now)
 	}
 	if !discovery.ValidIdentifier(in.Host) || in.Revision <= 0 {
@@ -287,11 +292,12 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		if err != nil {
 			return err
 		}
-		pol, err := getPolicy(tx, o.Space)
+		levels, err := loadLevels(tx, o.Space)
 		if err != nil {
 			return err
 		}
 		for _, row := range o.Plan.Rows {
+			pol := levels.resolve(row.Key, row.Projects)
 			for i, r := range row.Checks {
 				row.Checks[i].Seconds = pol.seconds(r.Kind)
 			}

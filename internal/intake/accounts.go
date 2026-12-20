@@ -39,6 +39,8 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
+	Overrides   overrides
+	Cursor      int64
 	Policy      *policy
 	Destination *channels
 	JobID       string   `json:"jobId"`

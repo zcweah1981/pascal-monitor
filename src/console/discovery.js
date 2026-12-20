@@ -132,3 +132,29 @@ export function changes(current, prior) {
   for (const node of before.values()) result.push([node, '本次未见'])
   return result
 }
+
+// Traverse each direction independently. Crossing a proxy must retain route proof.
+export function impactPaths(edges, start, reverse = false) {
+  const adjacent = new Map()
+  for (const { from, to, evidence } of edges) {
+    const key = reverse ? to : from
+    if (!adjacent.has(key)) adjacent.set(key, [])
+    adjacent.get(key).push({ next: reverse ? from : to, evidence })
+  }
+  const paths = new Map()
+  const queue = [{ key: start, path: [start], proof: '' }]
+  const seen = new Set()
+  for (const { key, path, proof } of queue) {
+    for (const { next, evidence } of adjacent.get(key) || []) {
+      if (path.includes(next)) continue
+      if (proof.startsWith('route:') && evidence.startsWith('route:') && evidence !== proof) continue
+      const id = JSON.stringify([next, evidence])
+      if (seen.has(id)) continue
+      seen.add(id)
+      const chain = [...path, next]
+      if (!paths.has(next)) paths.set(next, chain)
+      queue.push({ key: next, path: chain, proof: evidence })
+    }
+  }
+  return paths
+}

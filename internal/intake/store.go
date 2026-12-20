@@ -122,7 +122,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(policySchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 6:
+		if _, err = tx.Exec(workbenchSchema); err != nil {
+			return err
+		}
+	case 7:
 	default:
 		return invalid
 	}

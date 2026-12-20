@@ -433,3 +433,31 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.scanTabs .scopeButton {
+  margin-left: auto;
+  color: var(--accent);
+}
+.replayRange {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.scanPage .event,
+.scanPage .between,
+.scanPage .scanGroups .row {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+}
+.scanPage .event {
+  margin-block: 16px;
+}
+.scanPage .event .between {
+  gap: 10px;
+}
+.scanPage .event select {
+  max-width: 100%;
+}
+.scanPage .dailyMonitor .item span {
+  overflow-wrap: anywhere;
+}
