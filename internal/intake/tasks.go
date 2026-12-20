@@ -131,8 +131,12 @@ func (o *overview) taskAction(tx *sql.Tx, op string, in input, now int64) error 
 }
 
 func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
-	raw, err := io.ReadAll(io.LimitReader(body, 64<<10))
-	if err != nil || len(raw) >= 64<<10 {
+	limit := int64(64 << 10)
+	if op == "health" {
+		limit = 2 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, limit))
+	if err != nil || int64(len(raw)) >= limit {
 		return nil, badBody
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -162,12 +166,17 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if !operations.Hash(health.Version) || (health.Arch != "amd64" && health.Arch != "arm64") || health.Seconds < 0 {
 			return nil, badBody
 		}
+		watch, e := db.ingest(tx, space, host, now, health)
+		if e != nil {
+			return nil, e
+		}
+		health.Containers = nil
 		b, _ := json.Marshal(health)
 		_, err = tx.Exec(`INSERT INTO telemetry(space,host,identity,seen,health) VALUES(?,?,?,?,?) ON CONFLICT(space,host) DO UPDATE SET seen=excluded.seen,health=excluded.health`, space, host, key, now, b)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]bool{"ok": true}, tx.Commit()
+		return map[string]any{"ok": true, "Watch": watch}, tx.Commit()
 	}
 	if err = expireJobs(tx, space, host, now); err != nil {
 		return nil, err

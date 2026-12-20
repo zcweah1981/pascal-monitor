@@ -196,6 +196,16 @@ func TestUpgradeAndConsole(t *testing.T) {
 	}
 	do(&admin, "confirm", stale, 409)
 	c := do(&viewer, "catalog", in, 200).Catalog
+	query := input{Space: a, Target: c.Resources[0].Key, Revision: 24}
+	do(&viewer, "history", query, 200)
+	for _, op := range []string{"ack", "protocol", "notifications", "channel", "test-channel"} {
+		do(&viewer, op, query, 403)
+	}
+	query.Revision = 30
+	do(&admin, "history", query, 400)
+	query.Revision = 1
+	query.Space = b
+	do(&viewer, "history", query, 403)
 	if c.Generation != 1 || len(c.Projects) != 2 || len(c.Resources) != 2 || len(c.Resources[0].Projects) != 2 || len(c.Resources[0].Checks) != 1 {
 		t.Fatal("catalog")
 	}

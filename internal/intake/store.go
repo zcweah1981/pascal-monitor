@@ -21,7 +21,8 @@ import (
 
 type Store struct {
 	*sql.DB
-	now func() time.Time
+	now      func() time.Time
+	channels map[string]channels
 }
 
 var invalid = errors.New("invalid intake request")
@@ -75,7 +76,7 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db, time.Now}, nil
+	return &Store{DB: db, now: time.Now}, nil
 }
 
 func migrate(db *sql.DB) error {
@@ -108,7 +109,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(taskSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 4:
+		if _, err = tx.Exec(monitorSchema); err != nil {
+			return err
+		}
+	case 5:
 	default:
 		return invalid
 	}

@@ -1,0 +1,362 @@
+package intake
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+
+	"github.com/zcweah1981/pascal-monitor/internal/agent"
+	"github.com/zcweah1981/pascal-monitor/internal/operations"
+)
+
+const monitorSchema = `
+ALTER TABLE checks ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+DELETE FROM imports WHERE confirmed IS NULL;
+DELETE FROM checks WHERE kind='expiry';
+CREATE TABLE protocols(space TEXT, resource TEXT, scheme TEXT NOT NULL, PRIMARY KEY(space,resource),FOREIGN KEY(space,resource) REFERENCES resources(space,key));
+CREATE TABLE samples(space TEXT NOT NULL, resource TEXT NOT NULL, at INTEGER NOT NULL, received INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(space,resource,at),FOREIGN KEY(space,resource) REFERENCES resources(space,key)) WITHOUT ROWID;
+CREATE INDEX sample_age ON samples(received);
+CREATE TABLE incidents(id TEXT PRIMARY KEY,space TEXT NOT NULL,resource TEXT NOT NULL,rule TEXT NOT NULL,message TEXT NOT NULL,opened INTEGER NOT NULL,ended INTEGER NOT NULL DEFAULT 0,phase TEXT NOT NULL DEFAULT 'open',actor TEXT NOT NULL DEFAULT '',FOREIGN KEY(space,resource) REFERENCES resources(space,key));
+CREATE UNIQUE INDEX active_incident ON incidents(space,resource,rule) WHERE ended=0;
+CREATE INDEX event_time ON incidents(space,opened DESC);
+CREATE TABLE subscriptions(space TEXT NOT NULL REFERENCES spaces(id),channel TEXT NOT NULL,PRIMARY KEY(space,channel));
+CREATE TABLE deliveries(id INTEGER PRIMARY KEY,space TEXT NOT NULL REFERENCES spaces(id),channel TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,due INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'pending');
+CREATE INDEX due_delivery ON deliveries(status,due);
+CREATE TRIGGER monitor_revoke AFTER UPDATE OF credential ON devices WHEN OLD.credential IS NOT NEW.credential BEGIN
+ UPDATE incidents SET phase='disabled',ended=unixepoch() WHERE space=NEW.workspace AND ended=0 AND resource IN (SELECT key FROM resources WHERE space=NEW.workspace AND host=NEW.host AND json_extract(node,'$.kind') IN ('host','container','database'));
+ UPDATE checks SET since=unixepoch()+1 WHERE space=NEW.workspace AND kind IN ('host','container','database') AND resource IN (SELECT key FROM resources WHERE space=NEW.workspace AND host=NEW.host);
+END;
+PRAGMA user_version=5;`
+
+type point struct {
+	At                               int64
+	State, Text                      string
+	CPU, Memory, Disk                *float64
+	RX, TX, Bytes, Restarts, Counter *uint64
+	Instance                         string `json:",omitempty"`
+	MS, Days                         *int
+	Code                             int `json:",omitempty"`
+}
+
+type incident struct {
+	ID, Key, Rule, Message, Phase, Actor string
+	Opened, Ended                        int64
+}
+
+func percent(c *agent.Capacity) *float64 {
+	if c == nil || c.TotalBytes == 0 || c.AvailableBytes > c.TotalBytes {
+		return nil
+	}
+	v := 100 * float64(c.TotalBytes-c.AvailableBytes) / float64(c.TotalBytes)
+	return &v
+}
+
+func lastPoint(tx *sql.Tx, space, key string, since int64) (point, error) {
+	var b []byte
+	var p point
+	err := tx.QueryRow("SELECT payload FROM samples WHERE space=? AND resource=? AND received>=? ORDER BY at DESC LIMIT 1", space, key, since).Scan(&b)
+	if err == sql.ErrNoRows {
+		return p, nil
+	}
+	if err != nil {
+		return p, err
+	}
+	err = json.Unmarshal(b, &p)
+	return p, err
+}
+
+func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.Health) ([]string, error) {
+	if h.At == 0 {
+		h.At = now
+	}
+	if h.At > now+20 || h.At < now-90 || len(h.Containers) > 1024 {
+		return nil, badBody
+	}
+	if v := h.Metrics.CPUPercent; v != nil && (*v < 0 || *v > 100) {
+		return nil, badBody
+	}
+	rules := map[string]string{}
+	var watch []string
+	err := scanRows(tx, `SELECT c.resource,c.kind FROM checks c JOIN resources r ON c.space=r.space AND c.resource=r.key WHERE c.space=? AND r.host=? AND c.kind IN ('container','database','host') AND c.since<=?`, func(rows *sql.Rows) error {
+		var key, kind string
+		if e := rows.Scan(&key, &kind); e != nil {
+			return e
+		}
+		rules[key] = kind
+		if kind != "host" {
+			watch = append(watch, key)
+		}
+		return nil
+	}, space, host, now)
+	if err != nil {
+		return nil, err
+	}
+	for key, kind := range rules {
+		p := point{At: h.At, State: "ok"}
+		if kind == "host" {
+			p.CPU = h.Metrics.CPUPercent
+			p.Memory = percent(h.Metrics.Memory)
+			p.Disk = percent(h.Metrics.Root)
+			p.RX = h.RX
+			p.TX = h.TX
+			if p.CPU == nil || p.Memory == nil || p.Disk == nil {
+				p.State = "unknown"
+				p.Text = "主机采样不完整"
+			} else {
+				p.Text = fmt.Sprintf("CPU %.1f%%", *p.CPU)
+			}
+		} else {
+			v, ok := h.Containers[key]
+			if !ok {
+				continue
+			}
+			if !v.Valid() {
+				return nil, badBody
+			}
+			p.Instance = v.Instance
+			p.Restarts = v.Restarts
+			switch v.State {
+			case "running":
+				p.Text = "运行中"
+				p.Counter = v.CPU
+				p.Bytes = v.Memory
+				if v.Memory != nil && v.Limit != nil && *v.Limit > 0 {
+					n := 100 * float64(*v.Memory) / float64(*v.Limit)
+					p.Memory = &n
+				}
+			case "missing":
+				p.State = "bad"
+				p.Text = "未发现容器"
+			case "unknown":
+				p.State = "unknown"
+				p.Text = "读取受限"
+			default:
+				p.State = "bad"
+				p.Text = "容器停止"
+			}
+		}
+		if err = db.record(tx, space, key, p, now); err != nil {
+			return nil, err
+		}
+	}
+	return watch, nil
+}
+
+func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error {
+	var since, seconds int64
+	if e := tx.QueryRow("SELECT since,seconds FROM checks WHERE space=? AND resource=?", space, key).Scan(&since, &seconds); e != nil {
+		return e
+	}
+	prev, err := lastPoint(tx, space, key, since)
+	if err != nil {
+		return err
+	}
+	if p.At <= prev.At || seconds == 30 && p.At-prev.At < 15 {
+		return nil
+	}
+	gap := p.At - prev.At
+	if gap <= 90 && prev.Instance == p.Instance && p.Counter != nil && prev.Counter != nil && *p.Counter >= *prev.Counter {
+		cpu := 100 * float64(*p.Counter-*prev.Counter) / (float64(gap) * 1e9)
+		p.CPU = &cpu
+	}
+	if p.State == "ok" {
+		for _, v := range []struct {
+			value *float64
+			name  string
+		}{{p.CPU, "CPU"}, {p.Memory, "内存"}, {p.Disk, "根分区"}} {
+			if v.value != nil && *v.value >= 90 {
+				p.State = "warn"
+				p.Text = v.name + " 使用率 ≥ 90%"
+				break
+			}
+		}
+	}
+	raw, e := json.Marshal(p)
+	if e != nil {
+		return e
+	}
+	res, e := tx.Exec("INSERT INTO samples VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING", space, key, p.At, now, raw)
+	if e != nil {
+		return e
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	if p.State == "unknown" {
+		return nil
+	}
+	if p.State == "warn" || p.Text == "未发现容器" {
+		if gap > 90 || prev.Text != p.Text {
+			return nil
+		}
+	}
+	return db.incident(tx, space, key, "check", p.State != "ok", p.Text, now)
+}
+
+func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message string, now int64) error {
+	var res sql.Result
+	var err error
+	if bad {
+		res, err = tx.Exec(`INSERT INTO incidents(id,space,resource,rule,message,opened) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, secret(), space, key, rule, message, now)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n == 0 {
+				_, err = tx.Exec("UPDATE incidents SET message=? WHERE space=? AND resource=? AND rule=? AND ended=0 AND message<>?", message, space, key, rule, message)
+				return err
+			}
+		}
+	} else {
+		res, err = tx.Exec(`UPDATE incidents SET phase='resolved',ended=? WHERE space=? AND resource=? AND rule=? AND ended=0`, now, space, key, rule)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	header := "恢复"
+	if bad {
+		header = "告警"
+	}
+	body := header + " · " + key + " · " + message
+	return enqueue(tx, space, body, now)
+}
+
+func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
+	index := map[string]*resource{}
+	for _, n := range c.Resources {
+		index[n.Key] = n
+	}
+	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired),s.payload,coalesce(p.scheme,'https')
+ FROM checks c JOIN resources r ON r.key=c.resource AND r.space=c.space JOIN devices d ON d.workspace=r.space AND d.host=r.host
+ LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
+ LEFT JOIN samples s ON s.space=c.space AND s.resource=c.resource AND s.at=(SELECT at FROM samples WHERE space=c.space AND resource=c.resource AND received>=c.since ORDER BY at DESC LIMIT 1)
+ WHERE c.space=?`, func(row *sql.Rows) error {
+		var key, kind, scheme string
+		var seconds, beat int64
+		var active bool
+		var b []byte
+		if e := row.Scan(&key, &kind, &seconds, &active, &beat, &b, &scheme); e != nil {
+			return e
+		}
+		n := index[key]
+		if kind == "http" {
+			n.Protocol = scheme
+		}
+		var v point
+		if len(b) > 0 {
+			if e := json.Unmarshal(b, &v); e != nil {
+				return e
+			}
+		}
+		if kind == "host" || kind == "container" || kind == "database" {
+			if !active {
+				v = point{State: "unknown", Text: "已撤销"}
+			} else if beat == 0 || now-beat >= 90 {
+				v = point{State: "unknown", Text: "设备离线"}
+			}
+		}
+		if v.At > 0 && now-v.At > max(90, seconds*2) {
+			v = point{State: "unknown", Text: "采样过期"}
+		}
+		if v.State != "" {
+			n.Latest = &v
+		}
+		return nil
+	}, space)
+	if err != nil {
+		return err
+	}
+	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 1000`, func(row *sql.Rows) error {
+		var i incident
+		if err := row.Scan(&i.ID, &i.Key, &i.Rule, &i.Message, &i.Opened, &i.Ended, &i.Phase, &i.Actor); err != nil {
+			return err
+		}
+		c.Events = append(c.Events, i)
+		return nil
+	}, space, now-7*86400, now-7*86400)
+}
+
+func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now int64) error {
+	switch op {
+	case "history":
+		if in.Revision != 1 && in.Revision != 24 && in.Revision != 168 {
+			return badBody
+		}
+		bucket := max(int64(1), in.Revision*3600/240)
+		return scanRows(tx, `SELECT payload FROM (SELECT payload,at,row_number() OVER(PARTITION BY at/? ORDER BY at DESC) n FROM samples WHERE space=? AND resource=? AND at>=?) WHERE n=1 ORDER BY at`, func(r *sql.Rows) error {
+			var b []byte
+			var p point
+			if e := r.Scan(&b); e != nil {
+				return e
+			}
+			if e := json.Unmarshal(b, &p); e != nil {
+				return e
+			}
+			o.History = append(o.History, p)
+			return nil
+		}, bucket, o.Space, in.Target, now-in.Revision*3600)
+	case "ack":
+		res, e := tx.Exec("UPDATE incidents SET phase='ack',actor=? WHERE space=? AND id=? AND phase='open' AND ended=0", o.User, o.Space, in.Target)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return conflict
+		}
+	case "protocol":
+		if in.Name != "https" && in.Name != "http" {
+			return badBody
+		}
+		r, e := tx.Exec("UPDATE checks SET since=? WHERE space=? AND resource=? AND kind='http'", now+1, o.Space, in.Target)
+		if e != nil {
+			return e
+		}
+		if n, _ := r.RowsAffected(); n != 1 {
+			return conflict
+		}
+		if _, e = tx.Exec("INSERT INTO protocols VALUES(?,?,?) ON CONFLICT(space,resource) DO UPDATE SET scheme=excluded.scheme", o.Space, in.Target, in.Name); e != nil {
+			return e
+		}
+	default:
+		return db.notificationAction(tx, o, op, in, now)
+	}
+	return audit(tx, now, o.User, o.Space, op, in.Target)
+}
+
+func (db *Store) checkOffline(now int64) error {
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	type deviceCheck struct {
+		space, key string
+		offline    bool
+	}
+	var hosts []deviceCheck
+	e = scanRows(tx, `SELECT d.workspace,coalesce(min(CASE WHEN c.kind='host' THEN r.key END),min(r.key)),coalesce(d.heartbeat,d.paired) FROM devices d JOIN resources r ON r.space=d.workspace AND r.host=d.host JOIN checks c ON c.space=r.space AND c.resource=r.key WHERE d.credential IS NOT NULL AND c.kind IN ('host','database','container') GROUP BY d.workspace,d.host`, func(row *sql.Rows) error {
+		var space, host string
+		var beat int64
+		if e := row.Scan(&space, &host, &beat); e != nil {
+			return e
+		}
+		hosts = append(hosts, deviceCheck{space, host, now-beat >= 90})
+		return nil
+	})
+	if e != nil {
+		return e
+	}
+	for _, h := range hosts {
+		msg := "Agent 已恢复"
+		if h.offline {
+			msg = "Agent 心跳中断"
+		}
+		if e = db.incident(tx, h.space, h.key, "offline", h.offline, msg, now); e != nil {
+			return e
+		}
+	}
+	if _, e = tx.Exec("DELETE FROM samples WHERE received<?", now-7*86400); e != nil {
+		return e
+	}
+	return tx.Commit()
+}

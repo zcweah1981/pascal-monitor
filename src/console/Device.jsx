@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { HardDrives, ArrowsClockwise } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
+import { Trend } from './Monitor.jsx'
 
 const names = {
   restart: '重启容器',
@@ -253,6 +254,7 @@ export function Device({ host, space, request, date }) {
             </details>
           )}
           <small>最后心跳 {date(d.Heartbeat)}　指标约每 30 秒更新</small>
+          <Trend resource={{ key: host + '/host' }} request={request} space={space} />
           {edit && <small>未授权远程升级时，可在「管理 Agent」获取主机升级命令。</small>}
         </>
       )}

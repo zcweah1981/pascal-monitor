@@ -17,6 +17,10 @@ import (
 // Only call the list operation over the explicitly selected local socket.
 // The socket's provider must independently enforce its own read-only ACL.
 func containerList(socket string) ([]byte, error) {
+	return dockerRead(context.Background(), socket, "/containers/json?all=1")
+}
+
+func dockerRead(ctx context.Context, socket, path string) ([]byte, error) {
 	transport := &http.Transport{
 		DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -25,7 +29,11 @@ func containerList(socket string) ([]byte, error) {
 	}
 	client := http.Client{Transport: transport, Timeout: 4 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Get("http://localhost/containers/json?all=1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+path, nil)
+	if err != nil {
+		return nil, invalid
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

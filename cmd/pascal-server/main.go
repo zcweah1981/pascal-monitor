@@ -82,6 +82,11 @@ func run(args []string) error {
 			return err
 		}
 		defer listener.Close()
+		stop, err := db.StartMonitoring(*dir)
+		if err != nil {
+			return err
+		}
+		defer stop()
 		fmt.Fprintln(os.Stderr, "listening", listener.Addr())
 		if *local {
 			return server.Serve(listener)

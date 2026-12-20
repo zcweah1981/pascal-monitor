@@ -47,12 +47,15 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
+	Latest   *point `json:"latest,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
 	discovery.Candidate
 	Host     string  `json:"host"`
 	Revision int64   `json:"revision"`
 	Checks   []check `json:"checks"`
 }
 type catalog struct {
+	Events     []incident       `json:"events"`
 	Generation int64            `json:"generation"`
 	Projects   []project        `json:"projects"`
 	Resources  []*resource      `json:"resources"`
@@ -163,7 +166,7 @@ func rules(kind string) []check {
 	case "site":
 		return []check{{"http", 300}}
 	case "domain":
-		return []check{{"dns", 1800}, {"expiry", 86400}}
+		return []check{{"dns", 1800}}
 	case "certificate":
 		return []check{{"tls", 86400}}
 	default:
@@ -325,7 +328,7 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	if err != nil {
 		return err
 	}
-	if err = applyPlan(tx, o.Space, scan, o.Plan); err != nil {
+	if err = applyPlan(tx, o.Space, scan, o.Plan, now); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("UPDATE imports SET confirmed=? WHERE space=? AND id=?", now, o.Space, o.Plan.ID); err != nil {
@@ -378,7 +381,7 @@ func editProject(tx *sql.Tx, space, op, id, title string) error {
 	return err
 }
 
-func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan) error {
+func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) error {
 	nodes := map[string]discovery.Candidate{}
 	for _, n := range s.Graph.Candidates {
 		nodes[n.Key] = n
@@ -410,6 +413,11 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan) error {
 			continue
 		}
 		n := nodes[r.Key]
+		if r.Mode == "record" {
+			if _, err := tx.Exec("UPDATE incidents SET ended=?,phase='disabled' WHERE space=? AND resource=? AND ended=0", now, space, r.Key); err != nil {
+				return err
+			}
+		}
 		n.Projects = nil
 		data, err := json.Marshal(n)
 		if err != nil {
@@ -437,7 +445,7 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan) error {
 			}
 		}
 		for _, rule := range r.Checks {
-			if _, err = tx.Exec("INSERT INTO checks VALUES(?,?,?,?)", space, r.Key, rule.Kind, rule.Seconds); err != nil {
+			if _, err = tx.Exec("INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,?,?,?)", space, r.Key, rule.Kind, rule.Seconds, now); err != nil {
 				return err
 			}
 		}

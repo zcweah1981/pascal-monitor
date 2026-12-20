@@ -1,0 +1,438 @@
+import React, { useEffect, useState } from 'react'
+import { ArrowRight } from '@phosphor-icons/react'
+
+const phase = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
+const channels = { email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
+const delivery = {
+  pending: '等待投递',
+  sending: '投递中',
+  sent: '已发送',
+  failed: '投递失败',
+  uncertain: '待核对',
+  cancelled: '已取消',
+}
+const when = (t) => (t ? new Date(t * 1000).toLocaleString('zh-CN', { hour12: false }) : '—')
+const search = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
+const fields = {
+  CPU: ['CPU', '%'],
+  Memory: ['内存', '%'],
+  Disk: ['根分区', '%'],
+  Bytes: ['内存占用', 'MiB', 1048576],
+  RX: ['累计接收', 'MiB', 1048576],
+  TX: ['累计发送', 'MiB', 1048576],
+  Restarts: ['重启次数', '次'],
+  MS: ['响应时间', 'ms'],
+  Days: ['证书剩余', '天'],
+  State: ['检查结果', ''],
+}
+const score = (p) => (p.State === 'ok' ? 1 : p.State === 'unknown' ? null : 0)
+const value = (p, k) => (k === 'State' ? score(p) : p[k] == null ? null : p[k] / (fields[k][2] || 1))
+const fixed = (n) => Number(n.toFixed(2))
+function Spark({ points, metric, small }) {
+  const good = points.filter((p) => value(p, metric) != null)
+  if (!good.length) return null
+  const xs = points.map((p) => p.At),
+    ys = good.map((p) => value(p, metric))
+  const span = xs.at(-1) - xs[0] || 1,
+    top = Math.max(...ys, 1)
+  let previous = null
+  const coords = points.map((p) => {
+    const v = value(p, metric),
+      x = 4 + ((p.At - xs[0]) * 292) / span
+    if (v == null) {
+      previous = null
+      return null
+    }
+    const y = 66 - (v * 60) / top
+    const pos = { x, y, p, v, previous }
+    previous = pos
+    return pos
+  })
+  return (
+    <svg
+      className={small ? 'spark' : 'trendPlot'}
+      viewBox="0 0 300 72"
+      role="img"
+      aria-label={fields[metric][0] + '趋势'}
+      preserveAspectRatio="none"
+    >
+      {!small && [6, 36, 66].map((y) => <path key={y} stroke="var(--line)" d={'M4 ' + y + 'H296'} />)}
+      {coords.map(
+        (a) =>
+          a && (
+            <g key={a.p.At}>
+              {a.previous &&
+                a.p.At - a.previous.p.At <=
+                  Math.max(90, span / 60, metric === 'MS' || metric === 'Days' ? 600 : 0) && (
+                  <line
+                    x1={a.previous.x}
+                    y1={a.previous.y}
+                    x2={a.x}
+                    y2={a.y}
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+              <circle
+                cx={a.x}
+                cy={a.y}
+                r={small ? 2 : 1.7}
+                fill={a.p.State === 'bad' ? 'var(--bad)' : 'currentColor'}
+              >
+                <title>
+                  {when(a.p.At)} · {metric === 'State' ? a.p.Text : fixed(a.v) + fields[metric][1]}
+                </title>
+              </circle>
+            </g>
+          ),
+      )}
+    </svg>
+  )
+}
+export function Trend({ resource, space, request }) {
+  const [period, range] = useState(1),
+    [metric, choose] = useState(''),
+    [rows, set] = useState(null),
+    [failed, warn] = useState(false)
+  useEffect(() => {
+    let alive = true
+    const load = () =>
+      request('history', { space, target: resource.key, revision: period })
+        .then((r) => {
+          if (alive) {
+            set(r.History || [])
+            warn(false)
+          }
+        })
+        .catch(() => {
+          if (alive) warn(true)
+        })
+    set(null)
+    load()
+    const timer = setInterval(load, 15000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [period, resource.key, space])
+  const latest = resource.latest || rows?.at(-1)
+  const available = Object.keys(fields).filter((k) => k === 'State' || rows?.some((p) => value(p, k) != null))
+  const selected = available.includes(metric) ? metric : available[0]
+  const series = rows?.filter((p) => value(p, selected) != null) || []
+  return (
+    <section className="trendPanel">
+      <div className="between">
+        <b>历史趋势</b>
+        <select aria-label="时间范围" value={period} onChange={(e) => range(+e.target.value)}>
+          <option value={1}>近 1 小时</option>
+          <option value={24}>近 24 小时</option>
+          <option value={168}>近 7 天</option>
+        </select>
+      </div>
+      {failed ? (
+        <small role="alert">读取趋势失败</small>
+      ) : !rows ? (
+        <small>读取中…</small>
+      ) : !rows.length ? (
+        <small>暂无已确认的采样记录</small>
+      ) : (
+        <>
+          <select aria-label="趋势指标" value={selected} onChange={(e) => choose(e.target.value)}>
+            {available.map((k) => (
+              <option key={k} value={k}>
+                {fields[k][0]} {fields[k][1]}
+              </option>
+            ))}
+          </select>
+          <Spark points={rows} metric={selected} />
+          <small>
+            {when(rows[0].At)} 至 {when(rows.at(-1).At)} · {series.length} 个有效点
+          </small>
+          {selected === 'State' ? (
+            <small>上方正常，下方异常。采样中断处留空。</small>
+          ) : (
+            series.length > 0 && (
+              <small>
+                峰值 {fixed(Math.max(...series.map((p) => value(p, selected))))} {fields[selected][1]}
+              </small>
+            )
+          )}
+          {!!latest?.At && (
+            <div className="trendValues">
+              {available
+                .filter((k) => k !== 'State' && value(latest, k) != null)
+                .map((k) => (
+                  <small key={k}>
+                    {fields[k][0]} {fixed(value(latest, k))} {fields[k][1]}
+                  </small>
+                ))}
+            </div>
+          )}
+          {!!latest?.At && (
+            <small>
+              最近采样 {when(latest.At)} · {latest.Text}
+            </small>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+export function summary(nodes) {
+  const active = nodes.filter((n) => n.checks.length)
+  if (!active.length) return '仅登记'
+  if (active.some((n) => n.latest?.State === 'bad')) return '异常'
+  if (active.some((n) => n.latest?.State === 'warn')) return '有风险'
+  if (active.some((n) => n.latest?.State === 'unknown')) return '状态未知'
+  return active.every((n) => n.latest) ? '正常' : '待验证'
+}
+const tone = (text) =>
+  text === '正常' ? 'good' : text === '异常' ? 'red' : text === '有风险' ? 'warn' : 'unknown'
+
+export function Monitor({ catalog, data, query, request, page, go, Table, reload }) {
+  const { projects, resources } = catalog,
+    events = catalog.events || []
+  const index = new Map(resources.map((n) => [n.key, n]))
+  const [chosen, pick] = useState(''),
+    [error, warn] = useState(''),
+    [busy, wait] = useState(false)
+  const time = Date.now() / 1000
+  const values = (e) => [
+    e.Message,
+    phase[e.Phase],
+    index.get(e.Key)?.name || e.Key,
+    index.get(e.Key)?.projects.join('、') || '—',
+    when(e.Opened),
+    e.Ended ? when(e.Ended) : Math.max(0, Math.floor((time - e.Opened) / 60)) + ' 分钟',
+  ]
+  const list = events.filter((e) => search(values(e), query))
+  const active = events.filter((e) => !e.Ended)
+  const event = list.find((e) => e.ID === chosen) || list[0]
+  const item = index.get(event?.Key)
+  const edit = data.Role !== 'viewer'
+  async function ack() {
+    wait(true)
+    try {
+      await request('ack', { space: data.Space, target: event.ID })
+      reload()
+      warn('')
+    } catch (e) {
+      warn(e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  if (page === 'events')
+    return (
+      <div className="scanPage">
+        {event && (
+          <section className="briefing">
+            <div>
+              <small>
+                {phase[event.Phase]} · {when(event.Opened)}
+              </small>
+              <h2>
+                {item?.name} · {event.Message}
+              </h2>
+              <p>
+                {item?.projects.join('、')} · {item?.host} {event.Actor && ' · 已由 ' + event.Actor + ' 确认'}
+              </p>
+              {error && <span role="alert">{error}</span>}
+            </div>
+            <div className="row">
+              {edit && event.Phase === 'open' && (
+                <button className="primary" disabled={busy} onClick={ack}>
+                  确认告警
+                </button>
+              )}
+              <button className="border" onClick={() => go('resources', event.Key)}>
+                查看资源
+              </button>
+            </div>
+          </section>
+        )}
+        <Table
+          items={list}
+          columns={['事件', '状态', '资源', '项目', '首次发生', '结束或持续时间']}
+          values={values}
+          select={(e) => pick(e.ID)}
+        />
+      </div>
+    )
+  const groups = projects
+    .map((p) => ({ p, nodes: resources.filter((n) => n.projects.includes(p.title)) }))
+    .filter(({ p, nodes }) => search([p.title, ...nodes.map((n) => n.name)], query))
+  const lead = active.find((e) => e.Phase === 'open') || active[0]
+  const target = index.get(lead?.Key)
+  const count = resources.filter((n) => n.latest?.At).length
+  return (
+    <div className="dailyMonitor">
+      <section className="briefing">
+        <div>
+          <small>
+            {lead ? '今天先处理' : '今日概况'} · {projects.length} 个项目 · {resources.length} 个资源
+          </small>
+          <h2>
+            {lead
+              ? (target?.name || lead.Key) + ' · ' + lead.Message
+              : !projects.length
+                ? '接入第一台服务器'
+                : count
+                  ? '当前没有活动告警'
+                  : '等待首次采样'}
+          </h2>
+          <p>
+            {lead
+              ? target?.projects.join('、') + ' · ' + when(lead.Opened)
+              : !projects.length
+                ? '添加设备，确认发现的项目和监控资源。'
+                : count +
+                  ' 项资源有近期读数，' +
+                  resources.filter((n) => n.checks.length && !n.latest?.At).length +
+                  ' 项等待有效数据。'}
+          </p>
+        </div>
+        <button
+          className="primary"
+          onClick={() => (lead ? go('projects', lead.Key) : go(projects.length ? 'projects' : 'devices'))}
+        >
+          {lead ? '查看影响路径' : projects.length ? '全部项目' : '设备管理'} <ArrowRight />
+        </button>
+      </section>
+      <div className="split">
+        <section>
+          <h2>项目状态</h2>
+          {groups.map(({ p, nodes }) => {
+            const status = summary(nodes)
+            return (
+              <button className="item between" key={p.id} onClick={() => go('projects', p.id)}>
+                <span>
+                  <b>{p.title}</b>
+                  <small>
+                    {nodes.length} 个资源 · {nodes.filter((n) => n.latest?.At).length} 项有读数
+                  </small>
+                </span>
+                <ProjectTrend nodes={nodes} request={request} space={data.Space} />
+                <span className={'tag ' + tone(status)}>{status}</span>
+              </button>
+            )
+          })}
+          {!groups.length && <small>暂无匹配的项目</small>}
+        </section>
+        <section>
+          <div className="between">
+            <h2>待处理 · {active.length}</h2>
+            <button onClick={() => go('events')}>
+              全部事件 <ArrowRight />
+            </button>
+          </div>
+          {active.slice(0, 8).map((e) => (
+            <button key={e.ID} className="item between" onClick={() => go('resources', e.Key)}>
+              <span>
+                <b>{e.Message}</b>
+                <small>
+                  {index.get(e.Key)?.name} · {when(e.Opened)}
+                </small>
+              </span>
+              <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
+            </button>
+          ))}
+          {!active.length && <small>没有待处理事件</small>}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function ProjectTrend({ nodes, space, request }) {
+  const n = nodes.find((n) => n.latest?.MS != null) || nodes.find((n) => n.latest?.CPU != null)
+  const [samples, set] = useState([])
+  useEffect(() => {
+    let gone = false
+    if (n)
+      request('history', { space, target: n.key, revision: 1 })
+        .then((o) => {
+          if (!gone) set(o.History || [])
+        })
+        .catch(() => {
+          if (!gone) set([])
+        })
+    return () => {
+      gone = true
+    }
+  }, [n?.key, n?.latest?.At, space])
+  if (!n || !samples.length) return null
+  const m = n.latest.MS != null ? 'MS' : 'CPU'
+  return (
+    <span className="projectSpark" title={n.name + ' · ' + fields[m][0]}>
+      <Spark points={samples} metric={m} small />
+      <small>
+        {n.name} · {fields[m][0]}
+      </small>
+    </span>
+  )
+}
+
+export function Notifications({ data, request, Table, query }) {
+  const [view, set] = useState(null),
+    [error, warn] = useState(''),
+    [busy, wait] = useState(false)
+  const load = () =>
+    request('notifications', { space: data.Space })
+      .then((r) => set(r.Notify))
+      .catch((e) => warn(e.message))
+  useEffect(() => {
+    load()
+  }, [data])
+  async function act(op, k, name) {
+    wait(true)
+    warn('')
+    try {
+      await request(op, { space: data.Space, target: k, name })
+      await load()
+    } catch (e) {
+      warn(e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  const values = (r) => [r.Body, delivery[r.Status], channels[r.Channel], when(r.Created), r.Attempts]
+  return (
+    <div className="scanPage">
+      <p>站内事件自动记录。外部渠道需由部署管理员为当前空间配置，开启后推送首次告警和恢复通知。</p>
+      {error && <span role="alert">{error}</span>}
+      {view &&
+        Object.entries(channels).map(([k, title]) => {
+          const ready = view.Available?.includes(k),
+            on = view.Enabled?.includes(k)
+          return (
+            <div key={k} className="between item">
+              <strong>{title}</strong>
+              <div className="row">
+                {ready ? (
+                  <button className="border" disabled={busy} onClick={() => act('test-channel', k, '')}>
+                    试发
+                  </button>
+                ) : (
+                  <small>未配置</small>
+                )}
+                {(ready || on) && (
+                  <button className="primary" disabled={busy} onClick={() => act('channel', k, on ? 'off' : 'on')}>
+                    {on ? '停用' : '启用'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      <h2>投递记录</h2>
+      <Table
+        items={(view?.Log || []).filter((r) => search(values(r), query))}
+        columns={['通知', '状态', '渠道', '创建时间', '尝试次数']}
+        values={values}
+      />
+    </div>
+  )
+}

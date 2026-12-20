@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
 import { kinds, describe, evidence, routes, projectNames } from './discovery.js'
+import { Monitor, Notifications, Trend, summary } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过' }
 const matches = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
@@ -237,12 +238,15 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   )
 }
 
-function Library({ catalog, data, query, page, request, go, reload }) {
+function Library({ catalog, data, query, page, request, go, reload, initial }) {
   const { resources, projects, edges, generation } = catalog
-  const [id, pick] = useState('')
-  const [host, filter] = useState('')
-  const [key, select] = useState('')
-  const [graph, show] = useState(false)
+  const focus = resources.find((r) => r.key === initial)
+  const start =
+    page === 'projects' ? projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
+  const [id, pick] = useState(start?.id || '')
+  const [host, filter] = useState(focus?.host || '')
+  const [key, select] = useState(focus?.key || '')
+  const [graph, show] = useState(!!start)
   const [op, action] = useState('')
   const [title, edit] = useState('')
   const [error, warn] = useState('')
@@ -286,23 +290,23 @@ function Library({ catalog, data, query, page, request, go, reload }) {
       </div>
     )
   if (page === 'projects' && !project) {
-    const summary = (p) => {
+    const projectRow = (p) => {
       const all = members(p)
       return [
         p.title,
         all.some((n) => n.kind === 'site') ? '含网站入口' : '无网站入口',
         all.length,
         all.filter((n) => n.projects.length > 1).length,
-        all.filter((n) => n.checks.length).length,
+        summary(all),
       ]
     }
     return (
       <section className="scanPage">
         <Table
           key={query}
-          items={projects.filter((p) => matches(summary(p), query))}
-          columns={['项目名称', '入口类型', '资源', '共享资源', '待验证']}
-          values={summary}
+          items={projects.filter((p) => matches(projectRow(p), query))}
+          columns={['项目名称', '入口类型', '资源', '共享资源', '监控状态']}
+          values={projectRow}
           select={choose}
         />
       </section>
@@ -400,7 +404,9 @@ function Library({ catalog, data, query, page, request, go, reload }) {
             select(node.key)
             show(false)
           }}
-        />
+        >
+          {node.checks.length > 0 && <Trend key={node.key} resource={node} request={request} space={data.Space} />}
+        </Topology>
       ) : (
         <>
           {selected && (
@@ -413,6 +419,39 @@ function Library({ catalog, data, query, page, request, go, reload }) {
               </div>
               <div>归属 · {selected.projects.join('、')}</div>
               <div>检查计划 · {schedule(selected.checks)}</div>
+              {selected.protocol && (
+                <div className="row">
+                  检查协议 · {selected.protocol.toUpperCase()}
+                  {data.Role !== 'viewer' && (
+                    <button
+                      className="border"
+                      disabled={busy}
+                      onClick={async () => {
+                        lock(true)
+                        warn('')
+                        try {
+                          await request('protocol', {
+                            space: data.Space,
+                            target: selected.key,
+                            name: selected.protocol === 'https' ? 'http' : 'https',
+                          })
+                          reload()
+                        } catch (e) {
+                          warn(e.message)
+                        } finally {
+                          lock(false)
+                        }
+                      }}
+                    >
+                      切换到 {selected.protocol === 'https' ? 'HTTP' : 'HTTPS'}
+                    </button>
+                  )}
+                  {error && <small role="alert">{error}</small>}
+                </div>
+              )}
+              {selected.checks.length > 0 && (
+                <Trend key={selected.key} resource={selected} request={request} space={data.Space} />
+              )}
               <button onClick={() => select('')}>收起详情</button>
             </aside>
           )}
@@ -436,7 +475,7 @@ export function CatalogPage(props) {
   const [error, warn] = useState(false)
   const [tick, refresh] = useState(0)
   useEffect(() => {
-    if (page === 'discovery' && !scan) return
+    if ((page === 'discovery' && !scan) || page === 'notifications') return
     let canceled = false
     request('catalog', { space: data.Space })
       .then((r) => {
@@ -452,10 +491,13 @@ export function CatalogPage(props) {
       canceled = true
     }
   }, [data, scan, tick, page])
+  if (page === 'notifications') return data.Role === 'viewer' ? null : <Notifications {...props} Table={Table} />
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))
     return <Discovery {...props} initialize={data.Role === 'viewer' ? null : start} />
   if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>
   if (!catalog) return <p>正在读取项目…</p>
+  if (['daily', 'events'].includes(page))
+    return <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />
   return scan ? (
     <Initialize
       {...props}
@@ -467,6 +509,6 @@ export function CatalogPage(props) {
       }}
     />
   ) : (
-    <Library {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
+    <Library {...props} initial={props.initial} catalog={catalog} reload={() => refresh(tick + 1)} />
   )
 }

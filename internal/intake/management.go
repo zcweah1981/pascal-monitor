@@ -22,7 +22,9 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
-	Detail                  *deviceDetail `json:",omitempty"`
+	History                 []point           `json:",omitempty"`
+	Notify                  *notificationView `json:",omitempty"`
+	Detail                  *deviceDetail     `json:",omitempty"`
 	User, Space, Role, Code string
 	Spaces                  []workspace
 	Members                 []member
@@ -151,7 +153,19 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
+		if err == nil {
+			err = readStatus(tx, o.Space, o.Catalog, now)
+		}
 		return o, err
+	}
+	if in.Space != "" && (op == "history" || op == "ack" || op == "protocol" || op == "notifications" || op == "channel" || op == "test-channel") {
+		if op != "history" && o.Role == "viewer" {
+			return o, invalid
+		}
+		if err = db.monitorAction(tx, &o, op, in, now); err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
 	}
 	if op == "device" || op == "task-preview" || op == "task-confirm" || op == "task-cancel" {
 		if in.Space == "" || !discovery.ValidIdentifier(in.Host) || (op != "device" && o.Role == "viewer") {

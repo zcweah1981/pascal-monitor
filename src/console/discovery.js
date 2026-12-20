@@ -36,7 +36,7 @@ export function evidence(node) {
 }
 
 export function describe(node, scan) {
-  if (node.checks) return node.checks.length ? '待验证' : '仅登记'
+  if (node.checks) return node.checks.length ? node.latest?.Text || '待验证' : '仅登记'
   if (node.excluded) return reasons[node.excluded] || '不推荐'
   if (node.instance && scan.states[node.instance]) return reasons[scan.states[node.instance]]
   if (node.kind === 'host') return '采集来源'

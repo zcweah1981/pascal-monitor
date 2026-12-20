@@ -90,7 +90,7 @@ export function Table({ items, columns, values, select, renderLast }) {
   )
 }
 
-export function Topology({ scan, model, query, node, set, detail }) {
+export function Topology({ scan, model, query, node, set, detail, children }) {
   const panel = useRef()
   function inspect(key) {
     set(key)
@@ -118,7 +118,9 @@ export function Topology({ scan, model, query, node, set, detail }) {
         <Glyph />
         <small>{kinds[n.kind]}</small>
         <b>{n.name}</b>
-        <small className={n.excluded ? 'warn' : ''}>{describe(n, scan)}</small>
+        <small className={n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
+          {describe(n, scan)}
+        </small>
       </button>
     )
   }
@@ -164,7 +166,10 @@ export function Topology({ scan, model, query, node, set, detail }) {
           <Icon />
           {node.name}
         </h3>
-        <strong className={node.excluded ? 'warn' : ''}>{describe(node, scan)}</strong>
+        <strong className={node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
+          {describe(node, scan)}
+        </strong>
+        {children}
         <p>{evidence(node)}</p>
         <div>归属 · {node.projects.join('、') || '待确认'}</div>
         {node.checks ? (
@@ -177,7 +182,12 @@ export function Topology({ scan, model, query, node, set, detail }) {
             {node.confidence === 'high' ? '高' : '低'}置信度
           </div>
         )}
-        {node.instance && <div>实例 · {node.instance.slice(0, 12)}</div>}
+        {node.instance && (
+          <div>
+            {node.latest?.Instance ? '当前实例' : '发现时实例'} ·{' '}
+            {(node.latest?.Instance || node.instance).slice(0, 12)}
+          </div>
+        )}
         {!!connections.length && (
           <div>
             <small>相邻资源</small>

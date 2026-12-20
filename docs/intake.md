@@ -36,7 +36,7 @@ mkdir -m 700 server-state device-state
 
 [默认入口](https://www.biztint.com/) 在浏览器中显示登录界面。`GET /ready` 以及未请求 HTML 的 `GET /` 检查接入进程与 SQLite 连接，正常返回 200 和服务名、就绪状态，连接失败返回 503，均禁止缓存。它不验证写入、设备心跳或被监控网站的可用性。初始化与恢复所有者的命令仅可在服务器本地执行。
 
-[Compose 配置](../deploy/compose.yaml) 使用独立项目和本地镜像。准备与目标架构相符的静态二进制，镜像只放该文件。以下示例在 Linux amd64 上执行，先在仓库构建，再将二进制和 Compose 文件单独放到部署目录。不要上传仓库或本地环境文件。
+[Compose 配置](../deploy/compose.yaml) 使用独立项目和本地镜像。准备与目标架构相符的静态二进制，镜像只放该文件和公网 TLS 校验所需的可信 CA 证书包。以下示例在 Linux amd64 上执行，先在仓库构建，再将二进制和 Compose 文件单独放到部署目录。不要上传仓库或本地环境文件。
 
 ```sh
 npm ci
@@ -50,7 +50,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflag
 ```sh
 chmod 0555 pascal-server
 version=$(sha256sum pascal-server | cut -c1-16)
-tar -cf - pascal-server | docker import - "pascal-monitor/server:$version"
+tar -cf - pascal-server -C / etc/ssl/certs/ca-certificates.crt | docker import - "pascal-monitor/server:$version"
 printf 'PASCAL_VERSION=%s\n' "$version" > .env
 docker compose config -q && docker compose up -d --no-deps --pull never server
 docker compose exec -T server /pascal-server status -state /state -workspace studio -host lab-01
@@ -66,7 +66,7 @@ docker compose exec -T server /pascal-server status -state /state -workspace stu
 | --- | --- | --- |
 | `/api/pascal/v1/pair` | Bearer 一次性配对码，正文只有 host | 返回随机设备凭据，数据库只存 SHA-256 摘要 |
 | `/api/pascal/v1/disconnect` | Bearer 本机设备凭据，正文为空对象 | 仅撤销当前凭据并写入审计，重复提交或已轮换的旧凭据均返回成功，不影响新凭据或待用配对码 |
-| `/api/pascal/v1/health` | Bearer 设备凭据，版本、架构、运行时间和主机指标 | 更新当前身份最近一次采样 |
+| `/api/pascal/v1/health` | Bearer 设备凭据，版本、架构、运行时间和主机指标 | 更新当前身份的最近读数，返回已确认的容器键 Watch。可选 At 和 Containers 用于[监控入库](monitoring.md) |
 | `/api/pascal/v1/tasks` | Bearer 设备凭据，Choices 授权列表或 Receipt 回执，限制 64 KiB 以内 | 返回至多一个绑定该设备的预检或执行租约，或确认回执 |
 | `/api/pascal/v1/heartbeat` | Bearer 设备凭据，正文为空对象 | 服务端按接收时间更新心跳 |
 | `/api/pascal/v1/snapshots` | Bearer 设备凭据，正文为原始脱敏快照 v1 或 v2 | 服务端独立归类并返回扫描版本 revision |
@@ -85,8 +85,8 @@ docker compose exec -T server /pascal-server status -state /state -workspace stu
 
 - 配对后尚未收到心跳为 `paired`。正常时为 `online`，距离上次心跳满 90 秒为 `offline`，撤销后为 `revoked`。状态按查询时刻计算。离线后历史拓扑仅代表最近一次发现，不代表当前容器或公网网站健康。
 - 首次连接立即发送心跳和快照。正常情况下约每 30 秒心跳、5 分钟复扫。连接失败后按秒级指数退避并加入随机延迟，最长 30 秒。恢复连接后重新采集最新快照。401 或 403 终止连接，避免持续重试无效凭据。当前不补传离线期间的中间状态。
-- `intake.sqlite` 使用 `user_version=4`，打开版本 1、2 或 3 时执行[控制台迁移](console.md)，不认识的版本拒绝打开。按工作空间、主机、扫描版本保存快照字段和服务端计算的候选拓扑。采集时间单列为 Unix 纳秒，心跳及接收时间使用 Unix 秒。拓扑内含候选资源、项目归属、实例 ID、依赖边及证据。同一快照重放不产生新版本。内容相同但采集时间更新时刷新时间，内容变化产生新版本。权限不足时保留旧版本，禁止据此删除资源。当前没有自动清理历史的策略。
-- 数据库目录含设备认证摘要和主机业务元数据。备份前停写并妥善保护副本。现阶段只提供本地 SQLite，未完成 PostgreSQL 契约、定时检查及定时维护。
+- `intake.sqlite` 使用 `user_version=5`，打开版本 1 至 4 时执行[控制台迁移](console.md)，不认识的版本拒绝打开。按工作空间、主机、扫描版本保存快照字段和服务端计算的候选拓扑。采集时间单列为 Unix 纳秒，心跳及接收时间使用 Unix 秒。拓扑内含候选资源、项目归属、实例 ID、依赖边及证据。同一快照重放不产生新版本。内容相同但采集时间更新时刷新时间，内容变化产生新版本。权限不足时保留旧版本，禁止据此删除资源。发现历史长期保留，监控样本保留 7 天。
+- 数据库目录含设备认证摘要和主机业务元数据。备份前停写并妥善保护副本。现阶段只提供本地 SQLite，未完成 PostgreSQL 契约及定时维护。
 
 ## 验证记录
 

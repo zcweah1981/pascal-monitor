@@ -10,11 +10,13 @@ import (
 )
 
 type Health struct {
-	Version string
-	Arch    string
-	Seconds int64
-	Metrics agent.Metrics
-	RX, TX  *uint64
+	At         int64                    `json:",omitempty"`
+	Containers map[string]agent.Reading `json:",omitempty"`
+	Version    string
+	Arch       string
+	Seconds    int64
+	Metrics    agent.Metrics
+	RX, TX     *uint64
 }
 
 type Choice struct{ Action, Target string }

@@ -25,6 +25,9 @@ import {
   X,
   UserCircle,
   Pulse,
+  Newspaper,
+  Bell,
+  Gear,
 } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import light from '../prototype/pascal-light.svg?inline'
@@ -39,15 +42,22 @@ import { Device } from './Device.jsx'
 const roles = { owner: '所有者', admin: '管理员', viewer: '只读成员' }
 const states = { online: '在线', offline: '离线', paired: '等待心跳', pending: '待配对', revoked: '已撤销' }
 const pages = {
-  devices: ['设备管理', HardDrives],
-  discovery: ['资源发现', Graph],
+  daily: ['今日简报', Newspaper],
   projects: ['项目', Stack],
   resources: ['资源', Database],
+  events: ['事件', Bell],
+  devices: ['设备管理', HardDrives],
+  discovery: ['资源发现', Graph],
+  notifications: ['通知设置', Gear],
   members: ['成员权限', UsersThree],
   spaces: ['工作空间', Buildings],
   audit: ['操作记录', ListChecks],
 }
 const actions = {
+  ack: '确认告警',
+  protocol: '修改网站协议',
+  channel: '设置通知渠道',
+  'test-channel': '试发通知',
   'task-preview': '申请维护预览',
   'task-confirm': '确认维护',
   'task-cancel': '取消维护',
@@ -530,7 +540,7 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
 function App() {
   const [night, toggle] = useState(() => localStorage.getItem('pm-theme') === 'dark')
   const [data, set] = useState()
-  const [page, navigate] = useState('devices')
+  const [page, navigate] = useState('daily')
   const [query, search] = useState('')
   const [modal, open] = useState(null)
   const [drawer, expand] = useState(false)
@@ -544,8 +554,8 @@ function App() {
     focusHost(host)
     refresh(data.Space)
   }
-  function go(p) {
-    focusHost('')
+  function go(p, focus = '') {
+    focusHost(focus)
     navigate(p)
     search('')
     expand(false)
@@ -555,7 +565,7 @@ function App() {
   function reset() {
     epoch.current++
     set(null)
-    go('devices')
+    go('daily')
     sessionStorage.removeItem('pm-space')
   }
   async function refresh(space, quiet = false) {
@@ -566,7 +576,7 @@ function App() {
       if (o.Space) sessionStorage.setItem('pm-space', o.Space)
       set(o)
       warn('')
-      if (o.Role === 'viewer' && page === 'audit') go('devices')
+      if (o.Role === 'viewer' && ['audit', 'notifications'].includes(page)) go('daily')
     } catch (e) {
       if (n !== epoch.current) return
       if (e.status === 403 && space) {
@@ -607,7 +617,7 @@ function App() {
         reset()
         return
       }
-      if (action === 'login') go('devices')
+      if (action === 'login') go('daily')
       open(
         o.Code
           ? {
@@ -639,7 +649,7 @@ function App() {
     </button>
   )
   const change = (id) => {
-    go('devices')
+    go('daily')
     refresh(id)
   }
   const show = (item) => {
@@ -653,7 +663,7 @@ function App() {
       <nav>
         {Object.entries(pages).map(
           ([id, [text, Icon]]) =>
-            (id !== 'audit' || data?.Role !== 'viewer') && (
+            (!['audit', 'notifications'].includes(id) || data?.Role !== 'viewer') && (
               <button title={text} key={id} className={page === id ? 'on' : ''} onClick={() => go(id)}>
                 <Icon />
                 <span>{text}</span>
@@ -684,7 +694,7 @@ function App() {
             <List />
           </button>
         )}
-        <button className="homeLink" onClick={() => go('devices')}>
+        <button className="homeLink" onClick={() => go('daily')}>
           <img src={mark} width="35" height="35" alt="" />
           <span>Pascal Monitor</span>
         </button>
@@ -750,6 +760,9 @@ function App() {
                   {space.Title} ·{' '}
                   {
                     {
+                      daily: '项目状态、近期采样与待处理告警',
+                      events: '当前告警与最近 7 天的事件，确认后仍持续检查',
+                      notifications: '管理告警和恢复通知，查看最近 100 条投递记录',
                       projects: '查看已确认的项目、共享资源和拓扑关系',
                       resources: '仅显示已入库资源，首次检查前为待验证',
                       discovery: '按设备查看采集结果、候选项目与依赖关系',
@@ -778,7 +791,7 @@ function App() {
                 {error}
               </p>
             )}
-            {['discovery', 'projects', 'resources'].includes(page) ? (
+            {['daily', 'events', 'notifications', 'discovery', 'projects', 'resources'].includes(page) ? (
               <CatalogPage
                 Modal={Modal}
                 page={page}

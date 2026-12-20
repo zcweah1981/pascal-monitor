@@ -16,8 +16,7 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/uplink"
 )
 
-// The privileged reader has no access to device credentials and never
-// interprets input from its peer. Only a validated snapshot crosses the socket.
+// Requests can select only keys matched to local inventory, never Docker paths.
 func managed(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 2 && args[0] == "disconnect" {
 		client, err := uplink.Load(args[1])
@@ -36,6 +35,13 @@ func managed(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		if args[0] == "inventory" {
+			var watch []string
+			if json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&watch) != nil || len(watch) > 1024 {
+				return fmt.Errorf("invalid selection")
+			}
+			if len(watch) > 0 {
+				return json.NewEncoder(out).Encode(agent.Observe(ctx, report.Snapshot, watch))
+			}
 			return json.NewEncoder(out).Encode(report.Snapshot)
 		}
 		fmt.Fprintf(out, "Docker · %s（%d 个容器）\nCaddy · %s\nNginx · %s\n识别到 %d 个站点\n", report.Docker, len(report.Snapshot.Services), report.Caddy, report.Nginx, len(report.Snapshot.Routes))
@@ -57,7 +63,7 @@ func managed(ctx context.Context, args []string, out io.Writer) error {
 		}
 		ctx, stop := context.WithCancel(ctx)
 		defer stop()
-		go reportHealth(ctx, client)
+		go reportHealth(ctx, client, args[2])
 		var available bool
 		return client.RunReady(ctx, func() discovery.Snapshot { s, ok := readFeed(client.Host(), args[2]); available = ok; return s }, out, func() {
 			if !available {
@@ -79,6 +85,7 @@ func readFeed(host, path string) (discovery.Snapshot, bool) {
 	if err == nil {
 		defer conn.Close()
 		conn.SetDeadline(time.Now().Add(10 * time.Second))
+		json.NewEncoder(conn).Encode([]string{})
 		s, err := discovery.Decode(io.LimitReader(conn, 4<<20))
 		if err == nil && s.Host == host {
 			return s, true

@@ -136,8 +136,10 @@ func FromCredential(b []byte) (*Client, error) {
 
 func (c *Client) Host() string { return c.id.Host }
 
-func (c *Client) Health(ctx context.Context, data any) error {
-	return c.post(ctx, "health", data, &struct{ OK bool }{})
+func (c *Client) Health(ctx context.Context, data any) ([]string, error) {
+	var reply struct{ Watch []string }
+	err := c.post(ctx, "health", data, &reply)
+	return reply.Watch, err
 }
 
 func (c *Client) Tasks(ctx context.Context, data, response any) error {
@@ -192,7 +194,11 @@ func (c *Client) post(ctx context.Context, op string, data, result any) error {
 	case resp.StatusCode != 200:
 		return rejected
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(result) != nil {
+	limit := int64(4096)
+	if op == "health" {
+		limit = 1 << 20
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(result) != nil {
 		return retry
 	}
 	return nil

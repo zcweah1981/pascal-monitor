@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,18 +68,37 @@ func traffic() (*uint64, *uint64) {
 	return &rx, &tx
 }
 
-func reportHealth(ctx context.Context, c *uplink.Client) {
+func reportHealth(ctx context.Context, c *uplink.Client, path string) {
 	start := time.Now()
 	h := operations.Health{Arch: runtime.GOARCH, Version: version("/proc/self/exe")}
+	var watch []string
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
 	for ctx.Err() == nil {
+		h.At = time.Now().Unix()
 		h.Metrics, _ = agent.Sample()
 		h.RX, h.TX = traffic()
 		h.Seconds = int64(time.Since(start).Seconds())
-		c.Health(ctx, h)
+		h.Containers = nil
+		if len(watch) > 0 && len(watch) <= 1024 {
+			conn, err := net.DialTimeout("unix", path, 2*time.Second)
+			if err == nil {
+				conn.SetDeadline(time.Now().Add(12 * time.Second))
+				if json.NewEncoder(conn).Encode(watch) == nil {
+					if json.NewDecoder(io.LimitReader(conn, 1<<20)).Decode(&h.Containers) != nil {
+						h.Containers = nil
+					}
+				}
+				conn.Close()
+			}
+		}
+		if keys, err := c.Health(ctx, h); err == nil {
+			watch = keys
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(29 * time.Second):
+		case <-tick.C:
 		}
 	}
 }

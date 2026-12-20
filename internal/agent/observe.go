@@ -1,0 +1,100 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+)
+
+// Only scalar counters leave the local reader. CPU is a cumulative nanosecond
+// counter so that a single non-streaming stats request per interval is enough.
+type Reading struct {
+	State                        string
+	Instance                     string
+	CPU, Memory, Limit, Restarts *uint64
+}
+
+var instanceID = regexp.MustCompile("^[a-f0-9]{64}$")
+
+func (r Reading) Valid() bool {
+	switch r.State {
+	case "missing", "unknown":
+		return r.Instance == ""
+	case "running", "stopped", "exited":
+		return instanceID.MatchString(r.Instance)
+	}
+	return false
+}
+
+func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[string]Reading {
+	out := map[string]Reading{}
+	graph, err := discovery.Classify(s)
+	if err != nil || s.Docker != "ok" {
+		return out
+	}
+	states := map[string]string{}
+	for _, v := range s.Services {
+		states[v.Instance] = v.State
+	}
+	instances := map[string]string{}
+	for _, n := range graph.Candidates {
+		if instanceID.MatchString(n.Instance) {
+			instances[n.Key] = n.Instance
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	jobs := make(chan string, len(watch))
+	for _, key := range watch {
+		jobs <- key
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for range min(6, len(watch)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for key := range jobs {
+				id := instances[key]
+				r := Reading{State: "missing"}
+				if id != "" {
+					r = Reading{State: states[id], Instance: id}
+					r.measure(ctx)
+				}
+				mu.Lock()
+				out[key] = r
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+func (r *Reading) measure(ctx context.Context) {
+	path := "/containers/" + r.Instance
+	var info struct{ RestartCount *uint64 }
+	if raw, e := dockerRead(ctx, "/run/docker.sock", path+"/json"); e == nil && json.Unmarshal(raw, &info) == nil {
+		r.Restarts = info.RestartCount
+	}
+	if r.State != "running" {
+		return
+	}
+	var stats struct {
+		CPU struct {
+			Usage struct {
+				Total *uint64 `json:"total_usage"`
+			} `json:"cpu_usage"`
+		} `json:"cpu_stats"`
+		Memory struct{ Usage, Limit *uint64 } `json:"memory_stats"`
+	}
+	if raw, e := dockerRead(ctx, "/run/docker.sock", path+"/stats?stream=false&one-shot=true"); e == nil && json.Unmarshal(raw, &stats) == nil {
+		r.CPU = stats.CPU.Usage.Total
+		r.Memory = stats.Memory.Usage
+		r.Limit = stats.Memory.Limit
+	}
+}
