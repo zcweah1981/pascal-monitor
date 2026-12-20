@@ -1,3 +1,3 @@
 module github.com/zcweah1981/pascal-monitor
 
-go 1.23.0
+go 1.24.0

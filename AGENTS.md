@@ -202,6 +202,7 @@ refactor: extract report summary formatter
 
 ### 4. 数据、权限与安全
 
+- [本机维护](docs/operations.md) 仅由显式的 `pascal-agent ops` 进入，代码在 `internal/operations/`。发现结果不能授权操作。变更限本机策略中的具体对象，先预览、确认、记录审计，再执行和复核。禁止任意命令、自动重试和给采集账户追加 Docker 控制权限。真实写操作另行取得目标与范围授权。
 - 采集范围逐模块授权，主机本地按白名单提取。不得传输原始环境变量、完整命令、日志正文、口令和私钥。只读挂载 Docker Socket 不能保证操作只读。
 - 允许按任务需要读取仓库根目录已忽略的 `.deploy.env`。按完整前缀分别解析 `SERVERHOST-TEST` 测试配置与 `BYTESIGN-DEPLOY` 部署配置，不能混用、整文件执行或把文件打进产物。只在内存使用所需字段，私钥路径交给 SSH 客户端。不得回显、复制到文档或日志、提交或外传凭据。Agent 本身不得加载该文件。
 - 配置可读不代表授权部署。按用户确认的目标和范围执行，测试不操作部署机、DNS 或生产服务。保留 SSH 主机密钥校验，使用普通身份运行采集器。
@@ -225,6 +226,6 @@ refactor: extract report summary formatter
 
 - 前端使用 Node.js 22 或 24，首次检出运行 `npm ci`。先检查本地 5206 端口，已有本项目服务可复用，否则运行 `npm run dev`。按改动在浏览器走受影响的场景，发现向导入口为 `/?view=install`。
 - 静态托管改动先运行 `npm run build` 再运行 `npm run test:sites`。产物必须包含 `dist/client/index.html`、`dist/server/index.js` 和 `dist/.openai/hosting.json`。离线交付运行 `npm run offline` 并检查生成文件。`npm test` 包含托管和工作空间测试，依赖先前构建。
-- Go 改动运行 `gofmt`、`go test ./...`、`go vet ./...` 和 [样本预览](README.md#发现预览)。修改身份或归类规则时复验乱序、跨主机、容器替换、权限不足、歧义和敏感字段拒绝。
+- Go 1.24+，改动运行 `gofmt`、`go test ./...`、`go vet ./...` 和 [样本预览](README.md#发现预览)。修改身份或归类规则时复验乱序、跨主机、容器替换、权限不足、歧义和敏感字段拒绝。
 - 原型逻辑运行 `npm run test:workspace`。发现规则或样本改动后运行 `node scripts/sync-discovery.mjs`，再用 `npm run check:discovery` 比对 Go 输出。项目、权限、接入或状态联动改动还要运行 [浏览器回归](README.md#浏览器回归)，检查真实点击、刷新和窄屏。
 - 样本与浏览器演练不能证明采集权限、持久化、租户隔离、探测或通知可用。真实环境验收条件见 [阶段计划](PLAN.md)。
