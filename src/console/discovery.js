@@ -1,0 +1,133 @@
+export const kinds = {
+  host: '宿主机',
+  domain: '域名',
+  certificate: 'TLS 证书',
+  site: '网站',
+  container: '容器',
+  database: '数据库',
+}
+export const moduleLabel = { ok: '已采集', denied: '权限不足', unchecked: '未检查' }
+const reasons = {
+  running: '运行中',
+  stopped: '已停止',
+  exited: '已退出',
+  test: '测试资源',
+  'one-off': '一次性任务',
+}
+const sources = {
+  host: '设备身份',
+  'no-compose-labels': '缺少完整 Compose 标签',
+  'proxy-routes': '共享网络与转发配置',
+  'route-unresolved': '上游缺失或匹配不唯一',
+  'conditional-only': '仅有条件分支',
+  'route-unresolved:redirect': '重定向',
+  'route-unresolved:unix': '本机套接字',
+  'route-unresolved:external': '外部上游',
+}
+
+export function evidence(node) {
+  const proof = node.evidence.replace(/^tls\+/, '')
+  if (proof.startsWith('compose:')) return 'Compose · ' + proof.slice(8).replace('/', ' / ')
+  if (proof.startsWith('route:')) {
+    const [proxy, network, upstream] = proof.slice(6).split('/')
+    return proxy + ' → ' + upstream + ' · 网络 ' + network
+  }
+  return sources[proof] || '待核对'
+}
+
+export function describe(node, scan) {
+  if (node.excluded) return reasons[node.excluded] || '不推荐'
+  if (node.instance && scan.states[node.instance]) return reasons[scan.states[node.instance]]
+  if (node.kind === 'host') return '采集来源'
+  return node.recommended ? '待验证' : '待确认'
+}
+
+export function projectNames(graph) {
+  return [...new Set(graph.candidates.flatMap((n) => n.projects))].sort((a, b) => a.localeCompare(b))
+}
+export function inGroup(node, project) {
+  if (!project) return true
+  if (project === '?') return !node.projects.length
+  if (project === '*') return node.projects.length > 1
+  return node.projects.includes(project)
+}
+
+// Match each ingress and upstream by the entire proof. Matching only by the
+// shared proxy would connect every site to every service behind it.
+export function routes(graph, project) {
+  const nodes = graph.candidates.filter((n) => inGroup(n, project))
+  const index = new Map(nodes.map((n) => [n.key, n]))
+  const incoming = new Map(),
+    outgoing = new Map()
+  for (const edge of graph.edges) {
+    if (!index.has(edge.from) || !index.has(edge.to)) continue
+    if (!incoming.has(edge.to)) incoming.set(edge.to, [])
+    incoming.get(edge.to).push(edge)
+    if (!outgoing.has(edge.from)) outgoing.set(edge.from, new Map())
+    outgoing.get(edge.from).set(edge.evidence, edge)
+  }
+  const paths = [],
+    used = new Set()
+  function append(items, proof) {
+    const chain = items.filter(Boolean)
+    chain.forEach((n) => used.add(n.key))
+    paths.push({ chain, proof })
+  }
+  for (const site of nodes.filter((n) => n.kind === 'site')) {
+    const before = (incoming.get(site.key) || []).map((e) => index.get(e.from))
+    const prefix = [before.find((n) => n.kind === 'domain'), before.find((n) => n.kind === 'certificate'), site]
+    let matched = false
+    for (const edge of outgoing.get(site.key)?.values() || []) {
+      const next = outgoing.get(edge.to)?.get(edge.evidence)
+      if (!next) continue
+      append([...prefix, index.get(edge.to), index.get(next.to)], edge.evidence)
+      matched = true
+    }
+    if (!matched) append(prefix, '')
+  }
+  return {
+    nodes,
+    paths,
+    other: nodes.filter((n) => n.kind !== 'host' && !used.has(n.key)),
+    host: graph.candidates.find((n) => n.kind === 'host'),
+  }
+}
+
+export function changes(current, prior) {
+  function links(graph) {
+    const map = new Map()
+    for (const e of graph.edges || []) {
+      if (!map.has(e.from)) map.set(e.from, [])
+      map.get(e.from).push([e.to, e.evidence])
+    }
+    return map
+  }
+  const oldLinks = links(prior.graph),
+    newLinks = links(current.graph)
+  const before = new Map(prior.graph.candidates.map((n) => [n.key, n]))
+  const result = []
+  for (const node of current.graph.candidates) {
+    const old = before.get(node.key)
+    before.delete(node.key)
+    if (!old) {
+      result.push([node, '本次发现'])
+      continue
+    }
+    const tags = []
+    if (old.instance !== node.instance) tags.push('实例替换')
+    if (old.projects.join() !== node.projects.join()) tags.push('归属变化')
+    if (JSON.stringify(oldLinks.get(node.key)) !== JSON.stringify(newLinks.get(node.key))) tags.push('依赖变化')
+    if (prior.states[old.instance] !== current.states[node.instance] || old.excluded !== node.excluded)
+      tags.push('状态变化')
+    if (
+      old.name !== node.name ||
+      old.kind !== node.kind ||
+      old.evidence !== node.evidence ||
+      old.recommended !== node.recommended
+    )
+      tags.push('识别变化')
+    if (tags.length) result.push([node, tags.join('、')])
+  }
+  for (const node of before.values()) result.push([node, '本次未见'])
+  return result
+}

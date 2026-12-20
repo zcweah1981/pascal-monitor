@@ -10,6 +10,7 @@
 
 ```sh
 npm ci
+npm run build:agents
 npm run build:console
 go build -trimpath -o pascal-server ./cmd/pascal-server
 go build -trimpath -o pascal-agent ./cmd/pascal-agent
@@ -39,6 +40,7 @@ mkdir -m 700 server-state device-state
 
 ```sh
 npm ci
+npm run build:agents
 npm run build:console
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o pascal-server ./cmd/pascal-server
 ```

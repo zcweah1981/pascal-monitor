@@ -4,13 +4,13 @@
 
 Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.md)，支持容器状态与重启、单个 Compose 服务镜像升级与回退、目录备份、校验和隔离恢复。变更预览提供影响分析，可关联本机发现快照。需要单独的本机策略和操作权限，浏览器与发现流程均不能触发。
 
-[Linux Agent](docs/linux-agent.md) 可单次采集本机指标，从显式授权的容器列表和代理配置生成发现预览。Go 预览命令也可独立读取脱敏快照。[设备接入服务](docs/intake.md) 支持一次性配对、设备认证、心跳重连、发现上报及 SQLite 候选拓扑历史。[正式控制台](docs/console.md) 提供所有者激活、账号登录、工作空间、成员权限和设备管理。静态交互原型继续独立运行。正式监控入库、真实告警和支付尚未实现。
+[Linux Agent](docs/linux-agent.md) 可单次采集本机指标，从显式授权的容器列表和代理配置生成发现预览。Go 预览命令也可独立读取脱敏快照。[设备接入服务](docs/intake.md) 支持一次性配对、设备认证、心跳重连、发现上报及 SQLite 候选拓扑历史。[正式控制台](docs/console.md) 提供所有者激活、账号登录、工作空间、成员权限、设备管理、Linux Agent 安装向导及真实快照的项目归类与拓扑预览。静态交互原型继续独立运行。正式监控入库、真实告警和支付尚未实现。
 
 ## 管理控制台
 
 [打开控制台](https://www.biztint.com/) · [首次登录与权限](docs/console.md) · [部署和回退](docs/intake.md)
 
-在仓库根目录执行 `npm ci`、`npm run build:console`，然后执行 `go build ./cmd/pascal-server`。正式界面随服务端二进制交付。每次前端改动后重新构建，使用 HTTPS 访问。
+在仓库根目录执行 `npm ci`、`npm run build:agents`、`npm run build:console`，然后执行 `go build ./cmd/pascal-server`。正式界面随服务端二进制交付。每次前端改动后重新构建，使用 HTTPS 访问。
 
 ## 交互原型
 

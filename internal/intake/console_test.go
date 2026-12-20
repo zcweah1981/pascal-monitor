@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
 
 func TestConsoleScriptPolicy(t *testing.T) {
@@ -134,6 +136,33 @@ func TestUpgradeAndConsole(t *testing.T) {
 		t.Fatal("missing heartbeat")
 	}
 	do(&admin, "revoke", input{Space: b, Host: "host"}, 403)
+	do(&owner, "discovery", input{Host: "host"}, 400)
+	do(&viewer, "discovery", in, 409)
+	snap := discovery.Snapshot{Host: "host", Version: 2, CollectedAt: now, Docker: "ok", Proxy: "unchecked",
+		Services: []discovery.Service{{Name: "web", State: "running", Instance: "first", Project: "studio", Service: "web", Slot: 1}}}
+	if _, err := db.save(token, snap); err != nil {
+		t.Fatal(err)
+	}
+	snap.CollectedAt = now.Add(time.Second)
+	snap.Docker = "denied"
+	snap.Services = nil
+	if _, err := db.save(token, snap); err != nil {
+		t.Fatal(err)
+	}
+	latest := do(&viewer, "discovery", in, 200).Scan
+	if latest.Revision != 2 || latest.Graph.Docker != "denied" || len(latest.Graph.Candidates) != 1 {
+		t.Fatal("missing incomplete scan")
+	}
+	in.Revision = 1
+	first := do(&viewer, "discovery", in, 200).Scan
+	if first.Revision != 1 || first.States["first"] != "running" || len(first.Graph.Candidates) != 2 {
+		t.Fatal("missing prior snapshot")
+	}
+	in.Revision = 0
+	do(&viewer, "discovery", input{Space: b, Host: "host"}, 403)
+	do(&owner, "discovery", input{Space: b, Host: "host"}, 409)
+	do(&owner, "discovery", input{Space: a, Host: "host", Revision: -1}, 400)
+	do(&viewer, "discovery", input{Space: a, Host: "host", Revision: 3}, 409)
 	pending := do(&admin, "rotate", in, 200).Code
 	grant = do(&admin, "invite", input{Space: a, Name: "pending", Role: "viewer"}, 200).Code
 	do(&owner, "role", input{Space: a, Name: "manager", Role: "viewer"}, 200)

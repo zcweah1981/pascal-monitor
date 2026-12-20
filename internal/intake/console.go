@@ -42,6 +42,7 @@ func (a *attempts) allow(now time.Time, user string) bool {
 
 func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 	var limit attempts
+	downloadRoutes(mux)
 	for path, file := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css"} {
 		content, err := assets.ReadFile("web/" + file)
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {

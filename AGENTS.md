@@ -195,7 +195,7 @@ refactor: extract report summary formatter
 
 ### 3. 目录与代码放置
 
-- [正式控制台](docs/console.md) 在 `src/console/`，只复用原型的样式、标志和通用表格逻辑。浏览器会话与 Agent 凭据隔离。构建服务端前运行 `npm run build:console`，生成的 JS、CSS 由 Go 嵌入，不提交。所有者激活文件仅限本机用户读取。
+- [正式控制台](docs/console.md) 在 `src/console/`，只复用原型的样式、标志和通用表格逻辑。浏览器会话与 Agent 凭据隔离。构建完整服务端前依次运行 `npm run build:agents`、`npm run build:console`，生成的 Linux 安装包、JS、CSS 由 Go 嵌入，不提交。所有者激活文件仅限本机用户读取。
 - `src/main.jsx` 是原型浏览器入口，`src/prototype/` 放交互原型、演示数据和样式。后续正式功能与演示数据分开，缺失数据应显示未检查、未知或未授权。
 - `cmd/<命令>/` 只做输入输出和退出处理，`internal/discovery/` 负责快照校验、身份、归类和关系。Go 测试与实现同包，脱敏输入放包内 `testdata/`。
 - `scripts/` 放构建工具，`worker/` 与 `.openai/hosting.json` 组成静态托管配置，`tests/` 放 Node 测试。不要手改 `dist/` 或 `Pascal-Monitor.html`。

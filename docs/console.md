@@ -1,4 +1,4 @@
-# M1.3.1 管理控制台
+# M1.3 管理控制台
 
 [默认入口](https://www.biztint.com/) · [接入服务与部署](intake.md) · [控制台源码](../src/console/main.jsx) · [权限测试](../internal/intake/console_test.go)
 
@@ -40,6 +40,18 @@ docker compose exec -T server /pascal-server recover-owner -state /state -user a
 
 列表每 15 秒刷新。等待心跳与待配对分别表示已完成配对但尚未收到心跳、仅签发配对码。满 90 秒未收到心跳时显示离线。撤销后保留历史。重新配对时旧设备凭据在新码成功使用前仍有效，若设备已失陷请先撤销。取消配对只取消待用代码。快照时间和版本来自服务端，在线仅表示近期有心跳。
 
+## 安装与资源发现
+
+在「设备管理」添加设备或重新配对。安装向导支持仅主机、Docker、Docker 与 Caddy、Docker 与 Nginx。使用非敏感主机标识，在 Linux 普通用户的 Bash 终端运行复制的命令，等待提示后单独粘贴配对码。需要 curl、sha256sum、mktemp 和 HTTPS 出站访问。命令自动识别 amd64 或 arm64，按页面读取的 SHA-256 校验安装包，再写入用户私有安装目录。不要把配对码写入命令行或脚本文件。
+
+- 默认只上报主机身份及心跳。容器需要预先准备[受限列表接口](linux-agent.md)，仅允许经 Unix 套接字读取裁剪后的容器列表。不要把 Agent 加入 Docker 组。代理需要可读的已授权配置文件和真实入口容器名，Nginx 还需提供共享网络。字段使用不含空格的绝对路径和合法标识。
+- 首次配对成功后在前台连接。Ctrl+C 可结束，未注册系统服务。再次启动时进入安装命令输出的私有目录，执行 `./pascal-agent connect -identity "$PWD/device.json"`，按需附加安装命令最后一行中相同的容器和代理选项。丢失设备文件需重新配对。
+- 「资源发现」可切换设备和历史版本，或从设备行选择「查看发现」。查看项目归类、拓扑图、资源明细、版本变化。候选数据来自本空间内该设备的扫描记录。服务器对上报快照进行独立归类，浏览器只按关系证据展示已识别的路径。
+- 同一入口容器可被多个项目共享。域名、代理、网络、上游和条件分支需按同一份证据连接。未解析的目标单独标为待确认。不同项目中的同一资源在总表只计一次。快照无明确数据库标签或证书证据时不凭名称补全。
+- 运行状态仅表示采集时刻。离线、撤销、缺少采集权限和没有快照均单独提示。版本变化比较相邻快照，未见的资源不自动删除。首次采样前不生成运行读数。确认导入、编辑项目和创建监控属于后续阶段。
+
+构建顺序为 `npm ci`、`npm run build:agents`、`npm run build:console`、`go build ./cmd/pascal-server`。安装包和界面由 Go 嵌入。公开的 `GET /downloads/agents.json` 返回两个架构的摘要，`GET /downloads/pascal-agent-linux-amd64` 和 `GET /downloads/pascal-agent-linux-arm64` 只返回固定二进制。缺少构建产物时不提供对应安装命令。
+
 ## 接口和迁移
 
 浏览器使用同源 HTTPS `POST /api/console/v1/{action}`，要求 JSON 请求体、`X-Pascal: console` 和登录 Cookie。仅登录或接受邀请无需 Cookie。无跨域授权。禁止缓存。设备 Bearer 凭据和浏览器会话不能互换。
@@ -48,6 +60,7 @@ docker compose exec -T server /pascal-server recover-owner -state /state -user a
 | --- | --- |
 | `login`、`logout`、`password` | 登录用 name、password、可选 code。退出用空对象。改密用 password、newPassword |
 | `overview` | 可选 space，仅返回本人的空间列表和单个空间授权数据 |
+| `discovery` | space、host、可选 revision（0 为最新），按成员身份读取单次归类拓扑和采集状态，快照不存在返回 409 |
 | `create`、`rename` | space、title |
 | `invite`、`role`、`cancel`、`remove` | space、name，邀请和修改角色另需 role |
 | `pair`、`rotate`、`cancel-pair`、`revoke` | space、host |
@@ -56,4 +69,4 @@ docker compose exec -T server /pascal-server recover-owner -state /state -user a
 
 从 SQLite 版本 1 升至 2 时，新增账号、空间、成员、会话、邀请及审计表，设备配对码增加签发人。旧设备和历史快照保留原空间，不能凭名称自动认领。旧版二进制无法打开版本 2，回退到版本 1 时必须停写并配套恢复升级前备份，先保全升级后数据。旧版设备接口及快照协议不变。
 
-已覆盖本地浏览器双主题和 390 像素窄屏、独立数据库的成员和设备全流程、服务器隔离副本升级和旧版恢复，以及公网账户激活、登录、切换主题、签发及取消配对码、退出。正式空间不预填演示数据。预览确认、监控入库、远程任务、邮件投递、平台运营后台及 PostgreSQL 尚未接入。
+已覆盖本地浏览器双主题和 390 像素窄屏、独立数据库的成员和设备全流程、服务器隔离副本升级和旧版恢复，以及公网账户激活、登录、切换主题、签发及取消配对码、退出。正式空间不预填演示数据。安装向导已使用 x86_64 测试主机核对公网下载、校验、普通用户配对、Docker 与 Caddy 快照、共享代理和撤销。隔离副本已验证真实快照的双主题、分页、筛选与窄屏节点详情。ARM64 仅做交叉构建和安装包校验。预览确认、监控入库、远程任务、邮件投递、平台运营后台及 PostgreSQL 尚未接入。

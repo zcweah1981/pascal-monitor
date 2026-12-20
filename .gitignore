@@ -17,3 +17,4 @@ Pascal-Monitor.html
 output/playwright/
 internal/intake/web/app.js
 internal/intake/web/app.css
+internal/intake/web/pascal-agent-linux-*

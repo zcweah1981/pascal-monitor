@@ -47,6 +47,7 @@ type input struct {
 	Code        string `json:"code"`
 	Role        string `json:"role"`
 	Host        string `json:"host"`
+	Revision    int64  `json:"revision"`
 }
 
 func audit(tx *sql.Tx, now int64, user, space, action, target string) error {

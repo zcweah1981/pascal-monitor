@@ -27,6 +27,7 @@ type overview struct {
 	Members                 []member
 	Devices                 []device
 	Audit                   []entry
+	Scan                    *scanView `json:",omitempty"`
 }
 
 func deviceState(revoked bool, heartbeat, now int64) string {
@@ -136,6 +137,13 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if op == "overview" {
 		err = o.read(tx, now)
+		return o, err
+	}
+	if op == "discovery" {
+		if in.Space == "" || !discovery.ValidIdentifier(in.Host) || in.Revision < 0 {
+			return o, badBody
+		}
+		o.Scan, err = loadScan(tx, o.Space, in.Host, in.Revision)
 		return o, err
 	}
 	if in.Space == "" || o.Role == "viewer" {

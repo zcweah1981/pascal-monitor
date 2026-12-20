@@ -9,6 +9,7 @@ import {
   Eye,
   EyeSlash,
   HardDrives,
+  Graph,
   Key,
   List,
   ListChecks,
@@ -29,11 +30,14 @@ import dark from '../prototype/pascal-dark.svg?inline'
 import '../prototype/monitor.css'
 import '../prototype/shell.css'
 import './console.css'
+import { Discovery } from './Discovery.jsx'
+import { Install } from './Install.jsx'
 
 const roles = { owner: '所有者', admin: '管理员', viewer: '只读成员' }
 const states = { online: '在线', offline: '离线', paired: '等待心跳', pending: '待配对', revoked: '已撤销' }
 const pages = {
   devices: ['设备管理', HardDrives],
+  discovery: ['资源发现', Graph],
   members: ['成员权限', UsersThree],
   spaces: ['工作空间', Buildings],
   audit: ['操作记录', ListChecks],
@@ -214,24 +218,23 @@ function Modal({ close, children }) {
   )
 }
 
-function Form({ item, data, close, run, busy, error }) {
+function Form({ item, data, close, run, busy, error, discover }) {
   const { action, name, host, role, code } = item
   const [copied, set] = useState('')
+  if (host && code)
+    return (
+      <Modal close={close}>
+        <Install host={host} code={code} discovery={discover} />
+      </Modal>
+    )
   if (code)
     return (
       <Modal close={close}>
         <div className="fields">
-          <h2>{host ? '设备配对码' : '成员邀请码'}</h2>
-          <div>
-            {host || name} · {host ? '5 分钟' : '24 小时'}内有效，仅可使用一次。
-          </div>
+          <h2>成员邀请码</h2>
+          <div>{name} · 24 小时内有效，仅可使用一次。</div>
           <code>{code}</code>
-          <small>
-            {host
-              ? '通过安全通道将配对码传给 Agent 的 pair 命令标准输入，主机标识必须一致。'
-              : '请将账号和邀请码私下交给受邀成员，在登录页选择「使用邀请码」。'}{' '}
-            关闭后无法再次查看。
-          </small>
+          <small>请将账号和邀请码私下交给受邀成员，在登录页选择「使用邀请码」。 关闭后无法再次查看。</small>
           <button
             className="primary"
             onClick={async () => {
@@ -328,7 +331,7 @@ function Form({ item, data, close, run, busy, error }) {
   )
 }
 
-function Records({ data, page, query, open, switchTo, mark }) {
+function Records({ data, page, query, open, switchTo, mark, discover }) {
   const [filter, set] = useState('')
   const owner = data.Role === 'owner',
     edit = owner || data.Role === 'admin'
@@ -397,7 +400,7 @@ function Records({ data, page, query, open, switchTo, mark }) {
       list.values(x).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
   const table = useTable(shown, list.columns, list.values, filter + '|' + query)
-  const ops = list.buttons && (edit || page === 'spaces')
+  const ops = list.buttons && (edit || page === 'spaces' || page === 'devices')
   return (
     <>
       {page === 'devices' && (
@@ -463,7 +466,10 @@ function Records({ data, page, query, open, switchTo, mark }) {
                     ))}
                     {ops && (
                       <td>
-                        <div className="row">{list.buttons(x)}</div>
+                        <div className="row">
+                          {page === 'devices' && <button onClick={() => discover(x.Host)}>查看发现</button>}
+                          {list.buttons(x)}
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -501,7 +507,14 @@ function App() {
   const [busy, lock] = useState(false)
   const epoch = useRef(0)
   const mark = night ? dark : light
+  const [target, focusHost] = useState('')
+  function discover(host) {
+    go('discovery')
+    focusHost(host)
+    refresh(data.Space)
+  }
   function go(p) {
+    focusHost('')
     navigate(p)
     search('')
     expand(false)
@@ -689,6 +702,7 @@ function App() {
                   {space.Title} ·{' '}
                   {
                     {
+                      discovery: '按设备查看采集结果、候选项目与依赖关系',
                       devices: '每 15 秒刷新，连续 90 秒未收到心跳记为离线',
                       members: '所有者管理空间和角色，管理员管理设备及只读成员',
                       spaces: '仅显示你已加入的工作空间',
@@ -714,15 +728,28 @@ function App() {
                 {error}
               </p>
             )}
-            <Records
-              key={data.Space + page}
-              data={data}
-              page={page}
-              query={query}
-              open={show}
-              switchTo={change}
-              mark={mark}
-            />
+            {page === 'discovery' ? (
+              <Discovery
+                key={data.Space}
+                data={data}
+                initial={target}
+                request={request}
+                states={states}
+                query={query}
+                add={() => show({ action: 'pair' })}
+              />
+            ) : (
+              <Records
+                discover={discover}
+                key={data.Space + page}
+                data={data}
+                page={page}
+                query={query}
+                open={show}
+                switchTo={change}
+                mark={mark}
+              />
+            )}
           </main>
         </>
       )}
@@ -730,6 +757,7 @@ function App() {
         <Form
           key={modal.code ? 'result' : modal.action}
           item={modal}
+          discover={discover}
           data={data}
           run={run}
           close={() => {

@@ -1,0 +1,407 @@
+import React, { useState, useEffect, useRef } from 'react'
+import {
+  ArrowRight,
+  Globe,
+  LockKey,
+  HardDrives,
+  Cube,
+  Database,
+  Pulse,
+  Graph,
+  ListBullets,
+  ClockCounterClockwise,
+  Stack,
+  WarningCircle,
+  ArrowLeft,
+} from '@phosphor-icons/react'
+import { useTable } from '../prototype/Table.jsx'
+import { kinds, moduleLabel, evidence, describe, routes, projectNames, changes, inGroup } from './discovery.js'
+import './discovery.css'
+
+const icons = {
+  host: HardDrives,
+  domain: Globe,
+  certificate: LockKey,
+  site: Pulse,
+  container: Cube,
+  database: Database,
+}
+const tabs = [
+  ['拓扑图', Graph],
+  ['资源明细', ListBullets],
+  ['项目归类', Stack],
+  ['版本变化', ClockCounterClockwise],
+]
+function matches(n, text) {
+  return [n.name, kinds[n.kind], ...n.projects, evidence(n)]
+    .join(' ')
+    .toLowerCase()
+    .includes(text.toLowerCase().trim())
+}
+function Table({ items, columns, values, select, renderLast }) {
+  const [filter, set] = useState('')
+  const rows = items.filter((x) => !filter || values(x)[1] === filter)
+  const table = useTable(rows, columns, values, filter)
+  const options = [...new Set(items.map((x) => values(x)[1]))]
+  return (
+    <>
+      <div className="between recordTools">
+        <div className="row">
+          <select aria-label={'筛选' + columns[1]} value={filter} onChange={(e) => set(e.target.value)}>
+            <option value="">全部{columns[1]}</option>
+            {options.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+          <small>{rows.length} 条记录</small>
+        </div>
+        {table.sortMenu}
+      </div>
+      {rows.length ? (
+        <div className="records">
+          <table>
+            <thead>
+              <tr>{table.headers}</tr>
+            </thead>
+            <tbody>
+              {table.items.map((item, i) => (
+                <tr key={i}>
+                  {values(item).map((x, j) => (
+                    <td key={j} data-field={columns[j]}>
+                      {j === 0 && select ? (
+                        <button onClick={() => select(item)}>{x}</button>
+                      ) : j === columns.length - 1 && renderLast ? (
+                        renderLast(item)
+                      ) : (
+                        x
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="empty">没有匹配的记录</div>
+      )}
+      {table.pager}
+    </>
+  )
+}
+
+function Topology({ scan, model, query, node, set, detail }) {
+  const panel = useRef()
+  function inspect(key) {
+    set(key)
+    if (getComputedStyle(panel.current).position === 'static') panel.current.scrollIntoView({ block: 'nearest' })
+  }
+  const { paths, other, host } = model
+  const shown = paths.filter((p) => p.chain.some((n) => matches(n, query)))
+  const loose = other.filter((n) => matches(n, query))
+  const related = scan.graph.edges.filter((e) => e.from === node.key || e.to === node.key)
+  const peers = new Map(model.nodes.map((n) => [n.key, n]))
+  const connections = [...new Set(related.map((e) => (e.from === node.key ? e.to : e.from)))]
+    .map((k) => peers.get(k))
+    .filter(Boolean)
+  const Icon = icons[node.kind]
+  function card(n) {
+    const Glyph = icons[n.kind]
+    return (
+      <button
+        key={n.key}
+        title={n.name}
+        className="scanNode"
+        aria-pressed={node.key === n.key}
+        onClick={() => inspect(n.key)}
+      >
+        <Glyph />
+        <small>{kinds[n.kind]}</small>
+        <b>{n.name}</b>
+        <small className={n.excluded ? 'warn' : ''}>{describe(n, scan)}</small>
+      </button>
+    )
+  }
+  return (
+    <div className="scanGrid">
+      <div className="scanCanvas">
+        {host && (
+          <div className="scanHost">
+            <small>宿主机 · 关联 {host.projects.length} 个项目</small>
+            {card(host)}
+          </div>
+        )}
+        {shown.map(({ chain, proof }, i) => (
+          <div className="scanRoute" key={i}>
+            <div className="chain">
+              {chain.map((n, j) => (
+                <React.Fragment key={n.key}>
+                  {j > 0 && <ArrowRight />}
+                  {card(n)}
+                </React.Fragment>
+              ))}
+            </div>
+            <small>
+              {proof
+                ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + ' · 共享网络 ' + proof.split('/')[1]
+                : '上游待确认'}
+            </small>
+          </div>
+        ))}
+        {loose.length > 0 && (
+          <>
+            <small>未连接到上述路径的资源 · {loose.length}</small>
+            <div className="scanLoose">{loose.map(card)}</div>
+          </>
+        )}
+        {!shown.length && !loose.length && (
+          <small>{query ? '没有匹配的路径' : '暂未发现可连接的服务，请核对采集范围。'}</small>
+        )}
+      </div>
+      <aside className="scanDetail" ref={panel}>
+        <small>节点详情　/　{kinds[node.kind]}</small>
+        <h3>
+          <Icon />
+          {node.name}
+        </h3>
+        <strong className={node.excluded ? 'warn' : ''}>{describe(node, scan)}</strong>
+        <p>{evidence(node)}</p>
+        <div>归属 · {node.projects.join('、') || '待确认'}</div>
+        <div>
+          建议 · {node.excluded ? '暂不纳入' : node.recommended ? '可纳入预览' : '人工核对'} ·{' '}
+          {node.confidence === 'high' ? '高' : '低'}置信度
+        </div>
+        {node.instance && <div>实例 · {node.instance.slice(0, 12)}</div>}
+        {!!connections.length && (
+          <div>
+            <small>相邻资源</small>
+            {connections.map((n) => (
+              <button key={n.key} onClick={() => set(n.key)}>
+                {kinds[n.kind]} · {n.name}
+              </button>
+            ))}
+          </div>
+        )}
+        <button className="border" onClick={detail}>
+          查看资源明细 <ArrowRight />
+        </button>
+      </aside>
+    </div>
+  )
+}
+
+function Result({ scan, prior, query }) {
+  const g = scan.graph
+  const [project, pick] = useState('')
+  const [tab, view] = useState(0)
+  const [selected, set] = useState('')
+  const projects = projectNames(g)
+  const model = routes(g, project)
+  const nodes = model.nodes
+  const node =
+    nodes.find((n) => n.key === selected) ||
+    nodes.find((n) => n.kind === 'site') ||
+    nodes.find((n) => n.kind !== 'host') ||
+    model.host
+  const select = (n) => {
+    set(n.key)
+    view(0)
+  }
+  const group = (p) => {
+    pick(p)
+    set('')
+    view(0)
+  }
+  const delta = prior ? changes(scan, prior).filter(([n]) => inGroup(n, project) && matches(n, query)) : []
+  const groups = [...projects, ...(g.candidates.some((n) => !n.projects.length) ? ['?'] : [])].map((p) => {
+    const members = g.candidates.filter((n) => inGroup(n, p))
+    return { p, members, title: p === '?' ? '待确认' : p }
+  })
+  const summary = ({ members, title }) => [
+    title,
+    members.some((n) => n.kind === 'site') ? '含网站入口' : '无网站入口',
+    members.length,
+    members.filter((n) => n.projects.length > 1).length,
+    members.filter((n) => n.kind === 'site').length,
+    members.filter((n) => n.excluded).length,
+  ]
+  return (
+    <>
+      <div className="between scanGroups">
+        <div className="row">
+          <select value={project} aria-label="项目归类筛选" onChange={(e) => group(e.target.value)}>
+            <option value="">全部项目 · {projects.length}</option>
+            {groups.map(({ p, title }) => (
+              <option key={p} value={p}>
+                {title}
+              </option>
+            ))}
+            {g.candidates.some((n) => n.projects.length > 1) && <option value="*">共享资源</option>}
+          </select>
+          <span>{nodes.length} 项资源</span>
+          <small>仅预览 · 尚未创建监控</small>
+        </div>
+        <small>采集于 {new Date(g.collectedAt).toLocaleString('zh-CN', { hour12: false })}</small>
+      </div>
+      <div className="scanTabs">
+        {tabs.map(([label, Icon], i) => (
+          <button key={label} aria-pressed={tab === i} onClick={() => view(i)}>
+            <Icon />
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 0 && (
+        <Topology scan={scan} model={model} query={query} node={node} set={set} detail={() => view(1)} />
+      )}
+      {tab === 1 && (
+        <Table
+          key={project + query}
+          columns={['资源名称', '类型', '项目归属', '采集时状态', '识别依据']}
+          items={nodes.filter((n) => matches(n, query))}
+          values={(n) => [
+            n.name,
+            kinds[n.kind],
+            n.projects.join('、') || '待确认',
+            describe(n, scan),
+            evidence(n),
+          ]}
+          select={select}
+        />
+      )}
+      {tab === 2 && (
+        <>
+          <p>按 Compose 标签和代理转发关系归类。共享资源在各项目中分别列出，全部项目按资源键去重。</p>
+          <Table
+            key={query}
+            columns={['候选项目', '入口类型', '资源', '共享', '网站', '暂不纳入']}
+            items={groups.filter((x) => x.title.toLowerCase().includes(query.toLowerCase().trim()))}
+            values={summary}
+            select={(x) => group(x.p)}
+          />
+        </>
+      )}
+      {tab === 3 &&
+        (prior ? (
+          <>
+            <p>
+              第 {prior.revision} 版 → 第 {scan.revision} 版 · 本次未见的资源仍保留历史，不能据此判断已删除。
+            </p>
+            <Table
+              key={project + query}
+              columns={['资源名称', '变化', '类型', '项目归属']}
+              items={delta}
+              values={([n, tag]) => [n.name, tag, kinds[n.kind], n.projects.join('、') || '待确认']}
+            />
+          </>
+        ) : (
+          <div className="empty">这是第一次发现，暂无更早版本。</div>
+        ))}
+    </>
+  )
+}
+
+export function Discovery({ data, initial, request, query, states, add }) {
+  const devices = data.Devices || []
+  const [choice, choose] = useState(initial)
+  const device = devices.find((d) => d.Host === choice) || devices.find((d) => d.Revision) || devices[0]
+  const [rev, version] = useState(0)
+  const [result, update] = useState(null)
+  const host = device?.Host
+  const latest = device?.Revision || 0
+  const current = rev || latest
+  const key = JSON.stringify([data.Space, host, current])
+  useEffect(() => {
+    if (!latest) return
+    let canceled = false
+    const get = (revision) => request('discovery', { space: data.Space, host, revision }).then((r) => r.Scan)
+    Promise.all([get(current), current > 1 ? get(current - 1) : null])
+      .then(([scan, prior]) => {
+        if (!canceled) update({ key, scan, prior })
+      })
+      .catch(() => {
+        if (!canceled) update({ key, error: true })
+      })
+    return () => {
+      canceled = true
+    }
+  }, [data, host, current])
+  if (!device)
+    return (
+      <div className="empty">
+        <h3>尚无设备</h3>
+        <p>接入 Linux Agent 后，在这里查看项目和依赖关系。</p>
+        {data.Role !== 'viewer' && (
+          <button className="primary" onClick={add}>
+            安装 Agent
+          </button>
+        )}
+      </div>
+    )
+  const loaded = result?.key === key
+  const scan = loaded && result.scan
+  const g = scan?.graph
+  return (
+    <section className="scanPage">
+      <div className="between">
+        <div className="row">
+          <select
+            aria-label="选择设备"
+            value={host}
+            onChange={(e) => {
+              choose(e.target.value)
+              version(0)
+            }}
+          >
+            {devices.map((d) => (
+              <option key={d.Host}>{d.Host}</option>
+            ))}
+          </select>
+          <span className={'tag ' + (device.State === 'online' ? 'good' : 'unknown')}>{states[device.State]}</span>
+          {g &&
+            ['docker', 'proxy'].map((k) => (
+              <small key={k} className={g[k] === 'ok' ? 'good' : 'warn'}>
+                {k === 'docker' ? 'Docker' : '代理'} · {moduleLabel[g[k]]}
+              </small>
+            ))}
+        </div>
+        {!!latest && (
+          <div className="row">
+            <button disabled={current <= 1} onClick={() => version(current - 1)}>
+              <ArrowLeft />
+              上一版
+            </button>
+            <strong>
+              第 {current} / {latest} 版
+            </strong>
+            <button disabled={current >= latest} onClick={() => version(current + 1 === latest ? 0 : current + 1)}>
+              下一版
+              <ArrowRight />
+            </button>
+            {!!rev && <button onClick={() => version(0)}>最新</button>}
+          </div>
+        )}
+      </div>
+      {!latest ? (
+        <div className="empty">
+          {device.State === 'pending' ? '等待配对，配对后将自动刷新。' : '尚未收到快照，请检查 Agent 连接。'}
+        </div>
+      ) : !loaded ? (
+        <p>正在读取发现结果…</p>
+      ) : result.error ? (
+        <p role="alert">快照暂不可用，请刷新后重试。</p>
+      ) : (
+        <>
+          {(device.State !== 'online' || current !== latest || g.docker !== 'ok' || g.proxy !== 'ok') && (
+            <p className="row warn">
+              <WarningCircle />
+              {device.State !== 'online' || current !== latest ? '仅显示历史记录，当前运行状态未知。' : ''}
+              {g.docker !== 'ok' || g.proxy !== 'ok' ? '部分模块未采集，不能据此判断资源缺失。' : ''}
+            </p>
+          )}
+          <Result key={key} scan={scan} prior={result.prior} query={query} />
+        </>
+      )}
+    </section>
+  )
+}

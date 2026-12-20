@@ -1,0 +1,213 @@
+.live dialog.box:has(.installWizard) {
+  width: min(540px, 94vw);
+}
+.box .installWizard {
+  gap: 12px;
+}
+.box .installWizard .row {
+  justify-content: flex-start;
+}
+.installWizard pre {
+  padding: 12px;
+  overflow: auto;
+  max-height: 140px;
+  font-size: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin: 0;
+}
+.scanPage {
+  margin-top: 24px;
+}
+.scanPage select {
+  max-width: min(350px, 80vw);
+  text-overflow: ellipsis;
+}
+.scanPage .empty {
+  margin-top: 20px;
+}
+.scanGroups {
+  margin: 20px 0 8px;
+}
+.scanPage .records td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 320px;
+}
+.scanTabs {
+  display: flex;
+  overflow: auto;
+  gap: 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.scanTabs button {
+  padding: 14px 4px;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.scanTabs button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.scanGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(244px, 27%);
+  gap: 22px;
+  align-items: start;
+}
+.scanCanvas,
+.scanDetail {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  padding: 20px;
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.scanCanvas {
+  background:
+    radial-gradient(var(--line) 0.85px, transparent 1px) 0 0/17px 17px,
+    var(--soft);
+  text-align: center;
+}
+.scanHost,
+.scanRoute {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+.scanHost .scanNode {
+  width: 156px;
+}
+.chain {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  justify-content: center;
+  gap: 5px;
+}
+.chain > svg {
+  color: var(--sub);
+}
+.scanNode {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 6px;
+  gap: 5px;
+  min-width: 0;
+  width: 100%;
+  max-width: 165px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.scanNode b {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  font-size: 12px;
+}
+.scanNode svg,
+.scanDetail svg {
+  color: var(--accent);
+  width: 21px;
+  height: 21px;
+}
+.scanNode[aria-pressed='true'],
+.scanNode:hover {
+  background: var(--bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--tinted);
+}
+.scanLoose {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 12px;
+  justify-items: center;
+}
+.scanDetail {
+  position: sticky;
+  top: calc(var(--bar) + 16px);
+  max-height: calc(100dvh - var(--bar) - 32px);
+  overflow: auto;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.scanDetail p {
+  margin: 0;
+}
+.scanDetail > div {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.scanDetail > div button {
+  text-align: left;
+  justify-content: flex-start;
+  color: var(--accent);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+@container content (max-width:900px) {
+  .scanGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scanDetail {
+    position: static;
+    max-height: none;
+  }
+  .chain {
+    flex-wrap: wrap;
+  }
+  .chain .scanNode {
+    width: 128px;
+  }
+  .scanTabs {
+    gap: 14px;
+  }
+  .scanTabs svg {
+    display: none;
+  }
+}
+@container content (max-width:560px) {
+  .chain {
+    flex-direction: column;
+  }
+  .chain > svg {
+    transform: rotate(90deg);
+  }
+  .chain .scanNode {
+    width: 100%;
+    max-width: none;
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    align-items: center;
+    text-align: left;
+    padding: 10px;
+  }
+  .chain .scanNode b {
+    grid-row: 2;
+    grid-column: 2/4;
+  }
+  .scanTabs {
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .scanTabs button {
+    font-size: 13px;
+  }
+  .scanCanvas,
+  .scanDetail {
+    padding: 14px;
+  }
+  .scanPage .records td {
+    max-width: none;
+  }
+}
