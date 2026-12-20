@@ -3,13 +3,18 @@ package intake
 import (
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
+
+//go:embed installer.sh
+var installer string
 
 // Only serve the two compiled Linux targets. No directory or private state is exposed.
 func downloadRoutes(mux *http.ServeMux) {
@@ -28,6 +33,18 @@ func downloadRoutes(mux *http.ServeMux) {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Cache-Control", "no-store")
 			w.Write(b)
+		})
+	}
+	if len(hashes) == 2 {
+		script := strings.NewReplacer("__AMD64__", hashes["amd64"], "__ARM64__", hashes["arm64"], "\r\n", "\n").Replace(installer)
+		body := []byte(strings.TrimRight(script, "\n") + "\n")
+		sum := sha256.Sum256(body)
+		hashes["installer"] = hex.EncodeToString(sum[:])
+		mux.HandleFunc("GET /downloads/install.sh", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Write(body)
 		})
 	}
 	mux.HandleFunc("GET /downloads/agents.json", func(w http.ResponseWriter, r *http.Request) {

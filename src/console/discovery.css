@@ -8,6 +8,8 @@
   justify-content: flex-start;
 }
 .installWizard pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 12px;
   overflow: auto;
   max-height: 140px;

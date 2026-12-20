@@ -16,15 +16,23 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "ops" {
 		os.Exit(operations.Run(context.Background(), os.Args[2:], os.Stdout))
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "pair" || os.Args[1] == "connect") {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := online(ctx, os.Args[1:], os.Stdin, os.Stderr)
-		stop()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "pair", "connect", "check", "inventory", "resident", "disconnect":
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			var err error
+			if os.Args[1] == "pair" || os.Args[1] == "connect" {
+				err = online(ctx, os.Args[1:], os.Stdin, os.Stderr)
+			} else {
+				err = managed(ctx, os.Args[1:], os.Stdout)
+			}
+			stop()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		}
-		return
 	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, agent.Sample))
 }

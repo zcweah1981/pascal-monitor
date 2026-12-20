@@ -94,3 +94,17 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
     ')',
   ].join('\n')
 }
+
+// The terminal reads the pairing code separately. Authenticate the complete
+// installer before executing it, including when the download is interrupted.
+export function quickCommand({ origin, host, hashes, scope, action }) {
+  if (
+    !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||
+    !identifier.test(host) ||
+    !['host', 'docker', 'caddy', 'nginx', 'auto'].includes(scope) ||
+    !['install', 'upgrade', 'uninstall', 'check', 'status'].includes(action) ||
+    !/^[a-f0-9]{64}$/.test(hashes?.installer)
+  )
+    return ''
+  return `(set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsS --max-time 60 ${origin}/downloads/install.sh -o "$f"; printf "%s  %s\\n" ${hashes.installer} "$f" | sha256sum -c -; if [ "$(id -u)" = 0 ]; then bash "$f" ${action} ${origin} ${host} ${scope}; else sudo bash "$f" ${action} ${origin} ${host} ${scope}; fi)`
+}

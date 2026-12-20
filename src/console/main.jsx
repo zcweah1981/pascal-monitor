@@ -47,6 +47,7 @@ const pages = {
   audit: ['操作记录', ListChecks],
 }
 const actions = {
+  disconnect: 'Agent 卸载',
   confirm: '确认入库',
   'project-rename': '项目改名',
   'project-merge': '合并项目',
@@ -228,7 +229,7 @@ function Modal({ close, children }) {
 function Form({ item, data, close, run, busy, error, discover }) {
   const { action, name, host, role, code } = item
   const [copied, set] = useState('')
-  if (host && code)
+  if (host && (code || action === 'maintenance'))
     return (
       <Modal close={close}>
         <Install host={host} code={code} discovery={discover} />
@@ -353,6 +354,7 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
       buttons: (d) =>
         edit && (
           <>
+            {d.State !== 'pending' && act('maintenance', { host: d.Host }, '管理 Agent')}
             {act('rotate', { host: d.Host }, '重新配对')}
             {!!d.Expires && act('cancel-pair', { host: d.Host })}
             {!['pending', 'revoked'].includes(d.State) && act('revoke', { host: d.Host }, '撤销')}
@@ -560,8 +562,16 @@ function App() {
     refresh(sessionStorage.getItem('pm-space') || '')
   }, [])
   useEffect(() => {
-    if (!data || modal || busy) return
-    const t = setInterval(() => refresh(data.Space, true), 15000)
+    const pairing = modal?.code && modal.host
+    if (!data || (modal && !pairing) || busy) return
+    if (pairing) {
+      const device = data.Devices?.find((d) => d.Host === pairing)
+      if (device?.State === 'online' && !device.Expires && device.Received > modal.previous) {
+        discover(pairing)
+        return
+      }
+    }
+    const t = setInterval(() => refresh(data.Space, true), pairing ? 4000 : 15000)
     return () => clearInterval(t)
   }, [data, modal, busy, page])
   async function run(action, body) {
@@ -576,7 +586,16 @@ function App() {
         return
       }
       if (action === 'login') go('devices')
-      open(o.Code ? { code: o.Code, host: body.host, name: body.name } : null)
+      open(
+        o.Code
+          ? {
+              code: o.Code,
+              host: body.host,
+              name: body.name,
+              previous: data?.Devices?.find((d) => d.Host === body.host)?.Received || 0,
+            }
+          : null,
+      )
       await refresh(o.Space || data?.Space || '')
     } catch (e) {
       if (e.status === 401 && action !== 'login' && action !== 'password') reset()

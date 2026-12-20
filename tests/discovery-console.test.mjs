@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { changes, projectNames, routes } from '../src/console/discovery.js'
-import { installCommand } from '../src/console/install.js'
+import { installCommand, quickCommand } from '../src/console/install.js'
 
 test('shared proxy paths stay bound to the exact ingress evidence', () => {
   const graph = { candidates: [{ kind: 'container', key: 'edge', projects: ['a', 'b'] }], edges: [] }
@@ -69,4 +69,29 @@ test('installation only renders validated arguments and never embeds a credentia
   ]) {
     assert.equal(installCommand({ ...good, ...change }), '')
   }
+})
+test('managed lifecycle pins the installer without putting a code or a path in the command', () => {
+  const options = {
+    origin: 'https://monitor.example',
+    host: 'test-01',
+    scope: 'auto',
+    action: 'install',
+    hashes: { installer: 'a'.repeat(64) },
+    code: 'never-use-this',
+  }
+  for (const action of ['install', 'check', 'status', 'upgrade', 'uninstall']) {
+    const cmd = quickCommand({ ...options, action })
+    assert.ok(
+      cmd.includes('sha256sum -c -') && cmd.includes(options.hashes.installer) && cmd.includes(' ' + action + ' '),
+    )
+    assert.ok(!cmd.includes(options.code) && !cmd.includes('\n') && !cmd.includes('| bash'))
+  }
+  for (const bad of [
+    { host: 'a;id' },
+    { action: 'restart' },
+    { scope: '--all' },
+    { origin: 'https://bad/\n' },
+    { hashes: { installer: 'deadbeef' } },
+  ])
+    assert.equal(quickCommand({ ...options, ...bad }), '')
 })

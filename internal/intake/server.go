@@ -24,7 +24,7 @@ func (db *Store) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /ready", ready)
 	consoleRoutes(db, mux, ready)
-	for _, action := range []string{"pair", "heartbeat", "snapshots"} {
+	for _, action := range []string{"pair", "heartbeat", "snapshots", "disconnect"} {
 		mux.HandleFunc("POST /api/pascal/v1/"+action, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
@@ -73,6 +73,26 @@ func (db *Store) handle(action, token string, body io.Reader) (any, error) {
 		}
 		key, err := db.pair(request.Host, token)
 		return map[string]string{"token": key}, err
+	case "disconnect":
+		// Only retire the credential presented here. A concurrent replacement
+		// and an outstanding invitation belong to the administrator.
+		tx, err := db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		var space, host string
+		err = tx.QueryRow("UPDATE devices SET credential=NULL WHERE credential=? RETURNING workspace,host", digest(token)).Scan(&space, &host)
+		if errors.Is(err, sql.ErrNoRows) {
+			return map[string]bool{"ok": true}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err = audit(tx, db.now().Unix(), "Agent", space, "disconnect", host); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, tx.Commit()
 	case "heartbeat":
 		res, err := db.Exec("UPDATE devices SET heartbeat=? WHERE credential=?", db.now().Unix(), digest(token))
 		if err != nil {

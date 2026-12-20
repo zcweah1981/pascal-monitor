@@ -119,8 +119,16 @@ func Load(path string) (*Client, error) {
 		return nil, invalid
 	}
 	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, invalid
+	}
+	return FromCredential(b)
+}
+
+// FromCredential decodes a device identity already protected by the service manager.
+func FromCredential(b []byte) (*Client, error) {
 	var id Identity
-	if err != nil || json.Unmarshal(b, &id) != nil {
+	if json.Unmarshal(b, &id) != nil {
 		return nil, invalid
 	}
 	return client(id)
@@ -158,7 +166,22 @@ func (c *Client) post(ctx context.Context, op string, data, result any) error {
 	return nil
 }
 
+func (c *Client) Disconnect(ctx context.Context) error {
+	defer c.http.CloseIdleConnections()
+	var ack struct{ OK bool }
+	err := c.post(ctx, "disconnect", struct{}{}, &ack)
+	if err != nil {
+		return err
+	}
+	if !ack.OK {
+		return rejected
+	}
+	return nil
+}
 func (c *Client) Run(ctx context.Context, scan func() discovery.Snapshot, log io.Writer) error {
+	return c.RunReady(ctx, scan, log, nil)
+}
+func (c *Client) RunReady(ctx context.Context, scan func() discovery.Snapshot, log io.Writer, ready func()) error {
 	defer c.http.CloseIdleConnections()
 	var next time.Time
 	delay := time.Second
@@ -182,6 +205,10 @@ func (c *Client) Run(ctx context.Context, scan func() discovery.Snapshot, log io
 			if err == nil {
 				next = time.Now().Add(5 * time.Minute)
 				io.WriteString(log, "snapshot accepted\n")
+				if ready != nil {
+					ready()
+					ready = nil
+				}
 			}
 			if err == rejected {
 				io.WriteString(log, "snapshot rejected\n")
