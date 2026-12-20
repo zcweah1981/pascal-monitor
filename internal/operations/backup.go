@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type stream struct {
@@ -54,7 +55,7 @@ func backup(ctx context.Context, p Policy, r Result) Result {
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
+		if !fs.ValidPath(path) || strings.Contains(path, "\\") || !info.IsDir() && !info.Mode().IsRegular() {
 			return fs.ErrInvalid
 		}
 		entries++

@@ -3,7 +3,6 @@ package operations
 import (
 	"bytes"
 	"context"
-
 	"encoding/json"
 	"errors"
 	"os/exec"
@@ -41,18 +40,23 @@ func (p Policy) docker(ctx context.Context, cmd command, args ...string) (string
 	return cmd(ctx, append([]string{"--host", "unix://" + p.Socket}, args...)...)
 }
 
-func (s Service) args(args ...string) []string {
+func (s Service) projectArgs(args ...string) []string {
 	base := []string{"compose", "--project-name", s.Project, "--file", s.File}
-	return append(append(base, args...), s.Service)
+	return append(base, args...)
+}
+func (s Service) args(args ...string) []string {
+	return append(s.projectArgs(args...), s.Service)
 }
 
 const describe = "{{.Name}}|{{.Id}}|{{.State.Status}}|{{.Image}}|{{.State.StartedAt}}|{{if (index .State \"Health\")}}{{.State.Health.Status}}{{else}}none{{end}}"
 
 var pinned = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$`)
 
+func (r Result) isService() bool { return r.Action == "upgrade" || r.Action == "rollback" }
+
 func current(ctx context.Context, p Policy, r Result, cmd command) Result {
 	target := p.Restart[r.Target]
-	if r.Action == "upgrade" {
+	if r.isService() {
 		s := p.Upgrade[r.Target]
 		id, err := p.docker(ctx, cmd, "container", "ls", "--all", "--quiet", "--no-trunc", "--filter", "label=com.docker.compose.project="+s.Project, "--filter", "label=com.docker.compose.service="+s.Service)
 		if err != nil || !hexID.MatchString(id) {
@@ -62,14 +66,14 @@ func current(ctx context.Context, p Policy, r Result, cmd command) Result {
 	}
 	raw, err := p.docker(ctx, cmd, "container", "inspect", "--format", describe, target)
 	v := strings.Split(raw, "|")
-	if err != nil || len(v) != 6 || (r.Action != "upgrade" && v[0] != "/"+target) {
+	if err != nil || len(v) != 6 || (!r.isService() && v[0] != "/"+target) {
 		return r.fail("rejected", "inspect_failed")
 	}
 	v = v[1:]
 	if !hexID.MatchString(v[0]) || !strings.HasPrefix(v[2], "sha256:") || !hexID.MatchString(v[2][7:]) || !name.MatchString(v[1]) || !name.MatchString(v[4]) {
 		return r.fail("rejected", "inspect_failed")
 	}
-	if r.Action == "upgrade" && target != v[0] {
+	if r.isService() && target != v[0] {
 		return r.fail("rejected", "instance_changed")
 	}
 	if _, err = time.Parse(time.RFC3339Nano, v[3]); err != nil {
@@ -89,24 +93,22 @@ func inspect(ctx context.Context, p Policy, r Result, cmd command) Result {
 		r.Status = "observed"
 		return r
 	}
-	if !strings.HasPrefix(r.State, "running/") {
+	if !strings.HasPrefix(r.State, "running/") && !(r.Action == "rollback" && strings.HasPrefix(r.State, "exited/")) {
 		return r.fail("rejected", "not_running")
 	}
+	r.Impact = &Impact{Scope: "single_container"}
+	var service Service
 	binding := []string{r.Action, r.Target, p.Socket, r.Container, r.startTime}
-	if r.Action == "upgrade" {
+	if r.isService() {
 		s := p.Upgrade[r.Target]
 		// --images can return dependency images too. Select only the named service.
-		raw, err := p.docker(ctx, cmd, s.args("config", "--no-env-resolution", "--format", "json")...)
-		var model struct {
-			Services map[string]struct {
-				Image  string
-				Scale  *int
-				Deploy struct{ Replicas *int }
-			}
-		}
+		raw, err := p.docker(ctx, cmd, s.projectArgs("config", "--no-env-resolution", "--format", "json")...)
+		var model struct{ Services map[string]composeService }
 		if err != nil || json.Unmarshal([]byte(raw), &model) != nil {
 			return r.fail("rejected", "invalid_compose")
 		}
+		service = s
+		r.Impact = composeImpact(model.Services, s)
 		svc := model.Services[s.Service]
 		if !pinned.MatchString(svc.Image) {
 			return r.fail("rejected", "require_pinned_image")
@@ -120,9 +122,18 @@ func inspect(ctx context.Context, p Policy, r Result, cmd command) Result {
 			return r.fail("rejected", "invalid_service_hash")
 		}
 		r.Desired = svc.Image
-		binding = append(binding, s.Project, s.File, s.Service, r.Desired, fields[1], strconv.FormatBool(s.AllowPull))
+		r.rollbackScope = confirmation(r.Target, p.Socket, s.Project, s.File, s.Service, svc.Image, fields[1])
+		if s.AllowRollback {
+			r = planRollback(ctx, p, r, cmd)
+			if r.Status == "rejected" {
+				return r
+			}
+		}
+		binding = append(binding, r.rollbackScope, r.Previous, r.Desired, strconv.FormatBool(s.AllowPull))
 	}
-	r.Confirm = confirmation(binding...)
+	r.Impact.routes(p.Snapshot, r.Container, service)
+	impact, _ := json.Marshal(r.Impact)
+	r.Confirm = confirmation(append(binding, string(impact))...)
 	return r
 }
 
@@ -155,7 +166,7 @@ func change(ctx context.Context, p Policy, r Result, cmd command) Result {
 	}
 	id, err := imageID()
 	if err != nil {
-		if !s.AllowPull {
+		if !s.AllowPull || r.Action == "rollback" {
 			return r.fail("failed", "image_not_available_locally")
 		}
 		if _, err = p.docker(ctx, cmd, "image", "pull", "--quiet", r.Desired); err != nil {
@@ -174,14 +185,5 @@ func change(ctx context.Context, p Policy, r Result, cmd command) Result {
 		r.Status = "unchanged"
 		return r
 	}
-	_, err = p.docker(ctx, cmd, s.args("up", "--detach", "--no-deps", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "90")...)
-	if err != nil {
-		return r.fail("uncertain", "upgrade_unconfirmed")
-	}
-	after := current(ctx, p, r, cmd)
-	if after.Status == "rejected" || after.Image != id || (after.State != "running/healthy" && after.State != "running/none") {
-		return r.fail("uncertain", "upgrade_check_failed")
-	}
-	after.Status = "completed"
-	return after
+	return replaceService(ctx, p, r, cmd, id)
 }

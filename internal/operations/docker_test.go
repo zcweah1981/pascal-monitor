@@ -41,7 +41,7 @@ func TestDockerActions(t *testing.T) {
 			restarts++
 			start = "2026-01-01T01:00:00Z"
 			return "", nil
-		case is(svc.args("config", "--no-env-resolution", "--format", "json")...):
+		case is(svc.projectArgs("config", "--no-env-resolution", "--format", "json")...):
 			return fmt.Sprintf(`{"services":{"db":{"image":"private"},"web":{"image":"%s","environment":{"key":"private"}}}}`, pin), nil
 		case is(svc.args("config", "--hash")...):
 			return "web " + config, nil

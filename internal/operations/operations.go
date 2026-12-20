@@ -17,36 +17,45 @@ import (
 )
 
 type Policy struct {
-	Version int                `json:"version"`
-	State   string             `json:"state"`
-	Socket  string             `json:"socket"`
-	Restart map[string]string  `json:"restart"`
-	Upgrade map[string]Service `json:"upgrade"`
-	Backup  map[string]string  `json:"backup"`
+	Snapshot string             `json:"snapshot"`
+	Restore  map[string]bool    `json:"restore"`
+	Version  int                `json:"version"`
+	State    string             `json:"state"`
+	Socket   string             `json:"socket"`
+	Restart  map[string]string  `json:"restart"`
+	Upgrade  map[string]Service `json:"upgrade"`
+	Backup   map[string]string  `json:"backup"`
 }
 
 type Service struct {
-	Project   string `json:"project"`
-	File      string `json:"file"`
-	Service   string `json:"service"`
-	AllowPull bool   `json:"allowPull"`
+	Project       string `json:"project"`
+	File          string `json:"file"`
+	Service       string `json:"service"`
+	AllowRollback bool   `json:"allowRollback"`
+	AllowPull     bool   `json:"allowPull"`
 }
 
 type Result struct {
-	startTime string
-	confirmed string
-	Action    string `json:"action,omitempty"`
-	Target    string `json:"target,omitempty"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
-	Confirm   string `json:"confirm,omitempty"`
-	Container string `json:"container,omitempty"`
-	State     string `json:"state,omitempty"`
-	Image     string `json:"image,omitempty"`
-	Desired   string `json:"desired,omitempty"`
-	Digest    string `json:"digest,omitempty"`
-	Files     int    `json:"files,omitempty"`
-	Bytes     int64  `json:"bytes,omitempty"`
+	ReconcileCompose bool   `json:"reconcileCompose,omitempty"`
+	RollbackReady    bool   `json:"rollbackReady,omitempty"`
+	Previous         string `json:"previous,omitempty"`
+	rollbackScope    string
+	Impact           *Impact `json:"impact,omitempty"`
+	Output           string  `json:"output,omitempty"`
+	startTime        string
+	confirmed        string
+	Action           string `json:"action,omitempty"`
+	Target           string `json:"target,omitempty"`
+	Status           string `json:"status"`
+	Reason           string `json:"reason,omitempty"`
+	Confirm          string `json:"confirm,omitempty"`
+	Container        string `json:"container,omitempty"`
+	State            string `json:"state,omitempty"`
+	Image            string `json:"image,omitempty"`
+	Desired          string `json:"desired,omitempty"`
+	Digest           string `json:"digest,omitempty"`
+	Files            int    `json:"files,omitempty"`
+	Bytes            int64  `json:"bytes,omitempty"`
 }
 
 var name = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -128,7 +137,7 @@ func execute(ctx context.Context, p Policy, args []string, cmd command) Result {
 	action, target := args[0], args[1]
 	r := Result{Target: target}
 	switch action {
-	case "backup", "verify":
+	case "backup", "verify", "restore":
 		src := p.Backup[target]
 		if src == "" || overlap(src, p.State) || action == "backup" && !plainPath(src, true) {
 			return r.fail("rejected", "directory_not_allowed")
@@ -137,8 +146,11 @@ func execute(ctx context.Context, p Policy, args []string, cmd command) Result {
 		if !name.MatchString(p.Restart[target]) {
 			return r.fail("rejected", "container_not_allowed")
 		}
-	case "upgrade":
+	case "upgrade", "rollback":
 		service := p.Upgrade[target]
+		if action == "rollback" && !service.AllowRollback {
+			return r.fail("rejected", "rollback_not_allowed")
+		}
 		if !name.MatchString(service.Project) || !name.MatchString(service.Service) || !plainPath(service.File, false) {
 			return r.fail("rejected", "service_not_allowed")
 		}
@@ -157,6 +169,13 @@ func execute(ctx context.Context, p Policy, args []string, cmd command) Result {
 		r.Status = "verified"
 		return r
 	}
+	if action == "restore" {
+		if !p.Restore[target] || len(args) < 3 || !hexID.MatchString(args[2]) {
+			return r.fail("rejected", "restore_not_allowed")
+		}
+		r.Digest = args[2]
+		args = append([]string{action, target}, args[3:]...)
+	}
 	apply := len(args) == 4 && args[2] == "--confirm" && args[3] != "" && action != "status"
 	if len(args) != 2 && !apply {
 		return r.fail("rejected", "invalid_arguments")
@@ -169,7 +188,14 @@ func execute(ctx context.Context, p Policy, args []string, cmd command) Result {
 		defer os.Remove(lock)
 	}
 	r.Status = "preview"
-	if action == "backup" {
+	if action == "restore" {
+		r.Impact = &Impact{Scope: "isolated_directory"}
+		if !readArchive(ctx, p, &r, nil) {
+			return r.fail("rejected", "invalid_archive")
+		}
+		r.Confirm = confirmation(action, target, r.Digest, p.State, p.Backup[target])
+	} else if action == "backup" {
+		r.Impact = &Impact{Scope: "read_only_source"}
 		r.Confirm = confirmation(action, target, p.Backup[target], p.State)
 	} else {
 		if !filepath.IsAbs(p.Socket) || filepath.Clean(p.Socket) != p.Socket {
@@ -206,7 +232,9 @@ func execute(ctx context.Context, p Policy, args []string, cmd command) Result {
 	if !event(r.fail("started", "")) {
 		return r.fail("rejected", "audit_unavailable")
 	}
-	if action == "backup" {
+	if action == "restore" {
+		r = restore(ctx, p, r)
+	} else if action == "backup" {
 		r = backup(ctx, p, r)
 	} else {
 		r = change(ctx, p, r, cmd)
