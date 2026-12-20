@@ -180,10 +180,30 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 	if _, err := db.Exec("UPDATE deliveries SET status='uncertain' WHERE status='sending'"); err != nil {
 		return nil, err
 	}
+	if e := db.checkOffline(db.now().Unix()); e != nil {
+		return nil, e
+	}
+	db.checked.Store(db.now().Unix())
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for ctx.Err() == nil {
+			db.backupError.Store(db.daily(ctx) != nil)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(15 * time.Minute):
+			}
+		}
+	}()
 	for _, work := range []func(){
-		func() { db.checkOffline(db.now().Unix()) },
+		func() {
+			if db.checkOffline(db.now().Unix()) == nil {
+				db.checked.Store(db.now().Unix())
+			}
+		},
 		func() { db.runProbes(ctx) },
 		func() { db.registerDomains(ctx) },
 		func() { db.deliver(ctx) },

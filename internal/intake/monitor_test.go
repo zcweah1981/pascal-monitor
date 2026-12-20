@@ -169,6 +169,10 @@ func TestMonitorLifecycle(t *testing.T) {
 	if e := db.QueryRow("SELECT count(*) FROM deliveries WHERE status='failed' AND attempts=3").Scan(&failed); e != nil || failed != 5 {
 		t.Fatal("retry limit", failed, e)
 	}
+	health := run("policy").Reliability
+	if health.Failed != 5 || health.Checks < 1 || health.Estimate == 0 {
+		t.Fatal("space health", health)
+	}
 	in.Target = web
 	// A long series is sampled from the same space and stable key in time order.
 	if _, e := db.Exec(`WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<1000)
@@ -202,7 +206,7 @@ func TestMonitorLifecycle(t *testing.T) {
 	}
 	in.Title = "Another"
 	in.Space = run("create").Space
-	if len(run("history").History) != 0 || len(run("notifications").Notify.Log) != 0 {
+	if other := run("policy").Reliability; other.Failed != 0 || other.Checks != 0 || other.Estimate != 0 || len(run("history").History) != 0 || len(run("notifications").Notify.Log) != 0 {
 		t.Fatal("tenant leak")
 	}
 	if e = db.checkOffline(now.Add(8 * 24 * time.Hour).Unix()); e != nil {

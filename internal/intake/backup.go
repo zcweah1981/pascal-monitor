@@ -1,0 +1,263 @@
+package intake
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+)
+
+const dayLayout = "2006-01-02"
+
+var datedBackup = regexp.MustCompile(`^daily-\d{4}-\d{2}-\d{2}$`)
+
+func privatePath(path string, directory bool) bool {
+	st, e := os.Lstat(path)
+	return e == nil && (runtime.GOOS == "windows" || st.Mode().Perm()&0077 == 0) && (directory && st.IsDir() || !directory && st.Mode().IsRegular())
+}
+
+func copyPrivate(src, dst string) error {
+	if !privatePath(src, false) {
+		return invalid
+	}
+	f, e := os.Open(src)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	g, e := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	if _, e = io.Copy(g, f); e == nil {
+		e = g.Sync()
+	}
+	err := g.Close()
+	if e != nil {
+		return e
+	}
+	return err
+}
+
+func manifest(dir string) ([]byte, error) {
+	hashes := map[string]string{}
+	for _, name := range []string{"intake.sqlite", "channels.key", "notifications.json"} {
+		path := filepath.Join(dir, name)
+		if _, e := os.Lstat(path); name == "notifications.json" && os.IsNotExist(e) {
+			continue
+		}
+		if !privatePath(path, false) {
+			return nil, invalid
+		}
+		f, e := os.Open(path)
+		if e != nil {
+			return nil, e
+		}
+		h := sha256.New()
+		_, e = io.Copy(h, f)
+		f.Close()
+		if e != nil {
+			return nil, e
+		}
+		hashes[name] = fmt.Sprintf("%x", h.Sum(nil))
+	}
+	return json.Marshal(hashes)
+}
+
+// Open only a freshly created private copy. Never migrate or probe the source.
+func verifyCopy(dir string) error {
+	db, e := Open(dir)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	if db.loadKey(dir) != nil || db.loadChannels(dir) != nil {
+		return invalid
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	var result string
+	if tx.QueryRow("pragma integrity_check").Scan(&result) != nil || result != "ok" || tx.QueryRow("pragma foreign_key_check").Scan(&result) != sql.ErrNoRows {
+		return invalid
+	}
+	var keys [][2]string
+	if e = scanRows(tx, "select space,channel from destinations", func(r *sql.Rows) error {
+		var pair [2]string
+		if e := r.Scan(&pair[0], &pair[1]); e != nil {
+			return e
+		}
+		keys = append(keys, pair)
+		return nil
+	}); e != nil {
+		return e
+	}
+	for _, pair := range keys {
+		if _, _, e = db.destination(tx, pair[0], pair[1]); e != nil {
+			return invalid
+		}
+	}
+	return nil
+}
+
+func (db *Store) Backup(ctx context.Context, dst string) error {
+	if _, e := os.Lstat(dst); !os.IsNotExist(e) {
+		return invalid
+	}
+	stage, e := os.MkdirTemp(filepath.Dir(dst), ".pascal-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(stage)
+	for _, name := range []string{"channels.key", "notifications.json"} {
+		src := filepath.Join(db.dir, name)
+		if _, e := os.Lstat(src); name == "notifications.json" && os.IsNotExist(e) {
+			continue
+		}
+		if e = copyPrivate(src, filepath.Join(stage, name)); e != nil {
+			return e
+		}
+	}
+	// Separate read connection keeps requests off the maintenance connection.
+	source, e := sql.Open("sqlite", db.dsn+"&mode=ro")
+	if e != nil {
+		return e
+	}
+	defer source.Close()
+	dest := filepath.Join(stage, "intake.sqlite")
+	if _, e = source.ExecContext(ctx, "VACUUM INTO ?", dest); e != nil {
+		return e
+	}
+	if e = os.Chmod(dest, 0600); e != nil {
+		return e
+	}
+	if e = verifyCopy(stage); e != nil {
+		return e
+	}
+	b, e := manifest(stage)
+	if e != nil {
+		return e
+	}
+	if e = os.WriteFile(filepath.Join(stage, "sha256.json"), b, 0600); e != nil {
+		return e
+	}
+	if _, e = os.Lstat(dst); !os.IsNotExist(e) {
+		return invalid
+	}
+	return os.Rename(stage, dst)
+}
+
+func Restore(src, dst string) error {
+	if !privatePath(src, true) || !privatePath(filepath.Join(src, "sha256.json"), false) {
+		return invalid
+	}
+	want, e := os.ReadFile(filepath.Join(src, "sha256.json"))
+	if e != nil {
+		return e
+	}
+	if e = os.Mkdir(dst, 0700); e != nil {
+		return e
+	}
+	done := false
+	defer func() {
+		if !done {
+			os.RemoveAll(dst)
+		}
+	}()
+	for _, name := range []string{"intake.sqlite", "channels.key", "notifications.json"} {
+		path := filepath.Join(src, name)
+		if _, e = os.Lstat(path); name == "notifications.json" && os.IsNotExist(e) {
+			continue
+		}
+		if e = copyPrivate(path, filepath.Join(dst, name)); e != nil {
+			return e
+		}
+	}
+	got, e := manifest(dst)
+	if e != nil || !bytes.Equal(got, want) {
+		return invalid
+	}
+	if e = verifyCopy(dst); e != nil {
+		return e
+	}
+	done = true
+	return nil
+}
+
+func (db *Store) daily(ctx context.Context) error {
+	dir := filepath.Join(db.dir, "backups")
+	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+		return e
+	}
+	if !privatePath(dir, true) {
+		return invalid
+	}
+	now := db.now().UTC()
+	dst := filepath.Join(dir, "daily-"+now.Format(dayLayout))
+	if !privatePath(dst, true) {
+		if free, ok := availableBytes(db.dir); ok {
+			info, e := os.Stat(filepath.Join(db.dir, "intake.sqlite"))
+			if e != nil || free < info.Size()*2+(256<<20) {
+				return invalid
+			}
+		}
+		if e := db.Backup(ctx, dst); e != nil {
+			return e
+		}
+	}
+	file := filepath.Join(dst, "sha256.json")
+	if !privatePath(file, false) {
+		return invalid
+	}
+	stamp, e := os.Stat(file)
+	if e != nil {
+		return e
+	}
+	if db.backed.Load() != stamp.ModTime().Unix() {
+		want, e := os.ReadFile(file)
+		got, err := manifest(dst)
+		if e != nil || err != nil || !bytes.Equal(got, want) {
+			return invalid
+		}
+		db.backed.Store(stamp.ModTime().Unix())
+	}
+	dirs, e := os.ReadDir(dir)
+	if e != nil {
+		return e
+	}
+	var copies []string
+	for _, d := range dirs {
+		path := filepath.Join(dir, d.Name())
+		if d.IsDir() && datedBackup.MatchString(d.Name()) && path <= dst && privatePath(path, true) && privatePath(filepath.Join(path, "sha256.json"), false) {
+			copies = append(copies, path)
+		}
+	}
+	for len(copies) > 7 {
+		old := copies[0]
+		copies = copies[1:]
+		// Rotate only a complete snapshot with a matching manifest.
+		want, e := os.ReadFile(filepath.Join(old, "sha256.json"))
+		got, err := manifest(old)
+		if e != nil || err != nil || !bytes.Equal(got, want) {
+			return invalid
+		}
+		for _, n := range []string{"intake.sqlite", "channels.key", "notifications.json", "sha256.json"} {
+			if e = os.Remove(filepath.Join(old, n)); e != nil && !os.IsNotExist(e) {
+				return e
+			}
+		}
+		if e = os.Remove(old); e != nil {
+			return e
+		}
+	}
+	return nil
+}

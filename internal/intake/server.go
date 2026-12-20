@@ -15,7 +15,8 @@ func (db *Store) Handler() http.Handler {
 	mux := http.NewServeMux()
 	ready := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if err := db.PingContext(r.Context()); err != nil {
+		var version int64
+		if err := db.QueryRowContext(r.Context(), "SELECT generation FROM spaces LIMIT 1").Scan(&version); (err != nil && err != sql.ErrNoRows) || db.staleMonitor() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

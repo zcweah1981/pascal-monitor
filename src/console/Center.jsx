@@ -43,6 +43,40 @@ export const groups = [
 ]
 const local = (t) =>
   t ? new Date(t * 1000 - new Date(t * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
+function Health({ h, refresh }) {
+  const at = (value) => value ? new Date(value * 1000).toLocaleString('zh-CN', {hour12:false}) : '等待首次检查'
+  const issue = h.Overdue || h.Late || h.Failed || h.Uncertain || h.BackupFailed || h.DiskLow ||
+    (h.Checked && h.At - h.Checked > 90) || (h.Backup && h.At - h.Backup > 90000)
+  const mib = (bytes) => (bytes / 1048576).toFixed(1)
+  return (
+    <section>
+      <div className="between">
+        <h2>控制台健康</h2>
+        <button type="button" className="border" onClick={refresh}>刷新健康状态</button>
+      </div>
+      <p className={issue ? 'red' : ''}>
+        {issue ? '需要排查' : h.Checked && h.Backup && h.DiskKnown ? '运行正常' : '部分状态待核对'} · {at(h.At)}
+      </p>
+      <div className="split policyGrid">
+        <div>
+          <h3>服务与备份</h3>
+          <p>数据库可读 · 磁盘{!h.DiskKnown ? '未检测' : h.DiskLow ? '可用空间不足 1 GiB' : '可用空间充足（≥ 1 GiB）'}</p>
+          <p>最近巡检 · {at(h.Checked)}</p>
+          <p>每日备份 · {h.BackupFailed ? '备份异常，请检查磁盘和目录权限' : at(h.Backup)}</p>
+        </div>
+        <div>
+          <h3>当前工作空间</h3>
+          <p>{h.Checks} 项检查 · {h.Overdue} 项采样超时</p>
+          <p>投递中或排队 {h.Pending} · 超期 {h.Late} · 近 24 小时失败 {h.Failed} · 待核对 {h.Uncertain}</p>
+          <p>预计每日 {h.DailyRows.toLocaleString()} 条原始样本 · 保留期内约 {mib(h.Estimate)} MiB</p>
+          {h.Estimate < h.Uncapped && <p className="red">条数上限会缩短保留期，完整保留约需 {mib(h.Uncapped)} MiB。</p>}
+        </div>
+      </div>
+      <small>按已保存的采样间隔和保留策略估算，仅含采样和汇总。超期投递包括维护或静默期间暂缓的消息。</small>
+    </section>
+  )
+}
+
 export function Policy({ request, data, Modal }) {
   const [saved, set] = useState(null),
     [p, edit] = useState(null),
@@ -210,6 +244,12 @@ export function Policy({ request, data, Modal }) {
           </section>
         ))}
       </div>
+      {saved.Reliability && <Health h={saved.Reliability} refresh={async () => {
+        try {
+          const next = await request('policy', { space })
+          set((prev) => ({ ...prev, Reliability: next.Reliability, Usage: next.Usage }))
+        } catch (e) { say(e.message) }
+      }} />}
       {confirm && (
         <Modal close={() => ask(false)}>
           <h2>缩短历史保留范围？</h2>
@@ -283,7 +323,7 @@ export function Destination({ channel, title, close, Modal, act, custom }) {
           </label>
         ))}
         <small>
-          {channel === 'email' ? '使用隐式 TLS，端口 465。' : '仅支持公网 HTTPS。机器人请使用无需签名校验的地址。'}
+          {channel === 'email' ? '465 使用隐式 TLS，587 强制使用 STARTTLS。' : '仅支持公网 HTTPS。机器人请使用无需签名校验的地址。'}
         </small>
         {error && <span role="alert">{error}</span>}
         <div className="row">

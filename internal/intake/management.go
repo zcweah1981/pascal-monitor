@@ -22,6 +22,7 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Reliability             *reliability      `json:",omitempty"`
 	Board                   *board            `json:",omitempty"`
 	Policy                  *policy           `json:",omitempty"`
 	Usage                   *usage            `json:",omitempty"`

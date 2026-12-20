@@ -115,6 +115,10 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 			return e
 		}
 	}
+	o.Reliability, e = db.reliability(tx, o.Space, now, p)
+	if e != nil {
+		return e
+	}
 	o.Policy = &p
 	o.Usage = new(usage)
 	return tx.QueryRow(`SELECT (SELECT count(*) FROM samples WHERE space=?),(SELECT count(*) FROM aggregates WHERE space=? AND period=60),(SELECT count(*) FROM aggregates WHERE space=? AND period=3600),(SELECT count(*) FROM aggregates WHERE space=? AND period=86400),(SELECT count(*) FROM incidents WHERE space=?)`, o.Space, o.Space, o.Space, o.Space, o.Space).Scan(&o.Usage.Raw, &o.Usage.Minutes, &o.Usage.Hours, &o.Usage.Days, &o.Usage.Events)

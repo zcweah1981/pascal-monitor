@@ -92,7 +92,7 @@ func validEndpoint(k string, c channels) bool {
 	switch k {
 	case "email":
 		host, port, e := net.SplitHostPort(c.SMTP)
-		if e != nil || port != "465" || !discovery.ValidDomain(host) || net.ParseIP(host) != nil || c.User == "" || c.Password == "" {
+		if e != nil || (port != "465" && port != "587") || !discovery.ValidDomain(host) || net.ParseIP(host) != nil || c.User == "" || c.Password == "" {
 			return false
 		}
 		for _, s := range []string{c.From, c.To} {

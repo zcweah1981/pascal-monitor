@@ -12,14 +12,17 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,7 +32,11 @@ type channels struct {
 	WeCom, Feishu, Webhook, TelegramToken, TelegramChat string
 	SMTP, User, Password, From, To                      string
 }
+
+var unconfirmed = errors.New("delivery outcome unknown")
+
 type delivery struct {
+	Due                   int64
 	Accepted              int64
 	Receipt               bool
 	ID, Created, Attempts int64
@@ -108,9 +115,9 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 		}, o.Space); e != nil {
 			return e
 		}
-		return scanRows(tx, "SELECT id,created,attempts,channel,body,status,accepted,receipt FROM deliveries WHERE space=? ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
+		return scanRows(tx, "SELECT id,created,attempts,channel,body,status,accepted,receipt,due FROM deliveries WHERE space=? ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
 			var a delivery
-			if e := r.Scan(&a.ID, &a.Created, &a.Attempts, &a.Channel, &a.Body, &a.Status, &a.Accepted, &a.Receipt); e != nil {
+			if e := r.Scan(&a.ID, &a.Created, &a.Attempts, &a.Channel, &a.Body, &a.Status, &a.Accepted, &a.Receipt, &a.Due); e != nil {
 				return e
 			}
 			v.Log = append(v.Log, a)
@@ -169,7 +176,13 @@ func (db *Store) deliver(ctx context.Context) {
 		status := "sent"
 		var accepted int64
 		var receipt bool
-		if !cfg.has(k) || cfg.send(ctx, k, body, id, client, &receipt) != nil {
+		sendErr := invalid
+		if cfg.has(k) {
+			sendErr = cfg.send(ctx, k, body, id, client, &receipt)
+		}
+		if errors.Is(sendErr, unconfirmed) {
+			status = "uncertain"
+		} else if sendErr != nil {
 			status = "pending"
 			if attempt >= 3 {
 				status = "failed"
@@ -216,8 +229,17 @@ func (c channels) send(ctx context.Context, k, body string, id int64, client *ht
 	if client == nil {
 		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	response, e := client.Do(req)
+	var written atomic.Bool
+	trace := &httptrace.ClientTrace{WroteRequest: func(i httptrace.WroteRequestInfo) {
+		if i.Err == nil {
+			written.Store(true)
+		}
+	}}
+	response, e := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 	if e != nil {
+		if written.Load() {
+			return unconfirmed
+		}
 		return invalid
 	}
 	defer response.Body.Close()
@@ -231,26 +253,32 @@ func (c channels) send(ctx context.Context, k, body string, id int64, client *ht
 	if k == "feishu" || k == "wecom" {
 		var res struct{ Code, ErrCode *int }
 		if json.NewDecoder(io.LimitReader(response.Body, 32768)).Decode(&res) != nil {
-			return invalid
+			return unconfirmed
 		}
 		code := res.Code
 		if k == "wecom" {
 			code = res.ErrCode
 		}
-		if code == nil || *code != 0 {
+		if code == nil {
+			return unconfirmed
+		}
+		if *code != 0 {
 			return invalid
 		}
 	}
 	if k == "telegram" {
-		var reply struct{ OK bool }
-		if json.NewDecoder(io.LimitReader(response.Body, 32768)).Decode(&reply) != nil || !reply.OK {
+		var reply struct{ OK *bool }
+		if json.NewDecoder(io.LimitReader(response.Body, 32768)).Decode(&reply) != nil || reply.OK == nil {
+			return unconfirmed
+		}
+		if !*reply.OK {
 			return invalid
 		}
 	}
 	return nil
 }
 func (c channels) email(ctx context.Context, body string, roots *x509.CertPool, public bool) error {
-	host, _, err := net.SplitHostPort(c.SMTP)
+	host, port, err := net.SplitHostPort(c.SMTP)
 	if err != nil {
 		return invalid
 	}
@@ -260,34 +288,45 @@ func (c channels) email(ctx context.Context, body string, roots *x509.CertPool, 
 			return invalid
 		}
 	}
-	dial := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: roots}}
-	var conn net.Conn
+	config := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: roots}
+	var raw net.Conn
 	if public {
-		raw, e := publicDial(ctx, "tcp", c.SMTP)
-		if e != nil {
-			return invalid
-		}
-		t := tls.Client(raw, dial.Config)
-		if t.HandshakeContext(ctx) != nil {
-			raw.Close()
-			return invalid
-		}
-		conn = t
+		raw, err = publicDial(ctx, "tcp", c.SMTP)
 	} else {
-		conn, err = dial.DialContext(ctx, "tcp", c.SMTP)
+		raw, err = (&net.Dialer{}).DialContext(ctx, "tcp", c.SMTP)
 	}
 	if err != nil {
 		return invalid
 	}
-	defer conn.Close()
-	deadline, _ := ctx.Deadline()
-	conn.SetDeadline(deadline)
-	client, err := smtp.NewClient(conn, host)
+	defer raw.Close()
+	return c.submit(ctx, raw, config, port == "587", body)
+}
+func (c channels) submit(ctx context.Context, raw net.Conn, config *tls.Config, startTLS bool, body string) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(10 * time.Second)
+	}
+	raw.SetDeadline(deadline)
+	conn := raw
+	if !startTLS {
+		t := tls.Client(raw, config)
+		if t.HandshakeContext(ctx) != nil {
+			return invalid
+		}
+		conn = t
+	}
+	client, err := smtp.NewClient(conn, config.ServerName)
 	if err != nil {
 		return invalid
 	}
 	defer client.Close()
-	if c.User != "" && client.Auth(smtp.PlainAuth("", c.User, c.Password, host)) != nil {
+	// Submission on 587 must negotiate TLS before credentials or recipients.
+	if startTLS {
+		if ok, _ := client.Extension("STARTTLS"); !ok || client.StartTLS(config) != nil {
+			return invalid
+		}
+	}
+	if c.User != "" && client.Auth(smtp.PlainAuth("", c.User, c.Password, config.ServerName)) != nil {
 		return invalid
 	}
 	if client.Mail(c.From) != nil || client.Rcpt(c.To) != nil {
@@ -297,8 +336,15 @@ func (c channels) email(ctx context.Context, body string, roots *x509.CertPool, 
 	if err != nil {
 		return invalid
 	}
-	if _, err = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: Pascal Monitor\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", c.From, c.To, body); err != nil {
+	if _, err = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: Pascal Monitor\r\nMIME-Version: 1.0\r\nContent-Transfer-Encoding: 8bit\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", c.From, c.To, body); err != nil {
 		return errors.New("mail write failed")
 	}
-	return w.Close()
+	if e := w.Close(); e != nil {
+		var reply *textproto.Error
+		if errors.As(e, &reply) {
+			return invalid
+		}
+		return unconfirmed
+	}
+	return nil
 }

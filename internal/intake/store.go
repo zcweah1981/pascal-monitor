@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
@@ -21,6 +22,9 @@ import (
 
 type Store struct {
 	*sql.DB
+	dir, dsn               string
+	backed, checked        atomic.Int64
+	backupError            atomic.Bool
 	now                    func() time.Time
 	channels               map[string]channels
 	channelKey             []byte
@@ -79,7 +83,7 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, now: time.Now}, nil
+	return &Store{DB: db, now: time.Now, dir: dir, dsn: u.String()}, nil
 }
 
 func migrate(db *sql.DB) error {

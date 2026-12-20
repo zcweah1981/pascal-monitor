@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/zcweah1981/pascal-monitor/internal/intake"
@@ -29,6 +31,7 @@ func run(args []string) error {
 	}
 	flags := flag.NewFlagSet("pascal-server "+args[0], flag.ContinueOnError)
 	dir := flags.String("state", "", "private database directory (0700)")
+	copyDir := flags.String("backup", "", "new backup path or restore source")
 	space := flags.String("workspace", "", "workspace")
 	host := flags.String("host", "", "host")
 	user := flags.String("user", "", "initial owner")
@@ -40,7 +43,17 @@ func run(args []string) error {
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *dir == "" {
 		return invalid
 	}
-	if args[0] != "serve" && args[0] != "bootstrap" && args[0] != "recover-owner" && (*space == "" || *host == "") {
+	if args[0] == "restore" {
+		return intake.Restore(*copyDir, *dir)
+	}
+	if args[0] == "backup" {
+		if *copyDir == "" {
+			return invalid
+		}
+		if _, err := os.Stat(filepath.Join(*dir, "intake.sqlite")); err != nil {
+			return invalid
+		}
+	} else if args[0] != "serve" && args[0] != "bootstrap" && args[0] != "recover-owner" && (*space == "" || *host == "") {
 		return invalid
 	}
 	db, err := intake.Open(*dir)
@@ -49,6 +62,8 @@ func run(args []string) error {
 	}
 	defer db.Close()
 	switch args[0] {
+	case "backup":
+		return db.Backup(context.Background(), *copyDir)
 	case "bootstrap", "recover-owner":
 		code, err := db.OwnerCode(*user, *space, args[0] == "recover-owner")
 		if err != nil {

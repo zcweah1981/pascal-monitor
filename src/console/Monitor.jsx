@@ -461,6 +461,11 @@ export function Notifications({ data, request, Table, query, Modal }) {
   useEffect(() => {
     load()
   }, [data])
+  useEffect(() => {
+    if (!view?.Log?.some((r) => ['pending', 'sending'].includes(r.Status))) return
+    const timer = setTimeout(load, 5000)
+    return () => clearTimeout(timer)
+  }, [view, data.Space])
   async function act(op, k, name, destination) {
     wait(true)
     warn('')
@@ -481,6 +486,7 @@ export function Notifications({ data, request, Table, query, Modal }) {
     channels[r.Channel],
     when(r.Created),
     r.Attempts,
+    r.Status === 'pending' && r.Attempts ? when(r.Due) : '—',
     when(r.Accepted),
     r.ID,
   ]
@@ -527,13 +533,19 @@ export function Notifications({ data, request, Table, query, Modal }) {
             </div>
           )
         })}
-      <h2>投递记录</h2>
+      <div className="between">
+        <h2>投递记录</h2>
+        <button className="border" disabled={busy} onClick={load}>刷新投递记录</button>
+      </div>
+      {view?.Log?.some((r) => r.Status === 'uncertain') && (
+        <p role="status">部分消息的送达结果待核对。请先按消息编号和时间检查接收端，系统已停止自动重发。</p>
+      )}
       <small>
         显示最近 100 条。渠道接受不代表用户已读。Webhook 返回与消息编号一致的 X-Pascal-Receipt 时，显示接收端回执。
       </small>
       <Table
         items={(view?.Log || []).filter((r) => search(values(r), query))}
-        columns={['通知', '状态', '渠道', '创建时间', '尝试次数', '接受时间', '消息编号']}
+        columns={['通知', '状态', '渠道', '创建时间', '尝试次数', '预计重试', '接受时间', '消息编号']}
         values={values}
       />
     </div>
