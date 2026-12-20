@@ -1,4 +1,4 @@
-// Package uplink sends only heartbeats and schema-validated discovery snapshots.
+// Package uplink provides authenticated outbound device transport.
 // It has no dependency on maintenance commands or the server's database.
 package uplink
 
@@ -135,6 +135,38 @@ func FromCredential(b []byte) (*Client, error) {
 }
 
 func (c *Client) Host() string { return c.id.Host }
+
+func (c *Client) Health(ctx context.Context, data any) error {
+	return c.post(ctx, "health", data, &struct{ OK bool }{})
+}
+
+func (c *Client) Tasks(ctx context.Context, data, response any) error {
+	return c.post(ctx, "tasks", data, response)
+}
+
+// Download only the same-origin, fixed architecture package. The caller must
+// check its SHA-256 against the host administrator's local approval.
+func (c *Client) Package(ctx context.Context, dst io.Writer) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.id.Server+"/downloads/pascal-agent-linux-"+runtime.GOARCH, nil)
+	if err != nil {
+		return err
+	}
+	dl := *c.http
+	dl.Timeout = 120 * time.Second
+	res, err := dl.Do(req)
+	if err != nil {
+		return retry
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return rejected
+	}
+	n, err := io.Copy(dst, io.LimitReader(res.Body, 64<<20))
+	if err != nil || n >= 64<<20 {
+		return rejected
+	}
+	return nil
+}
 
 func (c *Client) post(ctx context.Context, op string, data, result any) error {
 	raw, err := json.Marshal(data)

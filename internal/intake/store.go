@@ -103,7 +103,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(catalogSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 3:
+		if _, err = tx.Exec(taskSchema); err != nil {
+			return err
+		}
+	case 4:
 	default:
 		return invalid
 	}

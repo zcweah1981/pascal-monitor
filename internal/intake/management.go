@@ -22,6 +22,7 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Detail                  *deviceDetail `json:",omitempty"`
 	User, Space, Role, Code string
 	Spaces                  []workspace
 	Members                 []member
@@ -151,6 +152,15 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
 		return o, err
+	}
+	if op == "device" || op == "task-preview" || op == "task-confirm" || op == "task-cancel" {
+		if in.Space == "" || !discovery.ValidIdentifier(in.Host) || (op != "device" && o.Role == "viewer") {
+			return o, invalid
+		}
+		if err = o.taskAction(tx, op, in, now); err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
 	}
 	if in.Space == "" || o.Role == "viewer" {
 		return o, invalid

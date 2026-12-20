@@ -1,0 +1,272 @@
+package intake
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"io"
+
+	"github.com/zcweah1981/pascal-monitor/internal/operations"
+)
+
+const taskSchema = `
+CREATE TABLE telemetry(space TEXT,host TEXT,identity BLOB,seen INTEGER DEFAULT 0,health BLOB,polled INTEGER DEFAULT 0,choices BLOB,
+ PRIMARY KEY(space,host),FOREIGN KEY(space,host) REFERENCES devices(workspace,host));
+CREATE TABLE tasks(id TEXT PRIMARY KEY,space TEXT NOT NULL,host TEXT NOT NULL,identity BLOB NOT NULL,
+ actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,archive TEXT NOT NULL,
+ created INTEGER NOT NULL,expires INTEGER NOT NULL,status TEXT NOT NULL,lease BLOB,proof TEXT DEFAULT '',result BLOB,
+ FOREIGN KEY(space,host) REFERENCES devices(workspace,host));
+CREATE INDEX jobs ON tasks(space,host,created DESC);
+CREATE TRIGGER invalidate_tasks AFTER UPDATE OF credential ON devices WHEN OLD.credential IS NOT NEW.credential BEGIN
+ DELETE FROM telemetry WHERE space=NEW.workspace AND host=NEW.host;
+ UPDATE tasks SET status=CASE WHEN status='running' THEN 'uncertain' ELSE 'cancelled' END
+ WHERE space=NEW.workspace AND host=NEW.host AND status IN ('queued','checking','preview','approved','running');
+END;
+PRAGMA user_version=4;`
+
+type deviceDetail struct {
+	Seen, Polled, Heartbeat int64
+	Health                  *operations.Health
+	Choices                 []operations.Choice
+	History                 []history
+}
+type history struct {
+	ID, Actor, Action, Target, Status string
+	Created, Expires                  int64
+	Result                            *operations.Result
+}
+
+func expireJobs(tx *sql.Tx, space, host string, now int64) error {
+	_, err := tx.Exec(`UPDATE tasks SET status=CASE WHEN status='running' THEN 'uncertain' ELSE 'expired' END
+ WHERE space=? AND host=? AND expires<=? AND status IN ('queued','checking','preview','approved','running')`, space, host, now)
+	return err
+}
+func (o *overview) taskAction(tx *sql.Tx, op string, in input, now int64) error {
+	d := new(deviceDetail)
+	o.Detail = d
+	var key, health, choices []byte
+	err := tx.QueryRow(`SELECT d.credential,coalesce(d.heartbeat,0),coalesce(t.seen,0),t.health,coalesce(t.polled,0),t.choices FROM devices d LEFT JOIN telemetry t ON d.workspace=t.space AND d.host=t.host AND d.credential=t.identity WHERE d.workspace=? AND d.host=?`, o.Space, in.Host).Scan(&key, &d.Heartbeat, &d.Seen, &health, &d.Polled, &choices)
+	if err == sql.ErrNoRows {
+		return conflict
+	}
+	if err != nil {
+		return err
+	}
+	if len(health) > 0 {
+		if err = json.Unmarshal(health, &d.Health); err != nil {
+			return err
+		}
+	}
+	if o.Role == "viewer" {
+		return nil
+	}
+	if len(choices) > 0 && now-d.Polled < 45 {
+		if err = json.Unmarshal(choices, &d.Choices); err != nil {
+			return err
+		}
+	}
+	if err = expireJobs(tx, o.Space, in.Host, now); err != nil {
+		return err
+	}
+	if op == "device" {
+		return scanRows(tx, `SELECT id,actor,action,target,status,created,expires,result FROM tasks WHERE space=? AND host=? ORDER BY created DESC,rowid DESC LIMIT 100`, func(rows *sql.Rows) error {
+			var h history
+			var raw []byte
+			if e := rows.Scan(&h.ID, &h.Actor, &h.Action, &h.Target, &h.Status, &h.Created, &h.Expires, &raw); e != nil {
+				return e
+			}
+			if len(raw) > 0 {
+				if e := json.Unmarshal(raw, &h.Result); e != nil {
+					return e
+				}
+			}
+			d.History = append(d.History, h)
+			return nil
+		}, o.Space, in.Host)
+	}
+	id := in.JobID
+	action, target := in.Operation, in.Target
+	if op != "task-cancel" && (len(key) == 0 || now-d.Heartbeat >= 90 || len(d.Choices) == 0) {
+		return conflict
+	}
+	if op == "task-preview" {
+		j := operations.Job{Action: action, Target: target, Digest: in.Digest}
+		if !j.Allowed(d.Choices) {
+			return invalid
+		}
+		id = secret()
+		res, e := tx.Exec(`INSERT INTO tasks(id,space,host,identity,actor,action,target,archive,created,expires,status)
+ SELECT ?,?,?,?,?,?,?,?,?,?,'queued' WHERE NOT EXISTS(SELECT 1 FROM tasks WHERE space=? AND host=? AND status IN ('queued','checking','preview','approved','running'))`, id, o.Space, in.Host, key, o.User, action, target, in.Digest, now, now+90, o.Space, in.Host)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return conflict
+		}
+	} else {
+		var actor, state, archive string
+		err = tx.QueryRow("SELECT actor,action,target,status,archive FROM tasks WHERE id=? AND space=? AND host=? AND identity=?", id, o.Space, in.Host, key).Scan(&actor, &action, &target, &state, &archive)
+		if err != nil {
+			return conflict
+		}
+		if op == "task-confirm" {
+			if actor != o.User {
+				return invalid
+			}
+			if state != "preview" || !(operations.Job{Action: action, Target: target, Digest: archive}).Allowed(d.Choices) {
+				return conflict
+			}
+			_, err = tx.Exec("UPDATE tasks SET status='approved',expires=? WHERE id=?", now+45, id)
+		} else {
+			if state != "queued" && state != "checking" && state != "preview" && state != "approved" {
+				return conflict
+			}
+			_, err = tx.Exec("UPDATE tasks SET status='cancelled' WHERE id=?", id)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return audit(tx, now, o.User, o.Space, op, in.Host+" · "+action+" · "+target+" · "+id[:12])
+}
+
+func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, 64<<10))
+	if err != nil || len(raw) >= 64<<10 {
+		return nil, badBody
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var health operations.Health
+	var pull operations.Pull
+	var request any = &pull
+	if op == "health" {
+		request = &health
+	}
+	if dec.Decode(request) != nil || dec.Decode(new(any)) != io.EOF {
+		return nil, badBody
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	now := db.now().Unix()
+	key := digest(token)
+	var space, host string
+	var beat int64
+	if err = tx.QueryRow("SELECT workspace,host,coalesce(heartbeat,0) FROM devices WHERE credential=?", key).Scan(&space, &host, &beat); err != nil {
+		return nil, err
+	}
+	if op == "health" {
+		if !operations.Hash(health.Version) || (health.Arch != "amd64" && health.Arch != "arm64") || health.Seconds < 0 {
+			return nil, badBody
+		}
+		b, _ := json.Marshal(health)
+		_, err = tx.Exec(`INSERT INTO telemetry(space,host,identity,seen,health) VALUES(?,?,?,?,?) ON CONFLICT(space,host) DO UPDATE SET seen=excluded.seen,health=excluded.health`, space, host, key, now, b)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, tx.Commit()
+	}
+	if err = expireJobs(tx, space, host, now); err != nil {
+		return nil, err
+	}
+	if r := pull.Receipt; r != nil {
+		if err = acceptReceipt(tx, space, host, key, now, r); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, tx.Commit()
+	}
+	if len(pull.Choices) > 128 {
+		return nil, badBody
+	}
+	for _, c := range pull.Choices {
+		if !c.Valid() {
+			return nil, badBody
+		}
+	}
+	b, _ := json.Marshal(pull.Choices)
+	_, err = tx.Exec(`INSERT INTO telemetry(space,host,identity,polled,choices) VALUES(?,?,?,?,?) ON CONFLICT(space,host) DO UPDATE SET polled=excluded.polled,choices=excluded.choices`, space, host, key, now, b)
+	if err != nil {
+		return nil, err
+	}
+	var j operations.Job
+	var actor, state string
+	err = tx.QueryRow(`SELECT id,actor,action,target,archive,proof,status,expires FROM tasks WHERE space=? AND host=? AND identity=? AND status IN ('queued','approved')`, space, host, key).Scan(&j.ID, &actor, &j.Action, &j.Target, &j.Digest, &j.Confirm, &state, &j.Expires)
+	if err == sql.ErrNoRows {
+		return j, tx.Commit()
+	}
+	if err != nil {
+		return nil, err
+	}
+	var allowed int
+	if err = tx.QueryRow("SELECT count(*) FROM members WHERE name=? AND space=? AND role IN ('owner','admin')", actor, space).Scan(&allowed); err != nil {
+		return nil, err
+	}
+	if allowed != 1 || now-beat >= 90 || !j.Allowed(pull.Choices) {
+		if _, err = tx.Exec("UPDATE tasks SET status='cancelled' WHERE id=?", j.ID); err != nil {
+			return nil, err
+		}
+		return operations.Job{}, tx.Commit()
+	}
+	j.Lease = secret()
+	state = "checking"
+	timeout := int64(120)
+	if j.Confirm != "" {
+		state = "running"
+		timeout = 960
+	}
+	if _, err = tx.Exec("UPDATE tasks SET status=?,lease=?,expires=? WHERE id=?", state, digest(j.Lease), now+timeout, j.ID); err != nil {
+		return nil, err
+	}
+	if err = audit(tx, now, "Agent", space, "task-"+state, host+" · "+j.Action+" · "+j.ID[:12]); err != nil {
+		return nil, err
+	}
+	return j, tx.Commit()
+}
+
+func acceptReceipt(tx *sql.Tx, space, host string, key []byte, now int64, r *operations.Receipt) error {
+	if !operations.Hash(r.ID) || !operations.Hash(r.Lease) || !r.Result.Safe() {
+		return badBody
+	}
+	var state, action, target string
+	err := tx.QueryRow("SELECT status,action,target FROM tasks WHERE id=? AND space=? AND host=? AND identity=? AND lease=?", r.ID, space, host, key, digest(r.Lease)).Scan(&state, &action, &target)
+	if err != nil {
+		return invalid
+	}
+	// A lost acknowledgement may be posted again. Never issue the operation again.
+	if state != "checking" && state != "running" && state != "uncertain" {
+		return nil
+	}
+	result := r.Result
+	proof := result.Confirm
+	if result.Status != "preview" && proof != "" {
+		return badBody
+	}
+	result.Confirm = ""
+	result.Action = action
+	result.Target = target
+	switch result.Status {
+	case "preview":
+		if state != "checking" || !operations.Hash(proof) {
+			return badBody
+		}
+	case "completed", "unchanged", "uncertain":
+		if state == "checking" {
+			return badBody
+		}
+	case "failed", "rejected":
+	default:
+		return badBody
+	}
+	b, _ := json.Marshal(result)
+	if _, err = tx.Exec("UPDATE tasks SET status=?,result=?,proof=?,expires=? WHERE id=?", result.Status, b, proof, now+180, r.ID); err != nil {
+		return err
+	}
+	event := "task-" + result.Status
+	if result.Status == "preview" {
+		event = "task-previewed"
+	}
+	return audit(tx, now, "Agent", space, event, host+" · "+action+" · "+target+" · "+r.ID[:12])
+}

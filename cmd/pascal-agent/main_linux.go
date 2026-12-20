@@ -18,10 +18,12 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "pair", "connect", "check", "inventory", "resident", "disconnect":
+		case "pair", "connect", "check", "inventory", "resident", "disconnect", "task-once", "task-check":
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			var err error
-			if os.Args[1] == "pair" || os.Args[1] == "connect" {
+			if (os.Args[1] == "task-once" || os.Args[1] == "task-check") && len(os.Args) == 2 {
+				err = taskOnce(ctx, os.Args[1] == "task-check")
+			} else if os.Args[1] == "pair" || os.Args[1] == "connect" {
 				err = online(ctx, os.Args[1:], os.Stdin, os.Stderr)
 			} else {
 				err = managed(ctx, os.Args[1:], os.Stdout)

@@ -24,7 +24,7 @@ func (db *Store) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /ready", ready)
 	consoleRoutes(db, mux, ready)
-	for _, action := range []string{"pair", "heartbeat", "snapshots", "disconnect"} {
+	for _, action := range []string{"pair", "heartbeat", "snapshots", "disconnect", "health", "tasks"} {
 		mux.HandleFunc("POST /api/pascal/v1/"+action, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
@@ -62,6 +62,8 @@ var badBody = errors.New("invalid input")
 
 func (db *Store) handle(action, token string, body io.Reader) (any, error) {
 	switch action {
+	case "health", "tasks":
+		return db.deviceExchange(action, token, body)
 	case "pair":
 		var request struct {
 			Host string `json:"host"`

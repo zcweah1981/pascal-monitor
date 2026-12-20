@@ -248,3 +248,54 @@
     max-width: 100%;
   }
 }
+.live dialog.box:has(.devicePanel) {
+  width: min(750px, 94vw);
+  overflow-y: auto;
+}
+.devicePanel .tabs {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.devicePanel summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.deviceStats,
+.taskFilters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.deviceStats > div,
+.taskSummary {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: var(--soft);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.taskSummary {
+  font-size: 14px;
+}
+.taskSummary span,
+.devicePanel details {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.devicePanel .records {
+  overflow: auto;
+}
+@media (max-width: 600px) {
+  .box .fields.devicePanel {
+    padding: 20px;
+  }
+  .deviceStats,
+  .taskFilters {
+    grid-template-columns: 1fr;
+  }
+  .deviceStats > div {
+    padding: 10px;
+  }
+}

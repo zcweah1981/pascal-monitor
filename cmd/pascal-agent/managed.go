@@ -1,3 +1,5 @@
+//go:build linux
+
 package main
 
 import (
@@ -53,6 +55,9 @@ func managed(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		go reportHealth(ctx, client)
 		var available bool
 		return client.RunReady(ctx, func() discovery.Snapshot { s, ok := readFeed(client.Host(), args[2]); available = ok; return s }, out, func() {
 			if !available {

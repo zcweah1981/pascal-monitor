@@ -10,7 +10,7 @@ fail() { echo "$1" >&2; exit 1; }
 action=$1 origin=$2 host=$3 scope=$4
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ && $origin =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || fail "无效的主机标识或服务地址"
 case $scope in host|docker|caddy|nginx|auto) ;; *) fail "未知采集范围" ;; esac
-case $action in install|check|upgrade|uninstall|status) ;; *) fail "未知操作" ;; esac
+case $action in install|check|upgrade|uninstall|status|enable-tasks|disable-tasks) ;; *) fail "未知操作" ;; esac
 for tool in systemctl systemd-run sha256sum flock getent cmp; do command -v "$tool" >/dev/null || fail "缺少 $tool"; done
 [ -d /run/systemd/system ] || fail "需要 systemd 系统服务"
 ver=$(systemctl --version | awk 'NR==1 {print $2}')
@@ -28,6 +28,7 @@ bin=$base/pascal-agent
 unit=$name.service
 socket=$name-read.socket
 reader=$name-read@.service
+tasks=$name-tasks.service
 units=/etc/systemd/system
 [ -d /opt ] && [ ! -L /opt ] && [ -d "$units" ] || fail "无法使用标准系统目录"
 # Serialize lifecycle operations without leaving lock files after uninstall.
@@ -42,6 +43,14 @@ check_units() {
  for f in "$unit" "$socket" "$reader"; do
    [ -f "$units/$f" ] && [ ! -L "$units/$f" ] && cmp -s "$units/$f" "$private/$f" || fail "服务文件不匹配，未修改"
  done
+}
+disable_tasks() {
+ [ -f "$private/$tasks" ] || return 0
+ [ ! -L "$units/$tasks" ] && cmp -s "$units/$tasks" "$private/$tasks" || fail "维护服务不匹配"
+ systemctl disable --now "$tasks"
+ rm -- "$units/$tasks" "$private/$tasks"
+ rm -f -- "$private/approval"
+ systemctl daemon-reload
 }
 remove_install() {
  systemctl disable --now "$unit" "$socket"
@@ -73,7 +82,41 @@ fi
 if [ "$action" != install ]; then
  owned || fail "未找到该控制台和设备对应的快捷安装"
  check_units
+ if [ "$action" != status ]; then
+   exec 8<"$base"
+   flock -w 12 8 || fail "维护任务执行中，请稍后重试"
+   [ ! -e "$private/pending" ] && [ ! -e "$private/previous" ] || fail "请先核对未回传的任务或未完成的升级"
+ fi
  case $action in
+ enable-tasks)
+   policy=$base-tasks.json
+   [ -f "$policy" ] && [ ! -L "$policy" ] && [ "$(stat -c '%u:%a' "$policy")" = 0:600 ] || fail "请先准备 root 所有、权限 0600 的本机维护策略 $policy"
+   [ "$("$bin" task-check)" = "已核对本机维护策略" ] || fail "请检查 Agent 版本、维护策略和状态目录权限"
+   [ ! -e "$private/$tasks" ] && [ ! -L "$units/$tasks" ] && [ "$(systemctl show "$tasks" -p LoadState --value)" = not-found ] || fail "维护服务已存在"
+   cat > "$private/$tasks" <<EOF
+[Unit]
+Description=Pascal Monitor approved operations $host
+After=network.target
+[Service]
+ExecStart=$bin task-once
+UMask=0077
+NoNewPrivileges=yes
+Restart=always
+RestartSec=5
+RuntimeMaxSec=1000
+[Install]
+WantedBy=multi-user.target
+EOF
+   (set -C; cat "$private/$tasks" > "$units/$tasks")
+   chmod 644 "$units/$tasks"
+   systemctl daemon-reload
+   systemctl enable --now "$tasks"
+   echo "已启用按本机策略授权的维护任务"
+   ;;
+ disable-tasks)
+   disable_tasks
+   echo "已关闭维护任务，保留策略和备份"
+   ;;
  status)
    echo "已安装版本 $(sha256sum "$bin" | cut -c1-12)"
    preflight "$bin" "$(cat "$private/scope")"
@@ -84,6 +127,7 @@ if [ "$action" != install ]; then
    echo "将撤销 $host 的设备凭据并移除本机 Agent，保留项目与历史记录。输入主机标识确认"
    read -r answer
    [ "$answer" = "$host" ] || fail "已取消卸载"
+   disable_tasks
    "$bin" disconnect "$private/device.json" || fail "撤销未确认，请检查连接后重试，安装仍保留"
    remove_install
    echo "已卸载"

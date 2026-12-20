@@ -102,7 +102,7 @@ export function quickCommand({ origin, host, hashes, scope, action }) {
     !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||
     !identifier.test(host) ||
     !['host', 'docker', 'caddy', 'nginx', 'auto'].includes(scope) ||
-    !['install', 'upgrade', 'uninstall', 'check', 'status'].includes(action) ||
+    !['install', 'upgrade', 'uninstall', 'check', 'status', 'enable-tasks', 'disable-tasks'].includes(action) ||
     !/^[a-f0-9]{64}$/.test(hashes?.installer)
   )
     return ''

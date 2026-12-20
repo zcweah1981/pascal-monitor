@@ -17,14 +17,15 @@ import (
 )
 
 type Policy struct {
-	Snapshot string             `json:"snapshot"`
-	Restore  map[string]bool    `json:"restore"`
-	Version  int                `json:"version"`
-	State    string             `json:"state"`
-	Socket   string             `json:"socket"`
-	Restart  map[string]string  `json:"restart"`
-	Upgrade  map[string]Service `json:"upgrade"`
-	Backup   map[string]string  `json:"backup"`
+	AgentSHA256 string             `json:"agentSHA256,omitempty"`
+	Snapshot    string             `json:"snapshot"`
+	Restore     map[string]bool    `json:"restore"`
+	Version     int                `json:"version"`
+	State       string             `json:"state"`
+	Socket      string             `json:"socket"`
+	Restart     map[string]string  `json:"restart"`
+	Upgrade     map[string]Service `json:"upgrade"`
+	Backup      map[string]string  `json:"backup"`
 }
 
 type Service struct {

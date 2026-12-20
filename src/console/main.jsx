@@ -34,6 +34,7 @@ import '../prototype/shell.css'
 import './console.css'
 import { CatalogPage } from './Catalog.jsx'
 import { Install } from './Install.jsx'
+import { Device } from './Device.jsx'
 
 const roles = { owner: '所有者', admin: '管理员', viewer: '只读成员' }
 const states = { online: '在线', offline: '离线', paired: '等待心跳', pending: '待配对', revoked: '已撤销' }
@@ -47,6 +48,18 @@ const pages = {
   audit: ['操作记录', ListChecks],
 }
 const actions = {
+  'task-preview': '申请维护预览',
+  'task-confirm': '确认维护',
+  'task-cancel': '取消维护',
+  'task-checking': '读取影响',
+  'task-previewed': '已预览',
+  'task-approved': '已确认',
+  'task-running': '开始执行',
+  'task-completed': '维护完成',
+  'task-uncertain': '待核对',
+  'task-unchanged': '无需变更',
+  'task-failed': '维护失败',
+  'task-rejected': '主机拒绝',
   disconnect: 'Agent 卸载',
   confirm: '确认入库',
   'project-rename': '项目改名',
@@ -229,6 +242,12 @@ function Modal({ close, children }) {
 function Form({ item, data, close, run, busy, error, discover }) {
   const { action, name, host, role, code } = item
   const [copied, set] = useState('')
+  if (action === 'device')
+    return (
+      <Modal close={close}>
+        <Device host={host} space={data.Space} request={request} date={date} />
+      </Modal>
+    )
   if (host && (code || action === 'maintenance'))
     return (
       <Modal close={close}>
@@ -348,7 +367,7 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
   )
   const list = {
     devices: {
-      columns: ['设备', '状态', '最后心跳', '最近快照', '版本'],
+      columns: ['设备', '状态', '最后心跳', '最近快照', '快照版本'],
       rows: data.Devices,
       values: (d) => [d.Host, states[d.State], date(d.Heartbeat), date(d.Received), d.Revision || '—'],
       buttons: (d) =>
@@ -476,6 +495,9 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
                     {ops && (
                       <td>
                         <div className="row">
+                          {page === 'devices' &&
+                            x.State !== 'pending' &&
+                            act('device', { host: x.Host }, '设备详情')}
                           {page === 'devices' && <button onClick={() => discover(x.Host)}>查看发现</button>}
                           {list.buttons(x)}
                         </div>
