@@ -29,6 +29,31 @@ mkdir -m 700 server-state device-state
 
 配对省略 `-server` 时使用 `https://www.biztint.com`，仅在已配置接入路由时可用。公网证书默认使用系统信任根。指定 `-ca` 时只信任传入的证书集合。拒绝 HTTP、地址中的凭据和重定向。服务端默认启用 TLS，显式 `-local-http` 仅能用于回环监听，供同机 HTTPS 网关转发。网关只需转发以下三个 POST 路径，并保留 Authorization，禁用缓存及请求体、认证头日志。无需接管网站首页。
 
+## 独立部署
+
+[默认入口](https://www.biztint.com/) 的 `GET /` 检查接入进程与 SQLite 连接，正常返回 200 和服务名、就绪状态，连接失败返回 503，均禁止缓存。它不验证写入、设备心跳或被监控网站的可用性。管理命令只在服务器本地运行。
+
+[Compose 配置](../deploy/compose.yaml) 使用独立项目和本地镜像。准备与目标架构相符的静态二进制，镜像只放该文件。以下示例在 Linux amd64 上执行，先在仓库构建，再将二进制和 Compose 文件单独放到部署目录。不要上传仓库或本地环境文件。
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o pascal-server ./cmd/pascal-server
+```
+
+部署目录仅限管理员进入。初次部署创建 `state/`（19643:19643，0700）和 `tls/`（root:19643，0750）。在目标机生成私钥并申请包含入口域名的证书，将 `server.key` 和 `server.crt` 放入 `tls/`（root:19643，0640）。部署机的 `.env` 只记录镜像版本。以下命令在部署目录执行。
+
+```sh
+chmod 0555 pascal-server
+version=$(sha256sum pascal-server | cut -c1-16)
+tar -cf - pascal-server | docker import - "pascal-monitor/server:$version"
+printf 'PASCAL_VERSION=%s\n' "$version" > .env
+docker compose config -q && docker compose up -d --no-deps --pull never server
+docker compose exec -T server /pascal-server status -state /state -workspace studio -host lab-01
+```
+
+最后一条命令仅适用于已配对的示例设备。公网使用 Cloudflare 代理的 A 记录，HTTPS 回源规则仅匹配该主机名，将请求送到独立端口 19443，容器内 TLS 监听 9443。保留严格证书校验。证书需在到期前更新，替换文件后单独重启接入服务并复测。当前没有自动续签。
+
+升级前保存旧版本号与镜像，停写后备份私有状态目录。数据库兼容时将版本号改回旧值并再次执行上述 Compose 启动命令。初次上线需要撤回时，先恢复该域名原解析并停用专属回源规则，再停止本项目的 server，保留状态目录。勿清理共享 Docker 资源。
+
 ## 接口 v1
 
 | 路径 | 认证及输入 | 成功结果 |
@@ -59,4 +84,5 @@ mkdir -m 700 server-state device-state
 - 本地使用真实 HTTPS 测试服务和 SQLite 文件，覆盖配对码过期、并发消费、同名主机跨空间隔离、凭据轮换和撤销、503 重试、重复和乱序快照、数据库关闭后复制恢复及未来版本拒绝打开。
 - 在授权测试机上使用临时测试证书和仅监听回环的接入进程。两个无端口、无网络的临时容器提供真实实例 ID。测试程序经受限 Unix 接口提供裁剪后的列表、模拟网络和 Caddy 路由。Agent 和服务端均以无附加组的普通身份运行。
 - 首次上报生成版本 1 和三条关系。停止接入服务并替换临时容器，90 秒后查询为离线。重启同一数据库的服务端，同一个 Agent 进程自动重连。版本 2 更新实例 ID，资源键和关系不变，版本 1 仍可读取。撤销后旧凭据不能再次连接。
-- 临时 Cloudflare HTTPS 隧道实测使用专用测试身份，未认证请求返回 401。配对后重用同一配对码失败，首次快照包含 5 个候选资源和 3 条关系。两次心跳相隔 30 秒。接入进程停止 90 秒后设备离线，原 Agent 进程自动重连并生成版本 2，随后再次收到心跳。撤销凭据后 Agent 停止连接。临时隧道验证不代表默认域名已配置。
+- 临时 Cloudflare HTTPS 隧道实测使用专用测试身份，未认证请求返回 401。配对后重用同一配对码失败，首次快照包含 5 个候选资源和 3 条关系。两次心跳相隔 30 秒。接入进程停止 90 秒后设备离线，原 Agent 进程自动重连并生成版本 2，随后再次收到心跳。撤销凭据后 Agent 停止连接。
+- 默认域名实测通过 Cloudflare 代理直接回源，未使用 Worker 或临时隧道。HTTP 跳转至 HTTPS，根路径返回 200，三个接口未认证均返回 401。独立 Agent 使用系统信任根完成配对，旧码无法复用。两次心跳相隔 30 秒。仅断开测试 Agent 容器网络，满 90 秒状态为离线。恢复网络后同一进程自动重连，第 2 版仅更新被替换的临时容器实例，5 个候选资源归属同一测试项目，域名、网站、代理和上游间的 3 条关系未变，第 1 版仍可查询。再次收到心跳后撤销凭据，Agent 退出。测试使用临时容器实例和隔离的代理样本，未验证业务站点对外可用性。

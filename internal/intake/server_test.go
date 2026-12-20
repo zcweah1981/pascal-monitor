@@ -13,6 +13,33 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
 
+func TestReadiness(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := db.Handler()
+	check := func(path string, code int, body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != code || w.Body.String() != body || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: got %d %q", path, w.Code, w.Body.String())
+		}
+	}
+	check("/", 200, `{"service":"Pascal Monitor","status":"ready"}`)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/admin", nil))
+	if w.Code != 404 {
+		t.Fatal("unexpected catch-all route")
+	}
+	db.Close()
+	check("/", 503, "")
+}
+
 func TestLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)

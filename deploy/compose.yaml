@@ -1,0 +1,27 @@
+name: pascal-monitor
+services:
+  server:
+    image: pascal-monitor/server:${PASCAL_VERSION:?Set PASCAL_VERSION}
+    pull_policy: never
+    entrypoint: ["/pascal-server"]
+    command: ["serve", "-listen", "0.0.0.0:9443", "-state", "/state", "-cert", "/tls/server.crt", "-key", "/tls/server.key"]
+    user: "19643:19643"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.75
+    mem_limit: 512m
+    pids_limit: 96
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    ports:
+      - "19443:9443"
+    volumes:
+      - ./state:/state
+      - ./tls:/tls:ro
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
