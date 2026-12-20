@@ -15,3 +15,5 @@ Pascal-Monitor.html
 *.key
 .DS_Store
 output/playwright/
+internal/intake/web/app.js
+internal/intake/web/app.css

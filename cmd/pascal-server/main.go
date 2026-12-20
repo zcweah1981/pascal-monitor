@@ -31,6 +31,7 @@ func run(args []string) error {
 	dir := flags.String("state", "", "private database directory (0700)")
 	space := flags.String("workspace", "", "workspace")
 	host := flags.String("host", "", "host")
+	user := flags.String("user", "", "initial owner")
 	revision := flags.Int("revision", 0, "historical scan (0: latest)")
 	addr := flags.String("listen", "127.0.0.1:9443", "listen address")
 	cert := flags.String("cert", "", "TLS certificate")
@@ -39,7 +40,7 @@ func run(args []string) error {
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *dir == "" {
 		return invalid
 	}
-	if args[0] != "serve" && (*space == "" || *host == "") {
+	if args[0] != "serve" && args[0] != "bootstrap" && args[0] != "recover-owner" && (*space == "" || *host == "") {
 		return invalid
 	}
 	db, err := intake.Open(*dir)
@@ -48,6 +49,13 @@ func run(args []string) error {
 	}
 	defer db.Close()
 	switch args[0] {
+	case "bootstrap", "recover-owner":
+		code, err := db.OwnerCode(*user, *space, args[0] == "recover-owner")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Println(code)
+		return err
 	case "invite":
 		code, err := db.Invite(*space, *host)
 		if err != nil {

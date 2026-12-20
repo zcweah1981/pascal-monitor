@@ -4,11 +4,13 @@
 
 ## 运行边界
 
-服务端使用 SQLite，Agent 不包含数据库驱动。配对、心跳和快照都是 Agent 主动发出的 HTTPS 请求。服务端不接收远程维护命令，不创建正式监控。管理员通过本地命令签发配对码、检查设备和撤销授权。静态浏览器原型仍独立运行。
+服务端使用 SQLite，Agent 不包含数据库驱动。配对、心跳和快照都是 Agent 主动发出的 HTTPS 请求。服务端不接收远程维护命令，不创建正式监控。管理员可通过[管理控制台](console.md)或本地命令签发配对码、检查设备和撤销授权。静态浏览器原型仍独立运行。
 
 以下为 Linux 上同机联调示例。构建时需要 Go 1.24+，运行时不需要 Go。使用独立非特权账户和已准备好的测试证书，证书须包含实际连接的地址。状态和设备目录均须归各自进程所有，权限为 0700。示例中的地址、证书和路径按实际环境替换。
 
 ```sh
+npm ci
+npm run build:console
 go build -trimpath -o pascal-server ./cmd/pascal-server
 go build -trimpath -o pascal-agent ./cmd/pascal-agent
 mkdir -m 700 server-state device-state
@@ -31,11 +33,13 @@ mkdir -m 700 server-state device-state
 
 ## 独立部署
 
-[默认入口](https://www.biztint.com/) 的 `GET /` 检查接入进程与 SQLite 连接，正常返回 200 和服务名、就绪状态，连接失败返回 503，均禁止缓存。它不验证写入、设备心跳或被监控网站的可用性。管理命令只在服务器本地运行。
+[默认入口](https://www.biztint.com/) 在浏览器中显示登录界面。`GET /ready` 以及未请求 HTML 的 `GET /` 检查接入进程与 SQLite 连接，正常返回 200 和服务名、就绪状态，连接失败返回 503，均禁止缓存。它不验证写入、设备心跳或被监控网站的可用性。初始化与恢复所有者的命令仅可在服务器本地执行。
 
 [Compose 配置](../deploy/compose.yaml) 使用独立项目和本地镜像。准备与目标架构相符的静态二进制，镜像只放该文件。以下示例在 Linux amd64 上执行，先在仓库构建，再将二进制和 Compose 文件单独放到部署目录。不要上传仓库或本地环境文件。
 
 ```sh
+npm ci
+npm run build:console
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o pascal-server ./cmd/pascal-server
 ```
 
@@ -76,8 +80,8 @@ docker compose exec -T server /pascal-server status -state /state -workspace stu
 
 - 配对后尚未收到心跳为 `paired`。正常时为 `online`，距离上次心跳满 90 秒为 `offline`，撤销后为 `revoked`。状态按查询时刻计算。离线后历史拓扑仅代表最近一次发现，不代表当前容器或公网网站健康。
 - 首次连接立即发送心跳和快照。正常情况下约每 30 秒心跳、5 分钟复扫。连接失败后按秒级指数退避并加入随机延迟，最长 30 秒。恢复连接后重新采集最新快照。401 或 403 终止连接，避免持续重试无效凭据。当前不补传离线期间的中间状态。
-- `intake.sqlite` 使用 `user_version=1`，不认识的版本拒绝打开。按工作空间、主机、扫描版本保存快照字段和服务端计算的候选拓扑。采集时间单列为 Unix 纳秒，心跳及接收时间使用 Unix 秒。拓扑内含候选资源、项目归属、实例 ID、依赖边及证据。同一快照重放不产生新版本。内容相同但采集时间更新时刷新时间，内容变化产生新版本。权限不足时保留旧版本，禁止据此删除资源。当前没有自动清理历史的策略。
-- 数据库目录含设备认证摘要和主机业务元数据。备份前停写并妥善保护副本。现阶段只提供本地 SQLite，未完成 PostgreSQL 契约、正式监控确认入库、租户成员 API、控制台及远程任务调度。
+- `intake.sqlite` 使用 `user_version=2`，打开版本 1 时执行[控制台迁移](console.md)，不认识的版本拒绝打开。按工作空间、主机、扫描版本保存快照字段和服务端计算的候选拓扑。采集时间单列为 Unix 纳秒，心跳及接收时间使用 Unix 秒。拓扑内含候选资源、项目归属、实例 ID、依赖边及证据。同一快照重放不产生新版本。内容相同但采集时间更新时刷新时间，内容变化产生新版本。权限不足时保留旧版本，禁止据此删除资源。当前没有自动清理历史的策略。
+- 数据库目录含设备认证摘要和主机业务元数据。备份前停写并妥善保护副本。现阶段只提供本地 SQLite，未完成 PostgreSQL 契约、正式监控确认入库及远程任务调度。
 
 ## 验证记录
 

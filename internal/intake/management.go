@@ -1,0 +1,259 @@
+package intake
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+)
+
+type workspace struct{ ID, Title, Role string }
+type member struct {
+	Name, Role string
+	Expires    int64
+}
+type device struct {
+	Host, State                            string
+	Heartbeat, Received, Revision, Expires int64
+}
+type entry struct {
+	At                    int64
+	Actor, Action, Target string
+}
+type overview struct {
+	User, Space, Role, Code string
+	Spaces                  []workspace
+	Members                 []member
+	Devices                 []device
+	Audit                   []entry
+}
+
+func deviceState(revoked bool, heartbeat, now int64) string {
+	switch {
+	case revoked:
+		return "revoked"
+	case heartbeat == 0:
+		return "paired"
+	case now-heartbeat >= 90:
+		return "offline"
+	default:
+		return "online"
+	}
+}
+
+func scanRows(tx *sql.Tx, query string, scan func(*sql.Rows) error, args ...any) error {
+	rows, err := tx.Query(query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err = scan(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (o *overview) read(tx *sql.Tx, now int64) error {
+	err := scanRows(tx, `SELECT name,role,0 FROM members WHERE space=?
+ UNION ALL SELECT name,role,expires FROM joins WHERE space=? AND expires>? ORDER BY 3,1`, func(r *sql.Rows) error {
+		var m member
+		if e := r.Scan(&m.Name, &m.Role, &m.Expires); e != nil {
+			return e
+		}
+		o.Members = append(o.Members, m)
+		return nil
+	}, o.Space, o.Space, now)
+	if err != nil {
+		return err
+	}
+	err = scanRows(tx, `WITH names AS (SELECT host FROM devices WHERE workspace=? UNION SELECT host FROM invitations WHERE workspace=? AND expires>?)
+ SELECT n.host,d.paired IS NULL,d.credential IS NULL,coalesce(d.heartbeat,0),coalesce(s.received,0),coalesce(s.revision,0),coalesce(i.expires,0)
+ FROM names n LEFT JOIN devices d ON d.workspace=? AND d.host=n.host
+ LEFT JOIN invitations i ON i.workspace=? AND i.host=n.host AND i.expires>?
+ LEFT JOIN scans s ON s.workspace=d.workspace AND s.host=d.host AND s.revision=(SELECT max(revision) FROM scans WHERE workspace=d.workspace AND host=d.host)
+ ORDER BY n.host`, func(r *sql.Rows) error {
+		var d device
+		var missing, revoked bool
+		if e := r.Scan(&d.Host, &missing, &revoked, &d.Heartbeat, &d.Received, &d.Revision, &d.Expires); e != nil {
+			return e
+		}
+		d.State = deviceState(revoked, d.Heartbeat, now)
+		if missing {
+			d.State = "pending"
+		}
+		o.Devices = append(o.Devices, d)
+		return nil
+	}, o.Space, o.Space, now, o.Space, o.Space, now)
+	if err != nil || o.Role == "viewer" {
+		return err
+	}
+	return scanRows(tx, "SELECT at,actor,action,target FROM audit WHERE space=? ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
+		var a entry
+		if e := r.Scan(&a.At, &a.Actor, &a.Action, &a.Target); e != nil {
+			return e
+		}
+		o.Audit = append(o.Audit, a)
+		return nil
+	}, o.Space)
+}
+
+// The same transaction checks current membership and performs the scoped action.
+func (db *Store) manage(op, session string, in input) (overview, error) {
+	var o overview
+	tx, err := db.Begin()
+	if err != nil {
+		return o, err
+	}
+	defer tx.Rollback()
+	at := db.now()
+	now := at.Unix()
+	if err = tx.QueryRow("SELECT name FROM sessions WHERE id=? AND expires>?", digest(session), now).Scan(&o.User); err != nil {
+		return o, err
+	}
+	err = scanRows(tx, `SELECT id,title,role FROM spaces JOIN members ON id=space WHERE name=? ORDER BY spaces.rowid`, func(r *sql.Rows) error {
+		var w workspace
+		if e := r.Scan(&w.ID, &w.Title, &w.Role); e != nil {
+			return e
+		}
+		o.Spaces = append(o.Spaces, w)
+		if w.ID == in.Space || (in.Space == "" && o.Space == "") {
+			o.Space = w.ID
+			o.Role = w.Role
+		}
+		return nil
+	}, o.User)
+	if err != nil {
+		return o, err
+	}
+	if op == "overview" && len(o.Spaces) == 0 && in.Space == "" {
+		return o, nil
+	}
+	if o.Role == "" {
+		return o, invalid
+	}
+	if op == "overview" {
+		err = o.read(tx, now)
+		return o, err
+	}
+	if in.Space == "" || o.Role == "viewer" {
+		return o, invalid
+	}
+	target := in.Name
+	switch op {
+	case "create", "rename":
+		if o.Role != "owner" {
+			return o, invalid
+		}
+		target = strings.TrimSpace(in.Title)
+		if !validTitle(target) {
+			return o, badBody
+		}
+		if op == "create" {
+			o.Space, err = newSpace(tx, target, o.User)
+		} else {
+			_, err = tx.Exec("UPDATE spaces SET title=? WHERE id=?", target, o.Space)
+		}
+	case "invite", "cancel", "role", "remove":
+		if !username.MatchString(in.Name) || in.Name == o.User {
+			return o, badBody
+		}
+		if op == "invite" || op == "role" {
+			if in.Role != "admin" && in.Role != "viewer" {
+				return o, badBody
+			}
+			if o.Role != "owner" && in.Role != "viewer" {
+				return o, invalid
+			}
+		}
+		var role string
+		err = tx.QueryRow("SELECT role FROM members WHERE space=? AND name=?", o.Space, in.Name).Scan(&role)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return o, err
+		}
+		if role == "owner" || (role == "admin" && o.Role != "owner") {
+			return o, invalid
+		}
+		if op == "invite" || op == "cancel" {
+			if role != "" {
+				return o, conflict
+			}
+			var pending string
+			err = tx.QueryRow("SELECT role FROM joins WHERE space=? AND name=? AND expires>?", o.Space, in.Name, now).Scan(&pending)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return o, err
+			}
+			if pending == "admin" && o.Role != "owner" {
+				return o, invalid
+			}
+			if op == "cancel" {
+				if pending == "" {
+					return o, conflict
+				}
+				_, err = tx.Exec("DELETE FROM joins WHERE space=? AND name=?", o.Space, in.Name)
+			} else {
+				o.Code = secret()
+				_, err = tx.Exec(`INSERT INTO joins VALUES(?,?,?,?,?,?) ON CONFLICT(space,name) DO UPDATE SET
+     role=excluded.role,issuer=excluded.issuer,code=excluded.code,expires=excluded.expires`, o.Space, in.Name, in.Role, o.User, digest(o.Code), now+86400)
+				target += " · " + in.Role
+			}
+		} else {
+			if role == "" {
+				return o, conflict
+			}
+			if op == "remove" {
+				_, err = tx.Exec("DELETE FROM members WHERE space=? AND name=?", o.Space, in.Name)
+			} else {
+				if o.Role != "owner" {
+					return o, invalid
+				}
+				_, err = tx.Exec("UPDATE members SET role=? WHERE space=? AND name=?", in.Role, o.Space, in.Name)
+				target += " · " + in.Role
+			}
+			if err == nil && (op == "remove" || in.Role == "viewer") {
+				if _, err = tx.Exec("DELETE FROM joins WHERE space=? AND issuer=?", o.Space, in.Name); err == nil {
+					_, err = tx.Exec("DELETE FROM invitations WHERE workspace=? AND issuer=?", o.Space, in.Name)
+				}
+			}
+		}
+	case "pair", "rotate", "revoke", "cancel-pair":
+		target = in.Host
+		if !discovery.ValidIdentifier(target) {
+			return o, badBody
+		}
+		var exists, pending bool
+		err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM devices WHERE workspace=? AND host=?),
+   EXISTS(SELECT 1 FROM invitations WHERE workspace=? AND host=? AND expires>?)`, o.Space, target, o.Space, target, now).Scan(&exists, &pending)
+		if err != nil {
+			return o, err
+		}
+		switch op {
+		case "revoke":
+			if !exists {
+				return o, conflict
+			}
+			err = revokeDevice(tx, o.Space, target)
+		case "cancel-pair":
+			if !pending {
+				return o, conflict
+			}
+			_, err = tx.Exec("DELETE FROM invitations WHERE workspace=? AND host=?", o.Space, target)
+		default:
+			if (op == "pair") == (exists || pending) {
+				return o, conflict
+			}
+			o.Code, err = issueCode(tx, o.Space, target, o.User, at)
+		}
+	default:
+		return o, badBody
+	}
+	if err != nil {
+		return o, err
+	}
+	if err = audit(tx, now, o.User, o.Space, op, target); err != nil {
+		return o, err
+	}
+	return o, tx.Commit()
+}

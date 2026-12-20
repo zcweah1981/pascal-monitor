@@ -1,0 +1,405 @@
+.live .globalSearch {
+  padding-left: 12px;
+}
+.live .spaceName select {
+  border: 0;
+  padding: 4px;
+  max-width: 210px;
+  background: var(--bar-bg);
+}
+.live .profile span {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live .profile small {
+  color: var(--accent);
+}
+.live .homeLink {
+  white-space: nowrap;
+}
+.loginPage {
+  display: grid;
+  place-items: center;
+  min-height: calc(100dvh - var(--bar));
+  padding: 32px;
+}
+.loginGrid {
+  display: grid;
+  grid-template-columns: 1.14fr 1fr;
+  width: min(100%, 970px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.art,
+.empty {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+.art,
+.empty:has(.network) {
+  background:
+    radial-gradient(var(--line) 0.85px, transparent 1px) 0 0/17px 17px,
+    var(--soft);
+}
+.art {
+  padding: 40px;
+  border-right: 1px solid var(--line);
+}
+.art h2 {
+  margin-top: 30px;
+}
+.art p,
+.empty p {
+  max-width: 310px;
+  font-size: 13px;
+}
+.network {
+  width: min(100%, 420px);
+  position: relative;
+  aspect-ratio: 440/230;
+  color: color-mix(in srgb, var(--accent) 36%, var(--line));
+}
+.network > svg {
+  width: 100%;
+  height: 100%;
+}
+.network span,
+.network b {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 14%;
+  aspect-ratio: 1;
+  background: var(--bg);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  color: var(--accent);
+  transform: translate(-50%, -50%);
+  left: 11.4%;
+  top: 22%;
+}
+.network span:nth-of-type(even) {
+  left: 88.6%;
+}
+.network span:nth-of-type(n + 3) {
+  top: 78%;
+}
+.network span svg {
+  width: 48%;
+  height: 48%;
+}
+.network b {
+  width: 21%;
+  left: 50%;
+  top: 50%;
+  border-radius: 24%;
+  box-shadow: 0 0 0 9px var(--tinted);
+}
+.network img {
+  width: 68%;
+}
+.fields,
+.fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.fields {
+  padding: 50px;
+  justify-content: center;
+  background: var(--bg);
+}
+.fields label {
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fields input,
+.fields select {
+  width: 100%;
+  font-size: 14px;
+  font-weight: 400;
+}
+.fields .pass {
+  position: relative;
+}
+.fields .pass input {
+  padding-right: 45px;
+}
+.fields .pass button {
+  position: absolute;
+  right: 4px;
+  top: 5px;
+  color: var(--sub);
+}
+.fields small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fields .tabs {
+  display: flex;
+  gap: 22px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.fields .tabs button {
+  padding: 8px 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--sub);
+}
+.fields .tabs .chosen {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.live dialog.box {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(430px, 94vw);
+  height: fit-content;
+  max-height: 94dvh;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.box .fields {
+  padding: 28px;
+  overflow-wrap: anywhere;
+}
+.box .row {
+  justify-content: flex-end;
+}
+.box code {
+  background: var(--soft);
+  padding: 12px;
+  border-radius: 8px;
+  user-select: all;
+  word-break: break-all;
+}
+.box .dismiss {
+  position: absolute;
+  right: 12px;
+  top: 14px;
+  z-index: 3;
+}
+.live .box .sidebar {
+  display: flex;
+  width: 100%;
+  padding: 56px 14px 16px;
+  gap: 20px;
+}
+.live .adminPage {
+  padding: 34px 3.1%;
+  min-width: 0;
+}
+.adminPage .heading p {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.adminPage .heading > div {
+  min-width: 0;
+}
+.adminPage .primary,
+.box .primary {
+  padding: 10px 15px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 26px;
+}
+.metrics button {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  justify-content: flex-start;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.metrics svg {
+  color: var(--accent);
+  width: 22px;
+  height: 22px;
+}
+.metrics b {
+  margin-left: auto;
+  font-size: 24px;
+  color: var(--ink);
+}
+.metrics button.on {
+  border-color: var(--accent);
+}
+.recordTools {
+  margin: 26px 0 16px;
+}
+.recordTools select {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.empty {
+  padding: 35px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.empty .network {
+  max-width: 280px;
+  margin-bottom: 18px;
+}
+.records {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+.records table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.records th,
+.records td {
+  padding: 13px 16px;
+  white-space: nowrap;
+}
+.records th {
+  background: var(--soft);
+  color: var(--sub);
+}
+.records td {
+  border-top: 1px solid var(--line);
+}
+.records td:first-child {
+  font-weight: 600;
+}
+.records small {
+  display: block;
+}
+.records button {
+  padding: 3px 0;
+}
+.records td button {
+  color: var(--accent);
+}
+.records tr:hover td {
+  background: var(--soft);
+}
+@media (max-width: 1100px) {
+  .loginGrid .fields {
+    padding: 34px;
+  }
+  .metrics {
+    gap: 10px;
+  }
+  .metrics button {
+    padding: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .live > .sidebar {
+    display: none;
+  }
+  .loginPage {
+    padding: 18px;
+    align-items: start;
+  }
+  .loginGrid {
+    display: block;
+    max-width: 450px;
+    margin-top: 6vh;
+  }
+  .loginGrid .fields {
+    padding: 24px;
+  }
+  .loginGrid .art {
+    display: none;
+  }
+  .live .barLinks {
+    margin-left: auto;
+  }
+  .live.platformOnly .homeLink span {
+    display: inline;
+  }
+  .live.platformOnly .globalBar .homeLink {
+    width: auto;
+    font-size: 16px;
+  }
+  .live .globalSearch {
+    margin: 0;
+    flex: 1;
+    max-width: none;
+    border: 1px solid var(--line);
+    padding: 0 7px;
+    gap: 5px;
+  }
+  .live .globalSearch input {
+    display: block;
+    width: 0;
+  }
+  .live .profile span {
+    max-width: 66px;
+  }
+  .live .profile small {
+    display: none;
+  }
+  .live .adminPage {
+    padding: 22px 16px;
+  }
+  .live .heading {
+    gap: 14px;
+    align-items: flex-start;
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 18px;
+  }
+  .metrics b {
+    font-size: 20px;
+  }
+  .records table,
+  .records tbody,
+  .records tr {
+    display: block;
+  }
+  .records thead {
+    display: none;
+  }
+  .records tr {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .records tr:last-child {
+    border: none;
+  }
+  .records td {
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    border: none;
+    padding: 5px 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .records td[data-field]:before {
+    content: attr(data-field);
+    color: var(--sub);
+    font-weight: 400;
+  }
+  .records td:empty {
+    display: none;
+  }
+  .recordTools {
+    margin-top: 18px;
+  }
+}

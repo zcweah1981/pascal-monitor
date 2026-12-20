@@ -93,7 +93,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(schema); err != nil {
 			return err
 		}
+		fallthrough
 	case 1:
+		if _, err = tx.Exec(consoleSchema); err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return invalid
 	}
@@ -112,17 +117,24 @@ func digest(s string) []byte {
 }
 
 func (db *Store) Invite(space, host string) (string, error) {
+	return issueCode(db, space, host, "", db.now())
+}
+
+type executor interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func issueCode(db executor, space, host, issuer string, now time.Time) (string, error) {
 	if !discovery.ValidIdentifier(space) || !discovery.ValidIdentifier(host) {
 		return "", invalid
 	}
 	code := secret()
-	now := db.now()
 	_, err := db.Exec("DELETE FROM invitations WHERE expires<=?", now.Unix())
 	if err != nil {
 		return "", err
 	}
-	_, err = db.Exec(`INSERT INTO invitations VALUES(?,?,?,?)
- ON CONFLICT(workspace,host) DO UPDATE SET code=excluded.code,expires=excluded.expires`, space, host, digest(code), now.Add(5*time.Minute).Unix())
+	_, err = db.Exec(`INSERT INTO invitations(workspace,host,code,expires,issuer) VALUES(?,?,?,?,?)
+ ON CONFLICT(workspace,host) DO UPDATE SET code=excluded.code,expires=excluded.expires,issuer=excluded.issuer`, space, host, digest(code), now.Add(5*time.Minute).Unix(), issuer)
 	if err != nil {
 		return "", err
 	}
@@ -135,13 +147,20 @@ func (db *Store) Revoke(space, host string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("DELETE FROM invitations WHERE workspace=? AND host=?", space, host); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("UPDATE devices SET credential=NULL WHERE workspace=? AND host=?", space, host); err != nil {
+	if err = revokeDevice(tx, space, host); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func revokeDevice(tx *sql.Tx, space, host string) error {
+	if _, err := tx.Exec("DELETE FROM invitations WHERE workspace=? AND host=?", space, host); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE devices SET credential=NULL WHERE workspace=? AND host=?", space, host); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (db *Store) pair(host, code string) (string, error) {
@@ -182,16 +201,7 @@ func (db *Store) Status(space, host string, revision int) (Status, error) {
 	if err != nil {
 		return s, err
 	}
-	switch {
-	case revoked:
-		s.State = "revoked"
-	case s.Heartbeat == 0:
-		s.State = "paired"
-	case db.now().Unix()-s.Heartbeat >= 90:
-		s.State = "offline"
-	default:
-		s.State = "online"
-	}
+	s.State = deviceState(revoked, s.Heartbeat, db.now().Unix())
 	var graph []byte
 	err = db.QueryRow(`SELECT revision,received,topology FROM scans WHERE workspace=? AND host=? AND (?=0 OR revision=?) ORDER BY revision DESC LIMIT 1`, space, host, revision, revision).Scan(&s.Revision, &s.Received, &graph)
 	if errors.Is(err, sql.ErrNoRows) && revision == 0 {

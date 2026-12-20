@@ -1,0 +1,747 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  ArrowRight,
+  ArrowsClockwise,
+  Buildings,
+  Copy,
+  DesktopTower,
+  Eye,
+  EyeSlash,
+  HardDrives,
+  Key,
+  List,
+  ListChecks,
+  MagnifyingGlass,
+  Moon,
+  Plus,
+  ShieldCheck,
+  SignOut,
+  Sun,
+  UsersThree,
+  X,
+  UserCircle,
+  Pulse,
+} from '@phosphor-icons/react'
+import { useTable } from '../prototype/Table.jsx'
+import light from '../prototype/pascal-light.svg?inline'
+import dark from '../prototype/pascal-dark.svg?inline'
+import '../prototype/monitor.css'
+import '../prototype/shell.css'
+import './console.css'
+
+const roles = { owner: '所有者', admin: '管理员', viewer: '只读成员' }
+const states = { online: '在线', offline: '离线', paired: '等待心跳', pending: '待配对', revoked: '已撤销' }
+const pages = {
+  devices: ['设备管理', HardDrives],
+  members: ['成员权限', UsersThree],
+  spaces: ['工作空间', Buildings],
+  audit: ['操作记录', ListChecks],
+}
+const actions = {
+  create: '创建工作空间',
+  rename: '重命名',
+  invite: '邀请成员',
+  cancel: '取消邀请',
+  remove: '移除成员',
+  role: '修改角色',
+  pair: '添加设备',
+  rotate: '重新配对',
+  revoke: '撤销设备',
+  'cancel-pair': '取消配对',
+  password: '修改密码',
+  'owner-code': '签发所有者激活码',
+  login: '接受邀请',
+}
+const errors = {
+  400: '请检查账号、密码或名称格式。',
+  401: '账号、密码或邀请码有误，或已过期。',
+  403: '你没有此操作的权限。',
+  409: '记录已存在或状态已变化，请刷新后重试。',
+  429: '尝试次数过多，请稍后再试。',
+}
+const date = (n) => (n ? new Date(n * 1000).toLocaleString('zh-CN', { hour12: false }) : '—')
+
+async function request(action, body = {}) {
+  const r = await fetch('/api/console/v1/' + action, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Pascal': 'console' },
+    body: JSON.stringify(body),
+  })
+  if (!r.ok) throw Object.assign(new Error(errors[r.status] || '服务暂时不可用，请重试。'), { status: r.status })
+  return r.json()
+}
+
+function Network({ mark }) {
+  return (
+    <div className="network" aria-hidden="true">
+      <svg viewBox="0 0 440 230" fill="none">
+        <g stroke="currentColor" strokeWidth="1.5">
+          <path d="M50 50H108Q128 50 128 70V95Q128 115 148 115H292Q312 115 312 95V70Q312 50 332 50H390" />
+          <path d="M50 180H108Q128 180 128 160V135Q128 115 148 115M292 115Q312 115 312 135V160Q312 180 332 180H390" />
+          <circle cx="220" cy="115" r="72" strokeDasharray="3 6" />
+        </g>
+        {[
+          [128, 84],
+          [312, 144],
+          [155, 115],
+          [284, 115],
+        ].map(([x, y]) => (
+          <circle key={x} cx={x} cy={y} r="4" fill="var(--accent)" />
+        ))}
+      </svg>
+      {[HardDrives, UsersThree, ShieldCheck, Pulse].map((Icon, i) => (
+        <span key={i}>
+          <Icon />
+        </span>
+      ))}
+      <b>
+        <img src={mark} alt="" />
+      </b>
+    </div>
+  )
+}
+
+function Password({ label = '密码', name = 'password', fresh = false }) {
+  const [show, set] = useState(false)
+  return (
+    <label>
+      {label}
+      <span className="pass">
+        <input
+          type={show ? 'text' : 'password'}
+          name={name}
+          required
+          minLength={12}
+          maxLength={256}
+          autoComplete={fresh ? 'new-password' : 'current-password'}
+          placeholder={fresh ? '至少 12 个字符' : '请输入密码'}
+        />
+        <button type="button" onClick={() => set(!show)} aria-label={show ? '隐藏密码' : '显示密码'}>
+          {show ? <EyeSlash /> : <Eye />}
+        </button>
+      </span>
+    </label>
+  )
+}
+
+function AccountName() {
+  return (
+    <label>
+      账号
+      <input
+        required
+        autoComplete="username"
+        placeholder="请输入账号"
+        name="name"
+        pattern="[a-z0-9][a-z0-9_.\-]{2,39}"
+        title="3 至 40 位小写字母、数字、点、下划线或短横线，以字母或数字开头"
+      />
+    </label>
+  )
+}
+
+function Login({ mark, run, busy, error }) {
+  const [join, set] = useState(false)
+  return (
+    <main className="loginPage">
+      <div className="loginGrid">
+        <section className="art">
+          <Network mark={mark} />
+          <h2>集中管理你的设备与团队</h2>
+          <p>查看设备心跳与快照，按工作空间分配权限。</p>
+        </section>
+        <form
+          className="fields"
+          onSubmit={(e) => {
+            e.preventDefault()
+            run('login', Object.fromEntries(new FormData(e.currentTarget)))
+          }}
+        >
+          <h1>{join ? '激活账号或加入空间' : '登录控制台'}</h1>
+          <div className="tabs">
+            {['密码登录', '使用邀请码'].map((label, i) => (
+              <button type="button" key={label} className={join === !!i ? 'chosen' : ''} onClick={() => set(!!i)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <AccountName />
+          {join && (
+            <label>
+              邀请码或激活码
+              <input
+                name="code"
+                type="password"
+                autoComplete="off"
+                required
+                minLength={64}
+                maxLength={64}
+                placeholder="请输入一次性代码"
+              />
+            </label>
+          )}
+          <Password fresh={join} label={join ? '新账号设置密码，已有账号输入原密码' : '密码'} />
+          {error && (
+            <div role="alert" className="red">
+              {error}
+            </div>
+          )}
+          <button className="primary" disabled={busy}>
+            {join ? '激活或加入' : '登录'} <ArrowRight />
+          </button>
+          <small>
+            <ShieldCheck /> {join ? '首次使用请向管理员获取邀请码。' : '仅限已授权的工作空间成员登录'}
+          </small>
+        </form>
+      </div>
+    </main>
+  )
+}
+
+function Modal({ close, children }) {
+  const ref = useRef()
+  useEffect(() => {
+    ref.current.showModal()
+  }, [])
+  return (
+    <dialog className="box" ref={ref} onCancel={close}>
+      <button className="dismiss" type="button" aria-label="关闭" onClick={close}>
+        <X />
+      </button>
+      {children}
+    </dialog>
+  )
+}
+
+function Form({ item, data, close, run, busy, error }) {
+  const { action, name, host, role, code } = item
+  const [copied, set] = useState('')
+  if (code)
+    return (
+      <Modal close={close}>
+        <div className="fields">
+          <h2>{host ? '设备配对码' : '成员邀请码'}</h2>
+          <div>
+            {host || name} · {host ? '5 分钟' : '24 小时'}内有效，仅可使用一次。
+          </div>
+          <code>{code}</code>
+          <small>
+            {host
+              ? '通过安全通道将配对码传给 Agent 的 pair 命令标准输入，主机标识必须一致。'
+              : '请将账号和邀请码私下交给受邀成员，在登录页选择「使用邀请码」。'}{' '}
+            关闭后无法再次查看。
+          </small>
+          <button
+            className="primary"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(code)
+                set('已复制')
+              } catch {
+                set('请手动复制')
+              }
+            }}
+          >
+            <Copy />
+            {copied || '复制代码'}
+          </button>
+        </div>
+      </Modal>
+    )
+  const confirm = {
+    remove: '移除后，该成员将失去本空间的访问权限。',
+    revoke: '当前设备凭据和待用配对码将立即失效，保留历史快照。',
+    rotate: '旧配对码将失效。新设备配对成功后，原凭据停止工作。',
+    cancel: '此邀请码将立即失效。',
+    'cancel-pair': '未使用的配对码将失效，已连接设备不受影响。',
+  }
+  return (
+    <Modal close={close}>
+      <form
+        className="fields"
+        onSubmit={(e) => {
+          e.preventDefault()
+          run(action, { space: data.Space, name, host, ...Object.fromEntries(new FormData(e.currentTarget)) })
+        }}
+      >
+        <h2>{actions[action]}</h2>
+        {(name || host) && <strong>{name || host}</strong>}
+        {confirm[action] && <p>{confirm[action]}</p>}
+        {['rename', 'create'].includes(action) && (
+          <label>
+            工作空间名称
+            <input required name="title" maxLength={48} defaultValue={item.title} />
+          </label>
+        )}
+        {action === 'invite' && (
+          <>
+            <AccountName />
+            <small>3 至 40 位小写字母、数字、点、下划线或短横线。</small>
+          </>
+        )}
+        {['invite', 'role'].includes(action) && (
+          <label>
+            角色
+            <select name="role" defaultValue={role || 'viewer'}>
+              <option value="viewer">只读成员</option>
+              {data.Role === 'owner' && <option value="admin">管理员</option>}
+            </select>
+          </label>
+        )}
+        {action === 'pair' && (
+          <>
+            <label>
+              主机标识
+              <input
+                name="host"
+                placeholder="例如 orion-01"
+                required
+                pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,127}"
+              />
+            </label>
+            <small>需与 Agent 配对时使用的主机标识一致。</small>
+          </>
+        )}
+        {action === 'password' && (
+          <>
+            <Password label="当前密码" />
+            <Password label="新密码" name="newPassword" fresh />
+            <small>修改后，其他设备上的登录会话将失效。</small>
+          </>
+        )}
+        {error && (
+          <div className="red" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="row">
+          <button type="button" onClick={close}>
+            取消
+          </button>
+          <button disabled={busy} className="primary">
+            {confirm[action] ? '确认' + actions[action] : '确定'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function Records({ data, page, query, open, switchTo, mark }) {
+  const [filter, set] = useState('')
+  const owner = data.Role === 'owner',
+    edit = owner || data.Role === 'admin'
+  const act = (action, item, text = actions[action]) => (
+    <button onClick={() => open({ action, ...item })}>{text}</button>
+  )
+  const list = {
+    devices: {
+      columns: ['设备', '状态', '最后心跳', '最近快照', '版本'],
+      rows: data.Devices,
+      values: (d) => [d.Host, states[d.State], date(d.Heartbeat), date(d.Received), d.Revision || '—'],
+      buttons: (d) =>
+        edit && (
+          <>
+            {act('rotate', { host: d.Host }, '重新配对')}
+            {!!d.Expires && act('cancel-pair', { host: d.Host })}
+            {!['pending', 'revoked'].includes(d.State) && act('revoke', { host: d.Host }, '撤销')}
+          </>
+        ),
+    },
+    members: {
+      columns: ['成员账号', '角色', '状态', '邀请到期'],
+      rows: data.Members,
+      values: (m) => [m.Name, roles[m.Role], m.Expires ? '待加入' : '已加入', date(m.Expires)],
+      buttons: (m) =>
+        edit &&
+        m.Name !== data.User &&
+        m.Role !== 'owner' &&
+        (owner || m.Role === 'viewer') &&
+        (m.Expires ? (
+          act('cancel', { name: m.Name })
+        ) : (
+          <>
+            {owner && act('role', { name: m.Name, role: m.Role })}
+            {act('remove', { name: m.Name }, '移除')}
+          </>
+        )),
+    },
+    spaces: {
+      columns: ['工作空间', '我的角色', '空间状态'],
+      rows: data.Spaces,
+      values: (w) => [w.Title, roles[w.Role], w.ID === data.Space ? '当前空间' : '可切换'],
+      buttons: (w) =>
+        w.ID === data.Space ? (
+          owner && act('rename', { title: w.Title })
+        ) : (
+          <button onClick={() => switchTo(w.ID)}>切换</button>
+        ),
+    },
+    audit: {
+      columns: ['操作时间', '操作类型', '操作人', '对象'],
+      rows: data.Audit,
+      values: (a) => [
+        date(a.At),
+        actions[a.Action] || a.Action,
+        a.Actor,
+        a.Target.replace(/ · (admin|viewer)$/, (_, r) => ' · ' + roles[r]),
+      ],
+    },
+  }[page]
+  const rows = list.rows || []
+  const choices = [...new Set(rows.map((x) => list.values(x)[1]))]
+  const shown = rows.filter(
+    (x) =>
+      (!filter || list.values(x)[1] === filter) &&
+      list.values(x).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const table = useTable(shown, list.columns, list.values, filter + '|' + query)
+  const ops = list.buttons && (edit || page === 'spaces')
+  return (
+    <>
+      {page === 'devices' && (
+        <section className="metrics">
+          {[
+            ['全部设备', null, HardDrives],
+            ['在线', 'online', Pulse],
+            ['离线', 'offline', DesktopTower],
+            ['待配对', 'pending', Key],
+          ].map(([label, state, Icon]) => (
+            <button
+              key={label}
+              className={state && filter === states[state] ? 'on' : ''}
+              onClick={() => set(states[state] || '')}
+            >
+              <Icon />
+              <span>{label}</span>
+              <b>{state ? rows.filter((x) => x.State === state).length : rows.length}</b>
+            </button>
+          ))}
+        </section>
+      )}
+      <div className="between recordTools">
+        <div className="row">
+          <select aria-label="筛选" value={filter} onChange={(e) => set(e.target.value)}>
+            <option value="">全部{list.columns[1]}</option>
+            {[...new Set([...choices, ...(filter ? [filter] : [])])].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+          <small>{shown.length} 条记录</small>
+        </div>
+        {table.sortMenu}
+      </div>
+      {shown.length ? (
+        <>
+          <div className="records">
+            <table>
+              <thead>
+                <tr>
+                  {table.headers}
+                  {ops && <th>操作</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {table.items.map((x, i) => (
+                  <tr key={i}>
+                    {list.values(x).map((v, j) => (
+                      <td key={j} data-field={list.columns[j]}>
+                        {j === 1 && x.State ? (
+                          <span
+                            className={
+                              'tag ' + (x.State === 'online' ? 'good' : x.State === 'offline' ? 'red' : 'unknown')
+                            }
+                          >
+                            {v}
+                          </span>
+                        ) : (
+                          v
+                        )}
+                        {!j && x.Expires && x.Host ? <small>配对码有效至 {date(x.Expires)}</small> : null}
+                      </td>
+                    ))}
+                    {ops && (
+                      <td>
+                        <div className="row">{list.buttons(x)}</div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {table.pager}
+        </>
+      ) : (
+        <div className="empty">
+          {!rows.length && page === 'devices' && <Network mark={mark} />}
+          <h3>{query || filter ? '没有匹配的记录' : page === 'devices' ? '还没有接入设备' : '暂无记录'}</h3>
+          {!rows.length && page === 'devices' && (
+            <p>
+              {edit
+                ? '添加设备并生成配对码，Agent 连接后可在这里查看心跳和快照。'
+                : '管理员接入设备后，你可以在这里查看设备状态。'}
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+function App() {
+  const [night, toggle] = useState(() => localStorage.getItem('pm-theme') === 'dark')
+  const [data, set] = useState()
+  const [page, navigate] = useState('devices')
+  const [query, search] = useState('')
+  const [modal, open] = useState(null)
+  const [drawer, expand] = useState(false)
+  const [error, warn] = useState('')
+  const [busy, lock] = useState(false)
+  const epoch = useRef(0)
+  const mark = night ? dark : light
+  function go(p) {
+    navigate(p)
+    search('')
+    expand(false)
+    warn('')
+    open(null)
+  }
+  function reset() {
+    epoch.current++
+    set(null)
+    go('devices')
+    sessionStorage.removeItem('pm-space')
+  }
+  async function refresh(space, quiet = false) {
+    const n = ++epoch.current
+    try {
+      const o = await request('overview', { space })
+      if (n !== epoch.current) return
+      if (o.Space) sessionStorage.setItem('pm-space', o.Space)
+      set(o)
+      warn('')
+      if (o.Role === 'viewer' && page === 'audit') go('devices')
+    } catch (e) {
+      if (n !== epoch.current) return
+      if (e.status === 403 && space) {
+        open(null)
+        return refresh('')
+      }
+      if (e.status === 401) {
+        reset()
+        return
+      }
+      if (!quiet || data) warn(e.status ? e.message : '连接失败，请刷新重试。')
+    }
+  }
+  useEffect(() => {
+    refresh(sessionStorage.getItem('pm-space') || '')
+  }, [])
+  useEffect(() => {
+    if (!data || modal || busy) return
+    const t = setInterval(() => refresh(data.Space, true), 15000)
+    return () => clearInterval(t)
+  }, [data, modal, busy, page])
+  async function run(action, body) {
+    if (busy) return
+    lock(true)
+    warn('')
+    epoch.current++
+    try {
+      const o = await request(action, body)
+      if (action === 'logout') {
+        reset()
+        return
+      }
+      if (action === 'login') go('devices')
+      open(o.Code ? { code: o.Code, host: body.host, name: body.name } : null)
+      await refresh(o.Space || data?.Space || '')
+    } catch (e) {
+      if (e.status === 401 && action !== 'login' && action !== 'password') reset()
+      warn(e.status ? e.message : '请求未完成，请核对最新状态。')
+    } finally {
+      lock(false)
+    }
+  }
+  const theme = (
+    <button
+      aria-label={night ? '切换浅色' : '切换深色'}
+      onClick={() => {
+        localStorage.setItem('pm-theme', night ? 'light' : 'dark')
+        toggle(!night)
+      }}
+    >
+      {night ? <Sun /> : <Moon />}
+      <span>{night ? '切换浅色' : '切换深色'}</span>
+    </button>
+  )
+  const change = (id) => {
+    go('devices')
+    refresh(id)
+  }
+  const show = (item) => {
+    warn('')
+    open(item)
+    expand(false)
+  }
+  const ready = !!data?.Role
+  const nav = (
+    <aside className="sidebar">
+      <nav>
+        {Object.entries(pages).map(
+          ([id, [text, Icon]]) =>
+            (id !== 'audit' || data?.Role !== 'viewer') && (
+              <button title={text} key={id} className={page === id ? 'on' : ''} onClick={() => go(id)}>
+                <Icon />
+                <span>{text}</span>
+              </button>
+            ),
+        )}
+      </nav>
+      <div className="sideActions">
+        <button title="修改密码" onClick={() => show({ action: 'password' })}>
+          <Key />
+          <span>修改密码</span>
+        </button>
+        {theme}
+        <button title="退出登录" onClick={() => run('logout')}>
+          <SignOut />
+          <span>退出登录</span>
+        </button>
+      </div>
+    </aside>
+  )
+  const add = { devices: 'pair', members: 'invite', spaces: 'create' }[page]
+  const space = data?.Spaces?.find((w) => w.ID === data.Space)
+  return (
+    <div className={'app live' + (night ? ' dark' : '') + (!ready ? ' platformOnly' : '')}>
+      <header className="globalBar">
+        {ready && (
+          <button aria-label="打开菜单" className="drawerTrigger" onClick={() => expand(true)}>
+            <List />
+          </button>
+        )}
+        <button className="homeLink" onClick={() => go('devices')}>
+          <img src={mark} width="35" height="35" alt="" />
+          <span>Pascal Monitor</span>
+        </button>
+        {ready && (
+          <>
+            <div className="spaceName">
+              <Buildings />
+              <select aria-label="当前工作空间" value={data.Space} onChange={(e) => change(e.target.value)}>
+                {data.Spaces.map((w) => (
+                  <option key={w.ID} value={w.ID}>
+                    {w.Title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label className="globalSearch">
+              <MagnifyingGlass />
+              <input
+                aria-label="搜索"
+                placeholder={'搜索' + pages[page][0]}
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        <div className="barLinks">
+          {data ? (
+            <>
+              <button className="profile" title="修改密码" onClick={() => show({ action: 'password' })}>
+                <UserCircle />
+                <span>{data.User}</span>
+                <small>{roles[data.Role]}</small>
+              </button>
+              {!ready && <button onClick={() => run('logout')}>退出登录</button>}
+            </>
+          ) : (
+            theme
+          )}
+        </div>
+      </header>
+      {data === undefined ? (
+        <div className="empty">
+          {error || '正在连接…'}
+          {error && <button onClick={() => refresh('')}>重试</button>}
+        </div>
+      ) : !data ? (
+        <Login mark={mark} run={run} busy={busy} error={error} />
+      ) : !ready ? (
+        <div className="empty">
+          <h2>暂未加入工作空间</h2>
+          <p>请联系所有者获取邀请，退出后使用邀请码加入。</p>
+        </div>
+      ) : (
+        <>
+          {nav}
+          {drawer && <Modal close={() => expand(false)}>{nav}</Modal>}
+          <main className="content adminPage">
+            <section className="between heading">
+              <div>
+                <h1>{pages[page][0]}</h1>
+                <p>
+                  {space.Title} ·{' '}
+                  {
+                    {
+                      devices: '每 15 秒刷新，连续 90 秒未收到心跳记为离线',
+                      members: '所有者管理空间和角色，管理员管理设备及只读成员',
+                      spaces: '仅显示你已加入的工作空间',
+                      audit: '最近 100 条工作空间管理操作',
+                    }[page]
+                  }
+                </p>
+              </div>
+              <div className="row">
+                <button className="border" aria-label="刷新" onClick={() => refresh(data.Space)}>
+                  <ArrowsClockwise />
+                </button>
+                {add && data.Role !== 'viewer' && (page !== 'spaces' || data.Role === 'owner') && (
+                  <button className="primary" onClick={() => show({ action: add })}>
+                    <Plus />
+                    {actions[add]}
+                  </button>
+                )}
+              </div>
+            </section>
+            {error && !modal && (
+              <p className="red" role="alert">
+                {error}
+              </p>
+            )}
+            <Records
+              key={data.Space + page}
+              data={data}
+              page={page}
+              query={query}
+              open={show}
+              switchTo={change}
+              mark={mark}
+            />
+          </main>
+        </>
+      )}
+      {modal && (
+        <Form
+          key={modal.code ? 'result' : modal.action}
+          item={modal}
+          data={data}
+          run={run}
+          close={() => {
+            open(null)
+            warn('')
+          }}
+          error={error}
+          busy={busy}
+        />
+      )}
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')).render(<App />)

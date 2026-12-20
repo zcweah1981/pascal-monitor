@@ -189,13 +189,14 @@ refactor: extract report summary formatter
 
 ### 2. 技术栈与架构职责
 
-- React 19、JSX、Vite 和 npm 构成交互原型。浏览器中的扫描、账号、订阅、事件与通知均为演示。静态 Worker 只做资源托管与路由回退。
+- React 19、JSX、Vite 和 npm 构成交互原型。原型中的扫描、账号、订阅、事件与通知均为演示。静态 Worker 只做资源托管与路由回退。
 - Go 使用根目录单模块，发现预览只读标准输入、写标准输出，不访问主机或网络。前端与 Go 预览独立运行。仅原型使用预生成的脱敏预览，正式代码不得导入原型或测试样本。
-- [Linux Agent](docs/linux-agent.md) 由 `cmd/pascal-agent/` 和 `internal/agent/` 实现单次本地只读采样与发现，未经授权不开启容器或代理模块。[接入服务](docs/intake.md) 位于 `cmd/pascal-server/` 和 `internal/intake/`，SQLite 驱动仅供服务端与测试使用。设备主动连接在 `internal/uplink/`，不导入维护模块。候选拓扑尚未转为正式监控，Cloud PostgreSQL、探针、正式前端和只读 MCP 待实现。
+- [Linux Agent](docs/linux-agent.md) 由 `cmd/pascal-agent/` 和 `internal/agent/` 实现单次本地只读采样与发现，未经授权不开启容器或代理模块。[接入服务](docs/intake.md) 位于 `cmd/pascal-server/` 和 `internal/intake/`，SQLite 驱动仅供服务端与测试使用。设备主动连接在 `internal/uplink/`，不导入维护模块。候选拓扑尚未转为正式监控，Cloud PostgreSQL、探针、正式监控工作台和只读 MCP 待实现。
 
 ### 3. 目录与代码放置
 
-- `src/main.jsx` 是浏览器入口，`src/prototype/` 放交互原型、演示数据和样式。后续正式功能与演示数据分开，缺失数据应显示未检查、未知或未授权。
+- [正式控制台](docs/console.md) 在 `src/console/`，只复用原型的样式、标志和通用表格逻辑。浏览器会话与 Agent 凭据隔离。构建服务端前运行 `npm run build:console`，生成的 JS、CSS 由 Go 嵌入，不提交。所有者激活文件仅限本机用户读取。
+- `src/main.jsx` 是原型浏览器入口，`src/prototype/` 放交互原型、演示数据和样式。后续正式功能与演示数据分开，缺失数据应显示未检查、未知或未授权。
 - `cmd/<命令>/` 只做输入输出和退出处理，`internal/discovery/` 负责快照校验、身份、归类和关系。Go 测试与实现同包，脱敏输入放包内 `testdata/`。
 - `scripts/` 放构建工具，`worker/` 与 `.openai/hosting.json` 组成静态托管配置，`tests/` 放 Node 测试。不要手改 `dist/` 或 `Pascal-Monitor.html`。
 - `docs/` 放交接、协议和验证说明，`docs/design/` 保存原型对照工具、验收记录和截图。新方案和阶段记录放文档，避免在本文件记流水账。
