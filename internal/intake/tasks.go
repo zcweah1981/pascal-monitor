@@ -24,7 +24,13 @@ CREATE TRIGGER invalidate_tasks AFTER UPDATE OF credential ON devices WHEN OLD.c
 END;
 PRAGMA user_version=4;`
 
+type costSummary struct {
+	Count              int
+	Span, CPU, MeanRSS float64
+	PeakRSS            int64
+}
 type deviceDetail struct {
+	Cost                    *costSummary
 	Interval                int
 	Seen, Polled, Heartbeat int64
 	Health                  *operations.Health
@@ -62,6 +68,14 @@ func (o *overview) taskAction(tx *sql.Tx, op string, in input, now int64) error 
 		if err = json.Unmarshal(health, &d.Health); err != nil {
 			return err
 		}
+	}
+	var m costSummary
+	err = tx.QueryRow(`SELECT count(*),coalesce(sum(span),0),coalesce(sum(cpu*span)/sum(span),0),coalesce(avg(rss),0),coalesce(max(rss),0) FROM agent_cost WHERE space=? AND host=? AND at>? AND at<=?`, o.Space, in.Host, now-86400, now).Scan(&m.Count, &m.Span, &m.CPU, &m.MeanRSS, &m.PeakRSS)
+	if err != nil {
+		return err
+	}
+	if m.Count > 0 {
+		d.Cost = &m
 	}
 	if o.Role == "viewer" {
 		return nil
@@ -176,6 +190,15 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		if m := health.Process; m != nil {
+			if m.RSS <= 0 || m.RSS > 1<<50 || m.CPU < 0 || m.CPU > 1e6 || m.Span < 1 || m.Span > 3600 || health.At == 0 {
+				return nil, badBody
+			}
+			if _, err = tx.Exec(`INSERT INTO agent_cost SELECT ?,?,?,?, ?,? WHERE NOT EXISTS(
+ SELECT 1 FROM agent_cost WHERE space=? AND host=? AND at>?)`, space, host, health.At, m.RSS, m.CPU, m.Span, space, host, health.At-10); err != nil {
+				return nil, err
+			}
+		}
 		health.Containers = nil
 		b, _ := json.Marshal(health)
 		_, err = tx.Exec(`INSERT INTO telemetry(space,host,identity,seen,health) VALUES(?,?,?,?,?) ON CONFLICT(space,host) DO UPDATE SET seen=excluded.seen,health=excluded.health`, space, host, key, now, b)
@@ -186,7 +209,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return map[string]any{"ok": true, "Watch": watch, "Interval": pol.Interval}, tx.Commit()
+		return map[string]any{"ok": true, "Watch": watch, "Interval": pol.Interval, "ProcessCost": true}, tx.Commit()
 	}
 	if err = expireJobs(tx, space, host, now); err != nil {
 		return nil, err

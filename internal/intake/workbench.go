@@ -21,6 +21,8 @@ CREATE INDEX resource_incidents ON incidents(space,resource,opened);
 PRAGMA user_version=7;`
 
 type transition struct {
+	Name                           string
+	Version                        int64
 	At                             int64
 	Key, ID, Action, Message, Rule string
 }
@@ -34,6 +36,11 @@ func visibleFields(p policy) overrides {
 }
 
 type board struct {
+	Versions             []versionInfo
+	MoreVersions         bool
+	Version              int64
+	Topology             *topology
+	Active               []incident
 	From, To, Generation int64
 	Workspace            overrides
 	Project              overrides
@@ -45,7 +52,7 @@ type board struct {
 }
 
 func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
-	if in.Revision != 1 && in.Revision != 24 && in.Revision != 168 {
+	if in.Revision != 1 && in.Revision != 24 && in.Revision != 168 && in.Revision != 720 && in.Revision != 2160 {
 		return badBody
 	}
 	b := &board{From: now - in.Revision*3600, To: now}
@@ -62,7 +69,10 @@ func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
 		if in.Cursor < b.From-300 || in.Cursor > now {
 			return badBody
 		}
-		return b.frame(tx, o.Space, in.Target, in.Cursor)
+		return b.snapshot(tx, o.Space, in)
+	}
+	if e = b.versions(tx, o.Space, in.Target); e != nil {
+		return e
 	}
 	l, e := loadLevels(tx, o.Space)
 	if e != nil {
@@ -92,20 +102,26 @@ func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
 	}
 	// End and acknowledgement times may be in range even when the fault began earlier.
 	e = scanRows(tx, `WITH faults AS (
- SELECT i.* FROM project_resources m JOIN incidents i ON i.space=m.space AND i.resource=m.resource
- WHERE m.space=? AND m.project=? AND (i.ended=0 OR i.ended>=?)
+ SELECT i.* FROM incidents i WHERE i.space=? AND (i.ended=0 OR i.ended>=?)
  ), steps AS (
  SELECT opened stamp,resource,id,'触发' action,coalesce(nullif(initial,''),message) message,rule,0 seq FROM faults
  UNION ALL SELECT a.at,f.resource,f.id,a.action,'',f.rule,a.id FROM faults f JOIN incident_actions a ON f.id=a.incident
  UNION ALL SELECT ended,resource,id,CASE phase WHEN 'disabled' THEN '停用' ELSE '恢复' END,'',rule,9223372036854775807 FROM faults WHERE ended>0
- ) SELECT stamp,resource,id,action,message,rule FROM steps WHERE stamp BETWEEN ? AND ? ORDER BY stamp DESC,seq DESC,id LIMIT 501`, func(row *sql.Rows) error {
+ ), matching AS (
+ SELECT s.*,CASE WHEN stamp<v.at THEN 0 ELSE v.id END version,json_extract(n.value,'$.name') name,
+ row_number() OVER (PARTITION BY stamp,s.id,seq ORDER BY v.project=v.owner DESC,v.id DESC) AS priority
+ FROM steps s JOIN topology_versions v ON v.space=? AND v.owner=? AND (v.at<=s.stamp OR v.reason='baseline') AND (v.until IS NULL OR s.stamp<v.until)
+ JOIN json_each(v.payload,'$.Nodes') n ON json_extract(n.value,'$.key')=s.resource
+ WHERE stamp BETWEEN ? AND ?
+ ) SELECT stamp,resource,id,action,message,rule,version,name FROM matching WHERE priority=1
+ ORDER BY stamp DESC,seq DESC,id LIMIT 501`, func(row *sql.Rows) error {
 		var t transition
-		if err := row.Scan(&t.At, &t.Key, &t.ID, &t.Action, &t.Message, &t.Rule); err != nil {
+		if err := row.Scan(&t.At, &t.Key, &t.ID, &t.Action, &t.Message, &t.Rule, &t.Version, &t.Name); err != nil {
 			return err
 		}
 		b.Timeline = append(b.Timeline, t)
 		return nil
-	}, o.Space, in.Target, b.From, b.From, now)
+	}, o.Space, b.From, o.Space, in.Target, b.From, now)
 	if len(b.Timeline) > 500 {
 		b.Truncated = true
 		b.Timeline = b.Timeline[:500]
@@ -115,19 +131,31 @@ func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
 
 // A point must have been both measured and received at the chosen time.
 // Never fill a gap with live telemetry or a later bucket average.
-func (b *board) frame(tx *sql.Tx, space, id string, at int64) error {
+func (b *board) frame(tx *sql.Tx, space, raw string, at int64) error {
 	b.Frame = map[string]point{}
-	return scanRows(tx, `WITH offline AS (
+	if e := scanRows(tx, `SELECT i.id,i.resource,i.rule,i.opened,i.cluster FROM incidents i JOIN json_each(?,'$.Nodes') n ON json_extract(n.value,'$.key')=i.resource
+ WHERE i.space=? AND i.opened<=? AND (i.ended=0 OR i.ended>?)`, func(r *sql.Rows) error {
+		var i incident
+		if err := r.Scan(&i.ID, &i.Key, &i.Rule, &i.Opened, &i.Cluster); err != nil {
+			return err
+		}
+		b.Active = append(b.Active, i)
+		return nil
+	}, raw, space, at, at); e != nil {
+		return e
+	}
+	return scanRows(tx, `WITH members AS (
+ SELECT ? space,json_extract(value,'$.key') resource,json_extract(value,'$.host') host,json_extract(value,'$.checks[0].kind') kind,json_extract(value,'$.checks[0].seconds') seconds FROM json_each(?,'$.Nodes') WHERE json_array_length(value,'$.checks')>0
+ ),offline AS (
  SELECT DISTINCT r.host FROM incidents i JOIN resources r ON i.space=r.space AND i.resource=r.key
  WHERE i.space=? AND i.rule='offline' AND i.opened<=? AND (i.ended=0 OR i.ended>?)
  )
- SELECT m.resource,c.kind,c.seconds,r.host IN offline,s.payload,
+ SELECT m.resource,m.kind,m.seconds,m.host IN offline,s.payload,
  EXISTS(SELECT 1 FROM incidents i WHERE i.space=m.space AND i.resource=m.resource AND i.rule='expiry' AND i.opened<=? AND (i.ended=0 OR i.ended>?))
- FROM project_resources m JOIN resources r ON m.space=r.space AND m.resource=r.key
- JOIN checks c ON c.space=m.space AND c.resource=m.resource
+ FROM members m
  LEFT JOIN samples s ON s.space=m.space AND s.resource=m.resource AND s.at=(
  SELECT at FROM samples WHERE space=m.space AND resource=m.resource AND at<=? AND received<=? ORDER BY at DESC LIMIT 1)
- WHERE m.space=? AND m.project=?`, func(row *sql.Rows) error {
+ `, func(row *sql.Rows) error {
 		var key, kind string
 		var sec int64
 		var offline, expiry bool
@@ -154,5 +182,5 @@ func (b *board) frame(tx *sql.Tx, space, id string, at int64) error {
 		}
 		b.Frame[key] = p
 		return nil
-	}, space, at, at, at, at, at, at, space, id)
+	}, space, raw, space, at, at, at, at, at, at)
 }

@@ -27,11 +27,11 @@ type policy struct {
 	Failures, Pressure, Recoveries, Repeat                          int
 	Start, End                                                      int64
 	Merge                                                           bool
-	RawDays, HourDays, EventDays, MaxRows                           int
+	RawDays, HourDays, DayDays, EventDays, MaxRows                  int
 }
 
 func defaults() policy {
-	return policy{Interval: 30, Website: 300, DNS: 1800, CPU: 90, Memory: 90, Disk: 90, TLS: 14, Domain: 30, Failures: 1, Pressure: 2, Recoveries: 1, Merge: true, RawDays: 7, HourDays: 90, EventDays: 180, MaxRows: 1000000}
+	return policy{Interval: 30, Website: 300, DNS: 1800, CPU: 90, Memory: 90, Disk: 90, TLS: 14, Domain: 30, Failures: 1, Pressure: 2, Recoveries: 1, Merge: true, RawDays: 7, HourDays: 90, DayDays: 365, EventDays: 180, MaxRows: 1000000}
 }
 func (p policy) valid() bool {
 	for _, n := range []int{p.CPU, p.Memory, p.Disk} {
@@ -46,7 +46,7 @@ func (p policy) valid() bool {
 	}
 	return slices.Contains([]int{15, 30, 60, 120, 300}, p.Interval) && p.Website >= 60 && p.Website <= 3600 && p.DNS >= 300 && p.DNS <= 86400 && p.Latency >= 0 && p.Latency <= 60000 && p.TLS >= 1 && p.TLS <= 180 && p.Domain >= 1 && p.Domain <= 365 && p.Repeat >= 0 && p.Repeat <= 1440 &&
 		((p.Start == 0 && p.End == 0) || (p.Start > 0 && p.End > p.Start && p.End-p.Start <= 31*86400)) &&
-		p.RawDays >= 1 && p.RawDays <= 30 && p.HourDays >= p.RawDays && p.HourDays <= 365 && p.EventDays >= 7 && p.EventDays <= 730 && p.MaxRows >= 10000 && p.MaxRows <= 10000000
+		p.RawDays >= 1 && p.RawDays <= 30 && p.HourDays >= p.RawDays && p.HourDays <= 365 && p.DayDays >= p.HourDays && p.DayDays <= 1095 && p.EventDays >= 7 && p.EventDays <= 730 && p.MaxRows >= 10000 && p.MaxRows <= 10000000
 }
 func (p policy) maintenance(now int64) bool { return p.Start <= now && now < p.End }
 func (p policy) seconds(kind string) int {
@@ -74,7 +74,7 @@ func getPolicy(tx *sql.Tx, space string) (policy, error) {
 	return p, err
 }
 
-type usage struct{ Raw, Minutes, Hours, Events int64 }
+type usage struct{ Raw, Minutes, Hours, Days, Events int64 }
 
 func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now int64) error {
 	p, e := getPolicy(tx, o.Space)
@@ -82,10 +82,13 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 		return e
 	}
 	if op == "save-policy" {
+		if in.Policy != nil && in.Policy.DayDays == 0 {
+			in.Policy.DayDays = p.DayDays
+		}
 		if in.Policy == nil || !in.Policy.valid() {
 			return badBody
 		}
-		if in.Policy.RawDays < p.RawDays || in.Policy.HourDays < p.HourDays || in.Policy.EventDays < p.EventDays || in.Policy.MaxRows < p.MaxRows {
+		if in.Policy.DayDays < p.DayDays || in.Policy.RawDays < p.RawDays || in.Policy.HourDays < p.HourDays || in.Policy.EventDays < p.EventDays || in.Policy.MaxRows < p.MaxRows {
 			if in.Name != "confirm-retention" {
 				return conflict
 			}
@@ -107,12 +110,12 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 				return e
 			}
 		}
-		details := fmt.Sprintf("采集 %d 秒 · 网站 %d 秒 · 失败 %d 次 · 恢复 %d 次 · 历史 %d/%d 天 · 上限 %d 条", p.Interval, p.Website, p.Failures, p.Recoveries, p.RawDays, p.HourDays, p.MaxRows)
+		details := fmt.Sprintf("采集 %d 秒 · 网站 %d 秒 · 失败 %d 次 · 恢复 %d 次 · 历史 %d/%d/%d 天 · 上限 %d 条", p.Interval, p.Website, p.Failures, p.Recoveries, p.RawDays, p.HourDays, p.DayDays, p.MaxRows)
 		if e = audit(tx, now, o.User, o.Space, op, details); e != nil {
 			return e
 		}
 	}
 	o.Policy = &p
 	o.Usage = new(usage)
-	return tx.QueryRow(`SELECT (SELECT count(*) FROM samples WHERE space=?),(SELECT count(*) FROM aggregates WHERE space=? AND period=60),(SELECT count(*) FROM aggregates WHERE space=? AND period=3600),(SELECT count(*) FROM incidents WHERE space=?)`, o.Space, o.Space, o.Space, o.Space).Scan(&o.Usage.Raw, &o.Usage.Minutes, &o.Usage.Hours, &o.Usage.Events)
+	return tx.QueryRow(`SELECT (SELECT count(*) FROM samples WHERE space=?),(SELECT count(*) FROM aggregates WHERE space=? AND period=60),(SELECT count(*) FROM aggregates WHERE space=? AND period=3600),(SELECT count(*) FROM aggregates WHERE space=? AND period=86400),(SELECT count(*) FROM incidents WHERE space=?)`, o.Space, o.Space, o.Space, o.Space, o.Space).Scan(&o.Usage.Raw, &o.Usage.Minutes, &o.Usage.Hours, &o.Usage.Days, &o.Usage.Events)
 }

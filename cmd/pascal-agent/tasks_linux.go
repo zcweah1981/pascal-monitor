@@ -68,10 +68,42 @@ func traffic() (*uint64, *uint64) {
 	return &rx, &tx
 }
 
+type processMeter struct {
+	at  time.Time
+	cpu time.Duration
+}
+
+func (m *processMeter) read() *operations.ProcessCost {
+	var ru syscall.Rusage
+	if syscall.Getrusage(syscall.RUSAGE_SELF, &ru) != nil {
+		return nil
+	}
+	cpu := time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+	now := time.Now()
+	span := now.Sub(m.at).Seconds()
+	delta := cpu - m.cpu
+	m.at, m.cpu = now, cpu
+	if span < 1 || span > 3600 || delta < 0 {
+		return nil
+	}
+	raw, err := os.ReadFile("/proc/self/statm")
+	f := strings.Fields(string(raw))
+	if err != nil || len(f) < 2 {
+		return nil
+	}
+	pages, err := strconv.ParseInt(f[1], 10, 64)
+	if err != nil || pages <= 0 {
+		return nil
+	}
+	return &operations.ProcessCost{RSS: pages * int64(os.Getpagesize()), CPU: 100 * delta.Seconds() / span, Span: span}
+}
+
 func reportHealth(ctx context.Context, c *uplink.Client, path string) {
 	start := time.Now()
 	h := operations.Health{Arch: runtime.GOARCH, Version: version("/proc/self/exe")}
 	var watch []string
+	var meter processMeter
+	support := false
 	interval := 30
 	tick := time.NewTicker(time.Duration(interval) * time.Second)
 	defer tick.Stop()
@@ -93,7 +125,14 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string) {
 				conn.Close()
 			}
 		}
-		if keys, n, err := c.Health(ctx, h); err == nil {
+		cost := meter.read()
+		h.Process = nil
+		if support {
+			h.Process = cost
+		}
+		keys, n, enabled, err := c.Health(ctx, h)
+		support = err == nil && enabled
+		if err == nil {
 			if n >= 15 && n <= 300 && n != interval {
 				interval = n
 				tick.Reset(time.Duration(n) * time.Second)

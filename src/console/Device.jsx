@@ -201,6 +201,8 @@ export function Device({ host, space, request, date }) {
     ['网络累计 · 接收 / 发送', bytes(h?.RX) + ' / ' + bytes(h?.TX)],
     ['主机运行时间', duration(h?.Metrics.uptimeSeconds)],
     ['Agent 运行时间', duration(h?.Seconds)],
+    ['Agent 单核 CPU', h?.Process ? h.Process.CPU.toFixed(3) + '%' : '—'],
+    ['Agent 驻留内存', h?.Process ? bytes(h.Process.RSS) : '—'],
   ]
   return (
     <div className="fields devicePanel">
@@ -242,6 +244,20 @@ export function Device({ host, space, request, date }) {
               </div>
             ))}
           </div>
+          {d.Cost ? (
+            <section className="trendPanel">
+              <b>近 24 小时 · Agent 主进程开销</b>
+              <span>
+                单核 CPU 加权平均 {d.Cost.CPU.toFixed(3)}%　平均驻留 {bytes(d.Cost.MeanRSS)}　采样峰值{' '}
+                {bytes(d.Cost.PeakRSS)}
+              </span>
+              <small>
+                {d.Cost.Count} 个样本 · 累计观测 {duration(Math.round(d.Cost.Span))} · 不含独立读取与维护进程
+              </small>
+            </section>
+          ) : (
+            <small>暂无进程开销样本，请等待支持该指标的 Agent 完成两次上报。</small>
+          )}
           <strong>Agent 版本 · {h?.Arch || '未知'}</strong>
           <span>
             运行版本 {short(h?.Version)}　发布版本 {short(latest)}　

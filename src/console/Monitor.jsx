@@ -7,7 +7,7 @@ const channels = { wecom: '企业微信', feishu: '飞书', email: '邮件', web
 const delivery = {
   pending: '等待投递',
   sending: '投递中',
-  sent: '已发送',
+  sent: '渠道已接受',
   failed: '投递失败',
   uncertain: '待核对',
   cancelled: '已取消',
@@ -136,14 +136,20 @@ export function Trend({ resource, space, request, expanded = false }) {
       <div className="between">
         <b>历史趋势</b>
         <select aria-label="时间范围" value={period} onChange={(e) => range(+e.target.value)}>
-          <option value={1}>近 1 小时</option>
+          {resolution !== 'day' && <option value={1}>近 1 小时</option>}
           <option value={24}>近 24 小时</option>
           <option value={168}>近 7 天</option>
-          {resolution === 'hour' && (
+          {(resolution === 'hour' || resolution === 'day') && (
             <>
               <option value={720}>近 30 天</option>
               <option value={2160}>近 90 天</option>
               <option value={8760}>近一年</option>
+              {resolution === 'day' && (
+                <>
+                  <option value={17520}>近两年</option>
+                  <option value={26280}>近三年</option>
+                </>
+              )}
             </>
           )}
         </select>
@@ -153,14 +159,21 @@ export function Trend({ resource, space, request, expanded = false }) {
         value={resolution}
         onChange={(e) => {
           precision(e.target.value)
-          if (period > 168) range(168)
+          if (e.target.value === 'day' && period < 720) range(720)
+          else if (period > 168 && e.target.value !== 'day') range(168)
         }}
       >
         <option value="">原始采样</option>
         <option value="minute">分钟汇总</option>
         <option value="hour">小时汇总</option>
+        <option value="day">每日汇总</option>
       </select>
-      {resolution && <small>汇总显示区间均值，累计值取末次读数。图表按时间抽样展示。</small>}
+      {resolution && (
+        <small>
+          汇总显示区间均值，累计值取末次读数。
+          {resolution === 'day' ? '按 UTC 自然日统计，保留期内每天一个点。' : '图表按时间抽样展示。'}
+        </small>
+      )}
       {failed ? (
         <small role="alert">读取趋势失败</small>
       ) : !rows ? (
@@ -462,7 +475,15 @@ export function Notifications({ data, request, Table, query, Modal }) {
       wait(false)
     }
   }
-  const values = (r) => [r.Body, delivery[r.Status], channels[r.Channel], when(r.Created), r.Attempts]
+  const values = (r) => [
+    r.Body,
+    r.Receipt ? '接收端已回执' : delivery[r.Status],
+    channels[r.Channel],
+    when(r.Created),
+    r.Attempts,
+    when(r.Accepted),
+    r.ID,
+  ]
   return (
     <div className="scanPage">
       <p>站内事件自动记录。为当前空间配置渠道，试发成功后启用告警和恢复通知。</p>
@@ -507,9 +528,12 @@ export function Notifications({ data, request, Table, query, Modal }) {
           )
         })}
       <h2>投递记录</h2>
+      <small>
+        显示最近 100 条。渠道接受不代表用户已读。Webhook 返回与消息编号一致的 X-Pascal-Receipt 时，显示接收端回执。
+      </small>
       <Table
         items={(view?.Log || []).filter((r) => search(values(r), query))}
-        columns={['通知', '状态', '渠道', '创建时间', '尝试次数']}
+        columns={['通知', '状态', '渠道', '创建时间', '尝试次数', '接受时间', '消息编号']}
         values={values}
       />
     </div>

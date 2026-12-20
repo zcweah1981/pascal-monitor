@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,6 +30,8 @@ type channels struct {
 	SMTP, User, Password, From, To                      string
 }
 type delivery struct {
+	Accepted              int64
+	Receipt               bool
 	ID, Created, Attempts int64
 	Channel, Body, Status string
 }
@@ -105,9 +108,9 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 		}, o.Space); e != nil {
 			return e
 		}
-		return scanRows(tx, "SELECT id,created,attempts,channel,body,status FROM deliveries WHERE space=? ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
+		return scanRows(tx, "SELECT id,created,attempts,channel,body,status,accepted,receipt FROM deliveries WHERE space=? ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
 			var a delivery
-			if e := r.Scan(&a.ID, &a.Created, &a.Attempts, &a.Channel, &a.Body, &a.Status); e != nil {
+			if e := r.Scan(&a.ID, &a.Created, &a.Attempts, &a.Channel, &a.Body, &a.Status, &a.Accepted, &a.Receipt); e != nil {
 				return e
 			}
 			v.Log = append(v.Log, a)
@@ -164,18 +167,23 @@ func (db *Store) deliver(ctx context.Context) {
 			client = publicClient()
 		}
 		status := "sent"
-		if !cfg.has(k) || cfg.send(ctx, k, body, id, client) != nil {
+		var accepted int64
+		var receipt bool
+		if !cfg.has(k) || cfg.send(ctx, k, body, id, client, &receipt) != nil {
 			status = "pending"
 			if attempt >= 3 {
 				status = "failed"
 			}
+		} else {
+			accepted = db.now().Unix()
 		}
-		if _, err := db.Exec("UPDATE deliveries SET status=?,due=? WHERE id=?", status, now+30*attempt, id); err != nil {
+		if _, err := db.Exec("UPDATE deliveries SET status=?,due=?,accepted=?,receipt=? WHERE id=? AND status='sending'", status, now+30*attempt, accepted, receipt, id); err != nil {
 			return
 		}
 	}
 }
-func (c channels) send(ctx context.Context, k, body string, id int64, client *http.Client) error {
+func (c channels) send(ctx context.Context, k, body string, id int64, client *http.Client, receipt *bool) error {
+	*receipt = false
 	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	if k == "email" {
@@ -215,6 +223,10 @@ func (c channels) send(ctx context.Context, k, body string, id int64, client *ht
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return invalid
+	}
+	if k == "webhook" {
+		values := response.Header.Values("X-Pascal-Receipt")
+		*receipt = len(values) == 1 && values[0] == strconv.FormatInt(id, 10)
 	}
 	if k == "feishu" || k == "wecom" {
 		var res struct{ Code, ErrCode *int }

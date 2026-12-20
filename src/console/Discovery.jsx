@@ -198,9 +198,11 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
             ))}
           </div>
         )}
-        <button className="border" onClick={detail}>
-          查看资源明细 <ArrowRight />
-        </button>
+        {detail && (
+          <button className="border" onClick={detail}>
+            查看资源明细 <ArrowRight />
+          </button>
+        )}
       </aside>
     </div>
   )

@@ -267,6 +267,9 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 			return err
 		}
 		if op == "project-merge" {
+			if err := archiveProject(tx, o.Space, in.Name, in.Title, now); err != nil {
+				return err
+			}
 			if err := refreshChecks(tx, o.Space); err != nil {
 				return err
 			}
@@ -356,6 +359,11 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 func (o *overview) changed(tx *sql.Tx, op, target string, now int64) error {
 	if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
 		return err
+	}
+	if op == "confirm" || op == "project-merge" || op == "project-rename" {
+		if err := captureVersions(tx, o.Space, op, now); err != nil {
+			return err
+		}
 	}
 	return audit(tx, now, o.User, o.Space, op, target)
 }

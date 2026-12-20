@@ -39,6 +39,7 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
+	Version     int64 `json:"version,omitempty"`
 	Overrides   overrides
 	Cursor      int64
 	Policy      *policy

@@ -1,4 +1,4 @@
-import { impactPaths } from './discovery.js'
+import { impactPaths, rankCauses } from './discovery.js'
 import React, { useState, useEffect } from 'react'
 
 export const groups = [
@@ -35,6 +35,7 @@ export const groups = [
     [
       ['RawDays', '原始和分钟数据 · 天', 1, 30],
       ['HourDays', '小时汇总 · 天', 1, 365],
+      ['DayDays', '每日汇总 · 天', 1, 1095],
       ['EventDays', '事件与投递记录 · 天', 7, 730],
       ['MaxRows', '每种采样精度的条数上限', 10000, 10000000],
     ],
@@ -64,6 +65,7 @@ export function Policy({ request, data, Modal }) {
     say('')
   }
   const save = async (approved) => {
+    if (p.DayDays < p.HourDays) return say('每日汇总保留天数不能少于小时汇总。')
     if (p.HourDays < p.RawDays) return say('小时汇总的保留天数不能少于原始数据。')
     if ((p.Start || p.End) && (!p.Start || p.Start >= p.End || p.End - p.Start > 31 * 86400))
       return say('请设置完整的维护窗口，结束时间应晚于开始时间，最长 31 天。')
@@ -187,12 +189,15 @@ export function Policy({ request, data, Modal }) {
             )}
             {i === 3 && (
               <>
-                <small>达到期限或条数上限后，从最早记录开始清理。活动事件保留。</small>
+                <small>
+                  达到期限或条数上限后，从最早记录开始清理。历史拓扑与事件使用同一保留天数，当前版本和活动事件保留。
+                </small>
                 <div className="trendValues">
                   {[
                     ['Raw', '原始样本'],
                     ['Minutes', '分钟汇总'],
                     ['Hours', '小时汇总'],
+                    ['Days', '每日汇总'],
                     ['Events', '事件'],
                   ].map(([k, label]) => (
                     <b key={k}>
@@ -301,17 +306,34 @@ export function Destination({ channel, title, close, Modal, act, custom }) {
     </Modal>
   )
 }
+export function Candidates({ event, catalog, choose }) {
+  const rows = rankCauses(event, catalog).slice(0, 5)
+  return (
+    <div className="trendPanel">
+      <b>根因候选 · 建议排查顺序</b>
+      {rows.length ? (
+        rows.map(({ node, score, reasons }, i) => (
+          <div key={node.key}>
+            <button type="button" onClick={() => choose(node.key)}>
+              {i + 1}. {node.name} · {score} 分
+            </button>
+            <small>{reasons.join(' · ')}</small>
+          </div>
+        ))
+      ) : (
+        <small>缺少异常证据，暂不排序。</small>
+      )}
+      <small>按异常程度、发生先后和依赖证据排序，分值仅用于比较，不代表确定原因或概率。</small>
+    </div>
+  )
+}
+
 export function Impact({ event, catalog, go }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
   const edges = catalog.edges || []
-  const behind = impactPaths(edges, event.Key)
   const incoming = impactPaths(edges, event.Key, true)
   const target = nodes.get(event.Key)
   const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
-  const roots = [...behind.keys()]
-    .map((k) => nodes.get(k))
-    .filter((n) => ['warn', 'bad'].includes(n?.latest?.State))
-    .sort((a, b) => behind.get(b.key).length - behind.get(a.key).length)
   const impacted =
     event.Rule === 'offline' || target?.kind === 'host'
       ? catalog.resources.filter(
@@ -339,14 +361,11 @@ export function Impact({ event, catalog, go }) {
           ? '设备离线仅表示内部读数中断，公网结果独立判断。'
           : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
-      <div className="row">
-        <b>优先排查 · 当前读数</b>
-        {(roots.length ? roots : [target]).filter(Boolean).map((n) => (
-          <button key={n.key} onClick={() => go('resources', n.key)}>
-            {n.name}
-          </button>
-        ))}
-      </div>
+      {event.Ended ? (
+        <small>事件已结束，请在项目回放中查看当时的根因候选。</small>
+      ) : (
+        <Candidates event={event} catalog={catalog} choose={(k) => go('resources', k)} />
+      )}
       <small>
         关联资源中，目前异常或超限 {impacted.filter((n) => ['bad', 'warn'].includes(n.latest?.State)).length}{' '}
         项，缺少有效读数 {impacted.filter((n) => !n.latest || n.latest.State === 'unknown').length} 项。

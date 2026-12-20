@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { impactPaths } from '../src/console/discovery.js'
+import { impactPaths, rankCauses } from '../src/console/discovery.js'
 
 test('共享代理只沿匹配的上游证据传播影响，离开入口后可追溯域名', () => {
   const edges = [
@@ -16,4 +16,29 @@ test('共享代理只沿匹配的上游证据传播影响，离开入口后可�
   assert.equal(impactPaths(edges, 'site').has('worker'), false)
   assert.equal(impactPaths(edges, 'proxy', true).size, 3)
   assert.equal(impactPaths([...edges, { from: 'site', to: 'dns', evidence: 'loop' }], 'dns').has('dns'), false)
+})
+
+test('优先排查更早失效的直接依赖，排除共享代理后未匹配的服务', () => {
+  const event = { Key: 'site', Rule: 'check', Opened: 20 }
+  const catalog = {
+    resources: ['site', 'proxy', 'web', 'other'].map(key => ({
+      key, kind: key === 'site' ? 'site' : 'container', host: 'a',
+      latest: { State: key === 'proxy' ? 'ok' : 'bad', Text: '异常' },
+    })),
+    edges: [
+      { from: 'site', to: 'proxy', evidence: 'route:p/web' },
+      { from: 'proxy', to: 'web', evidence: 'route:p/web' },
+      { from: 'proxy', to: 'other', evidence: 'route:p/other' },
+    ],
+    events: [event, { Key: 'web', Rule: 'check', Opened: 10 }, { Key: 'other', Rule: 'check', Opened: 9 }],
+  }
+  const ranked = rankCauses(event, catalog)
+  assert.deepEqual(ranked.map(r => r.node.key), ['web', 'site'])
+  assert.ok(ranked[0].score > ranked[1].score)
+  assert.ok(ranked[0].reasons.includes('先于所选故障触发'))
+  catalog.events[1].Opened = 40
+  assert.equal(rankCauses(event, catalog)[0].node.key, 'site')
+  catalog.events.push({ Key: 'other', Rule: 'offline', Opened: 1 })
+  assert.equal(rankCauses(event, catalog).some(r => r.node.key === 'other'), false)
+  assert.equal(rankCauses(catalog.events[1], catalog)[0].node.key, 'other')
 })

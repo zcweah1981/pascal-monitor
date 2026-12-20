@@ -100,7 +100,7 @@ func TestPolicyAndSuppression(t *testing.T) {
 	record("proxy", "ok", 15, &cpu)
 	count("incidents", 2)
 	count("deliveries", 0)
-	count("aggregates", 4)
+	count("aggregates", 6)
 	check := func(n int64) {
 		if e := reminders(tx, now+n); e != nil {
 			t.Fatal(e)
@@ -149,6 +149,14 @@ func TestPolicyAndSuppression(t *testing.T) {
 	}
 	count("incidents WHERE rule='expiry' AND phase='resolved'", 1)
 	if e = prune(tx, now+200*86400); e != nil {
+		t.Fatal(e)
+	}
+	count("aggregates", 2)
+	o.History = nil
+	if err := sampleHistory(tx, o, input{Operation: "day", Revision: 8760, Target: "proxy"}, now+200*86400); err != nil || len(o.History) != 1 || o.History[0].CPU == nil || *o.History[0].CPU != 60 {
+		t.Fatal("daily retention", err)
+	}
+	if e = prune(tx, now+366*86400); e != nil {
 		t.Fatal(e)
 	}
 	count("aggregates", 0)
@@ -216,7 +224,7 @@ func TestRegistrationAndBots(t *testing.T) {
 		for _, path := range []string{"", "/fail"} {
 			endpoint, _ := url.JoinPath(srv.URL, path)
 			cfg := channels{WeCom: endpoint, Feishu: endpoint}
-			if e := cfg.send(context.Background(), k, "测试", 1, srv.Client()); (e != nil) != (path != "") {
+			if e := cfg.send(context.Background(), k, "测试", 1, srv.Client(), new(bool)); (e != nil) != (path != "") {
 				t.Fatal(k, e)
 			}
 		}

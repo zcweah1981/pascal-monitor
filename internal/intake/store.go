@@ -127,7 +127,15 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(workbenchSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 7:
+		if _, err = tx.Exec(stabilitySchema); err != nil {
+			return err
+		}
+		if err = seedVersions(tx); err != nil {
+			return err
+		}
+	case 8:
 	default:
 		return invalid
 	}

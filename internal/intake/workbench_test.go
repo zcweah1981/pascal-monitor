@@ -31,6 +31,12 @@ func TestProjectReplayAndLevels(t *testing.T) {
 	}
 	o := &overview{Space: "a", User: "admin"}
 	now := int64(1900000000)
+	if _, err := tx.Exec(`UPDATE resources SET node=json_object('key',key,'kind','container','name',key)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := captureVersions(tx, "a", "confirm", now); err != nil {
+		t.Fatal(err)
+	}
 	save := func(name, key string, g int64, v overrides, want error) {
 		t.Helper()
 		op := "project"

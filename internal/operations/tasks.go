@@ -9,7 +9,13 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/agent"
 )
 
+type ProcessCost struct {
+	RSS       int64
+	CPU, Span float64
+}
+
 type Health struct {
+	Process    *ProcessCost             `json:",omitempty"`
 	At         int64                    `json:",omitempty"`
 	Containers map[string]agent.Reading `json:",omitempty"`
 	Version    string

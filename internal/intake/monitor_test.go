@@ -13,6 +13,7 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -230,7 +231,7 @@ func TestLocalTransports(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 	}
 	c := channels{TelegramToken: "demo", TelegramChat: "room", From: "from@example.invalid", To: "to@example.invalid", User: "local", Password: "test"}
-	if e := c.send(ctx, "telegram", "恢复", 1, &http.Client{Transport: tr}); e != nil {
+	if e := c.send(ctx, "telegram", "恢复", 1, &http.Client{Transport: tr}, new(bool)); e != nil {
 		t.Fatal(e)
 	}
 
@@ -290,6 +291,7 @@ func TestNotificationQueue(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.Message != "Pascal Monitor · 测试通知" || msg.ID <= 0 {
 			t.Error("invalid test delivery")
 		}
+		w.Header().Set("X-Pascal-Receipt", strconv.FormatInt(msg.ID, 10))
 		w.WriteHeader(204)
 	}))
 	defer receiver.Close()
@@ -318,7 +320,7 @@ func TestNotificationQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, err := db.manage("notifications", sid, in)
-	if err != nil || len(view.Notify.Log) != 2 || view.Notify.Log[0].Status != "cancelled" || view.Notify.Log[1].Status != "sent" || view.Notify.Log[1].Attempts != 1 {
+	if err != nil || len(view.Notify.Log) != 2 || view.Notify.Log[0].Status != "cancelled" || view.Notify.Log[1].Status != "sent" || view.Notify.Log[1].Attempts != 1 || !view.Notify.Log[1].Receipt || view.Notify.Log[1].Accepted == 0 {
 		t.Fatal("delivery log", err)
 	}
 	raw, _ := json.Marshal(view)
@@ -350,7 +352,7 @@ func TestProbeAndChannels(t *testing.T) {
 	defer receiver.Close()
 	ctx := context.Background()
 	c := channels{Webhook: receiver.URL}
-	if c.send(ctx, "webhook", "告警", 9, receiver.Client()) != nil || posts != 1 {
+	if c.send(ctx, "webhook", "告警", 9, receiver.Client(), new(bool)) != nil || posts != 1 {
 		t.Fatal("webhook")
 	}
 	q := probe{kind: "http", scheme: "https", domain: strings.TrimPrefix(receiver.URL, "https://")}

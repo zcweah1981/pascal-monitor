@@ -369,11 +369,14 @@ func (db *Store) checkOffline(now int64) error {
 	if e = reminders(tx, now); e != nil {
 		return e
 	}
-	if now-db.lastPrune >= 300 {
+	pruning := now-db.lastPrune >= 300
+	if pruning {
 		if e = prune(tx, now); e != nil {
 			return e
 		}
+	}
+	if e = tx.Commit(); e == nil && pruning {
 		db.lastPrune = now
 	}
-	return tx.Commit()
+	return e
 }

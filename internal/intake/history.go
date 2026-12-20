@@ -60,7 +60,7 @@ func (a aggregate) point() point {
 	return p
 }
 func rollup(tx *sql.Tx, space, key string, p point) error {
-	for _, period := range []int64{60, 3600} {
+	for _, period := range []int64{60, 3600, 86400} {
 		at := p.At / period * period
 		var a aggregate
 		var b []byte
@@ -88,6 +88,8 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 	switch in.Operation {
 	case "minute":
 		period = 60
+	case "day":
+		period = 86400
 	case "hour":
 		period = 3600
 	case "":
@@ -97,10 +99,17 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 	switch in.Revision {
 	case 1, 24, 168:
 	case 720, 2160, 8760:
-		if period != 3600 {
+		if period != 3600 && period != 86400 {
+			return badBody
+		}
+	case 17520, 26280:
+		if period != 86400 {
 			return badBody
 		}
 	default:
+		return badBody
+	}
+	if period == 86400 && in.Revision < 24 {
 		return badBody
 	}
 	table := "samples"
@@ -114,6 +123,20 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 		filter = " AND period=3600"
 	}
 	bucket := max(int64(1), in.Revision*3600/240)
+	if period == 86400 {
+		return scanRows(tx, `SELECT payload FROM aggregates WHERE space=? AND resource=? AND period=86400 AND at>=? ORDER BY at`, func(r *sql.Rows) error {
+			var raw []byte
+			var a aggregate
+			if e := r.Scan(&raw); e != nil {
+				return e
+			}
+			if e := json.Unmarshal(raw, &a); e != nil {
+				return e
+			}
+			o.History = append(o.History, a.point())
+			return nil
+		}, o.Space, in.Target, (now/86400-in.Revision/24+1)*86400)
+	}
 	return scanRows(tx, `SELECT payload FROM (SELECT payload,at,row_number() OVER(PARTITION BY at/? ORDER BY at DESC) n FROM `+table+` WHERE space=? AND resource=? AND at>=?`+filter+`) WHERE n=1 ORDER BY at`, func(r *sql.Rows) error {
 		var b []byte
 		var p point
@@ -147,6 +170,9 @@ func prune(tx *sql.Tx, now int64) error {
 	}); e != nil {
 		return e
 	}
+	if _, e := tx.Exec("DELETE FROM agent_cost WHERE at<=?", now-86400); e != nil {
+		return e
+	}
 	for _, space := range spaces {
 		p, e := getPolicy(tx, space)
 		if e != nil {
@@ -156,7 +182,7 @@ func prune(tx *sql.Tx, now int64) error {
 			table, stamp, condition string
 			days                    int
 		}{
-			{"samples", "received", "", p.RawDays}, {"aggregates", "at", " AND period=60", p.RawDays}, {"aggregates", "at", " AND period=3600", p.HourDays}, {"incidents", "ended", " AND ended>0", p.EventDays}, {"deliveries", "created", " AND status NOT IN ('pending','sending','uncertain')", p.EventDays}} {
+			{"samples", "received", "", p.RawDays}, {"aggregates", "at", " AND period=60", p.RawDays}, {"aggregates", "at", " AND period=3600", p.HourDays}, {"aggregates", "at", " AND period=86400", p.DayDays}, {"topology_versions", "until", " AND until IS NOT NULL", p.EventDays}, {"incidents", "ended", " AND ended>0", p.EventDays}, {"deliveries", "created", " AND status NOT IN ('pending','sending','uncertain')", p.EventDays}} {
 			if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND "+q.stamp+"<?"+q.condition, space, now-int64(q.days)*86400); e != nil {
 				return e
 			}

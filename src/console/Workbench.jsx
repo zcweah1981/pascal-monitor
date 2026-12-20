@@ -3,7 +3,7 @@ import { ArrowRight } from '@phosphor-icons/react'
 import { Table, Topology } from './Discovery.jsx'
 import { describe, kinds, routes } from './discovery.js'
 import { Trend, summary, when } from './Monitor.jsx'
-import { groups, Impact } from './Center.jsx'
+import { groups, Impact, Candidates } from './Center.jsx'
 
 const tabs = ['概览', '拓扑图', '明细表', '性能', '回放']
 const rules = { offline: '设备离线', expiry: '注册到期', check: '监控检查' }
@@ -158,7 +158,7 @@ function Strategy({ board, project, list, data, request, reload }) {
 
 function Timeline({ board, list, query, jump }) {
   const names = new Map(list.map((n) => [n.key, n.name]))
-  const values = (t) => [when(t.At), t.Action, names.get(t.Key), rules[t.Rule], t.Message || '—']
+  const values = (t) => [when(t.At), t.Action, t.Name || names.get(t.Key), rules[t.Rule], t.Message || '—']
   const rows = (board.Timeline || []).filter((t) =>
     values(t).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
@@ -171,19 +171,30 @@ function Timeline({ board, list, query, jump }) {
   )
 }
 
-function Replay({ board, list, catalog, request, space, project, hours, query, openView, initial }) {
+function Replay({ board, list, request, space, project, hours, query, openView, initial }) {
   const [cursor, seek] = useState(initial?.At || board.To)
   const [selected, pick] = useState(initial?.Key || list[0]?.key)
   const [frame, set] = useState(null)
   const [failed, warn] = useState(false)
   const [play, run] = useState(false)
-  const node = list.find((n) => n.key === selected) || list[0]
-  const stamps = [...new Set([board.From, ...(board.Timeline || []).map((t) => t.At), board.To])].sort(
-    (a, b) => a - b,
-  )
+  const [version, lockVersion] = useState(initial?.Version || 0)
+  const current = frame?.cursor === cursor && frame?.version === version ? frame : null
+  const snapshot = current?.board.Topology
+  const historical = snapshot?.Nodes || []
+  const node = historical.find((n) => n.key === selected) || historical[0]
+  const versions = board.Versions || []
+  const stamps = [
+    ...new Set([
+      board.From,
+      ...versions.filter((v) => !v.Archived && v.At >= board.From).map((v) => v.At),
+      ...(board.Timeline || []).map((t) => t.At),
+      board.To,
+    ]),
+  ].sort((a, b) => a - b)
   const before = stamps.findLast((t) => t < cursor)
   const after = stamps.find((t) => t > cursor)
-  function move(t, k) {
+  function move(t, k, id = 0) {
+    lockVersion(id)
     run(false)
     seek(t)
     if (k) pick(k)
@@ -193,9 +204,9 @@ function Replay({ board, list, catalog, request, space, project, hours, query, o
     warn(false)
     const timer = setTimeout(
       () =>
-        request('workbench', { space, target: project.id, revision: hours, cursor })
+        request('workbench', { space, target: project.id, revision: hours, cursor, version })
           .then((r) => {
-            if (alive) set({ cursor, points: r.Board.Frame })
+            if (alive) set({ cursor, version, board: r.Board })
           })
           .catch(() => {
             if (alive) {
@@ -209,26 +220,29 @@ function Replay({ board, list, catalog, request, space, project, hours, query, o
       alive = false
       clearTimeout(timer)
     }
-  }, [cursor, space, project.id, hours])
+  }, [cursor, version, space, project.id, hours])
   useEffect(() => {
-    if (!play || frame?.cursor !== cursor) return
+    if (!play || !current) return
     if (cursor >= board.To) {
       run(false)
       return
     }
-    const timer = setTimeout(
-      () => seek(Math.min(cursor + Math.ceil((hours * 3600) / 120), after ?? board.To)),
-      1200,
-    )
+    const timer = setTimeout(() => {
+      lockVersion(0)
+      seek(Math.min(cursor + Math.ceil((hours * 3600) / 120), after ?? board.To))
+    }, 1200)
     return () => clearTimeout(timer)
-  }, [cursor, play, board.To, after, hours, frame])
-  const points = frame?.cursor === cursor ? frame.points : null
+  }, [cursor, play, board.To, after, hours, current])
+  const points = current?.board.Frame
+  const events = current?.board.Active || []
   const graph = {
-    candidates: list
+    candidates: historical
       .filter((n) => n.host === node?.host)
-      .map((n) => ({ ...n, instance: '', latest: points?.[n.key], registration: null })),
-    edges: catalog.edges,
+      .map((n) => ({ ...n, instance: '', latest: points?.[n.key] })),
+    edges: snapshot?.Edges || [],
   }
+  const event =
+    events.find((e) => e.Key === node?.key) || events.find((e) => graph.candidates.some((n) => n.key === e.Key))
   const model = routes(graph, '')
   const active = model.nodes.find((n) => n.key === node?.key)
   return (
@@ -236,7 +250,32 @@ function Replay({ board, list, catalog, request, space, project, hours, query, o
       <div className="event policyPage">
         <div className="between">
           <h2>{when(cursor)}</h2>
-          <ResourcePicker nodes={list} value={node?.key} choose={pick} />
+          {node && <ResourcePicker nodes={historical} value={node.key} choose={pick} />}
+        </div>
+        <div className="row scanGroups">
+          <select
+            aria-label="历史拓扑版本"
+            value={version}
+            onChange={(e) => {
+              const v = versions.find((x) => x.ID === +e.target.value)
+              move(v ? Math.max(board.From, v.At) : cursor, null, v?.ID || 0)
+            }}
+          >
+            <option value={0}>按时间匹配拓扑</option>
+            {versions.map((v) => (
+              <option key={v.ID} value={v.ID}>
+                第 {v.ID} 版 · {v.Title} · {when(v.At)}
+                {v.Archived ? ' · 已合并' : ''}
+              </option>
+            ))}
+          </select>
+          {snapshot && (
+            <small>
+              {snapshot.Title} · 第 {current.board.Version} 版 · {historical.length} 项资源 ·{' '}
+              {snapshot.Edges.length} 条关系
+            </small>
+          )}
+          {board.MoreVersions && <small>仅列出最近 200 版，可缩小时间窗口。</small>}
         </div>
         <input
           className="replayRange"
@@ -258,7 +297,7 @@ function Replay({ board, list, catalog, request, space, project, hours, query, o
           <button
             className="primary"
             onClick={() => {
-              if (!play && cursor >= board.To) seek(board.From)
+              if (!play && cursor >= board.To) move(board.From)
               run(!play)
             }}
           >
@@ -267,20 +306,24 @@ function Replay({ board, list, catalog, request, space, project, hours, query, o
           <button className="border" disabled={!after} onClick={() => move(after)}>
             下一时刻
           </button>
-          <small>当前拓扑 · 历史读数，仅使用当时已收到的原始采样。缺失或过期显示未知。</small>
+          <small>按当时确认的资源与依赖回放。仅使用当时收到的原始采样，缺失或过期显示未知。</small>
         </div>
         {(board.Timeline || [])
           .filter((t) => t.At === cursor)
           .map((t) => (
-            <button key={t.ID + t.Action} onClick={() => pick(t.Key)}>
-              {t.Action} · {list.find((n) => n.key === t.Key)?.name} {t.Message}
+            <button key={t.ID + t.Action + t.Version} onClick={() => move(t.At, t.Key, t.Version)}>
+              {t.Action} · {t.Name || list.find((n) => n.key === t.Key)?.name} {t.Message}
             </button>
           ))}
       </div>
       {failed ? (
         <p role="alert">回放读取失败，请调整时间后重试。</p>
-      ) : !points ? (
+      ) : !current ? (
         <p>读取历史采样…</p>
+      ) : !snapshot ? (
+        <p className="empty">该时刻尚无可用的历史拓扑版本。</p>
+      ) : !node ? (
+        <p className="empty">此版本没有资源。</p>
       ) : (
         active && (
           <Topology
@@ -289,14 +332,23 @@ function Replay({ board, list, catalog, request, space, project, hours, query, o
             query={query}
             node={active}
             set={pick}
-            detail={() => openView('明细表', node)}
+            detail={list.some((n) => n.key === node.key) ? () => openView('明细表', node) : null}
           >
             <small>历史采样 · {when(active.latest?.At)}</small>
             {active.latest?.Instance && <small>当时实例 · {active.latest.Instance.slice(0, 12)}</small>}
           </Topology>
         )
       )}
-      <Timeline {...{ board, list, query }} jump={(t) => move(t.At, t.Key)} />
+      {event && (
+        <section className="event impactPanel">
+          <Candidates
+            event={event}
+            catalog={{ resources: graph.candidates, edges: graph.edges, events }}
+            choose={pick}
+          />
+        </section>
+      )}
+      <Timeline {...{ board, list, query }} jump={(t) => move(t.At, t.Key, t.Version)} />
     </>
   )
 }
@@ -380,6 +432,8 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                 <option value={1}>近 1 小时</option>
                 <option value={24}>近 24 小时</option>
                 <option value={168}>近 7 天</option>
+                <option value={720}>近 30 天</option>
+                <option value={2160}>近 90 天</option>
               </select>
             </div>
           )}

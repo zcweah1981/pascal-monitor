@@ -158,3 +158,64 @@ export function impactPaths(edges, start, reverse = false) {
   }
   return paths
 }
+
+// This is an investigation order, not a probability. Only follow confirmed routes.
+export function rankCauses(event, catalog) {
+  const target = catalog.resources.find((n) => n.key === event.Key)
+  if (!target) return []
+  const internal = ['host', 'container', 'database'].includes(target.kind)
+  const paths =
+    event.Rule === 'offline' || event.Rule === 'expiry' ? new Map() : impactPaths(catalog.edges, event.Key)
+  paths.set(target.key, [target.key])
+  const active = new Map()
+  for (const e of catalog.events || []) {
+    if (e.Ended) continue
+    const old = active.get(e.Key)
+    if (!old || e.Rule === 'offline' || (old.Rule !== 'offline' && e.Opened < old.Opened)) active.set(e.Key, e)
+  }
+  const results = []
+  for (const node of catalog.resources) {
+    const e = active.get(node.key)
+    const offline = e?.Rule === 'offline' && node.host === target.host && internal
+    const path = paths.get(node.key)
+    if (!path && !offline) continue
+    const state = node.latest?.State
+    if (!e && !['warn', 'bad'].includes(state) && node !== target) continue
+    const reasons = []
+    let score = 0
+    if (offline) {
+      score += 70
+      reasons.push('同机采集中断')
+    }
+    if (state === 'bad') {
+      score += 35
+      reasons.push(node.latest.Text)
+    }
+    if (state === 'warn') {
+      score += 15
+      reasons.push(node.latest.Text)
+    }
+    if (e) {
+      score += 20
+      reasons.push('活动告警')
+      if (e.Opened < event.Opened) {
+        score += 15
+        reasons.push('先于所选故障触发')
+      }
+      if (e.Opened > event.Opened) {
+        score -= 10
+        reasons.push('晚于所选故障触发')
+      }
+    }
+    if (path?.length > 1) {
+      score += Math.min(3, path.length - 1) * 5
+      reasons.push('依赖路径 ' + (path.length - 1) + ' 跳')
+    }
+    if (!reasons.length) continue
+    results.push({ node, score, reasons, opened: e?.Opened })
+  }
+  return results.sort(
+    (a, b) =>
+      b.score - a.score || (a.opened ?? Infinity) - (b.opened ?? Infinity) || a.node.key.localeCompare(b.node.key),
+  )
+}
