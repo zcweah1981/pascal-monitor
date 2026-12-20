@@ -1,0 +1,175 @@
+package intake
+
+import (
+	"database/sql"
+	"encoding/json"
+	"math"
+)
+
+// Each bucket keeps the last observed state and counters, plus sums/counts
+// of valid gauges. Missing measurements never contribute a zero.
+type aggregate struct {
+	Last    point
+	Sum     [5]float64
+	Count   [5]int
+	Samples int
+	Worst   string
+}
+
+func (a *aggregate) add(p point) {
+	a.Last = p
+	a.Samples++
+	if a.Worst == "" || p.State == "bad" || p.State == "warn" && a.Worst != "bad" || a.Worst == "ok" {
+		a.Worst = p.State
+	}
+	for i, v := range []*float64{p.CPU, p.Memory, p.Disk} {
+		if v != nil {
+			a.Sum[i] += *v
+			a.Count[i]++
+		}
+	}
+	if p.Bytes != nil {
+		a.Sum[3] += float64(*p.Bytes)
+		a.Count[3]++
+	}
+	if p.MS != nil {
+		a.Sum[4] += float64(*p.MS)
+		a.Count[4]++
+	}
+}
+func (a aggregate) point() point {
+	p := a.Last
+	for i, d := range []**float64{&p.CPU, &p.Memory, &p.Disk} {
+		if a.Count[i] > 0 {
+			v := a.Sum[i] / float64(a.Count[i])
+			*d = &v
+		}
+	}
+	if a.Count[3] > 0 {
+		v := uint64(a.Sum[3] / float64(a.Count[3]))
+		p.Bytes = &v
+	}
+	if a.Count[4] > 0 {
+		v := int(math.Round(a.Sum[4] / float64(a.Count[4])))
+		p.MS = &v
+	}
+	if p.State != a.Worst {
+		p.State = a.Worst
+		p.Text = "时段内有异常或缺失"
+	}
+	return p
+}
+func rollup(tx *sql.Tx, space, key string, p point) error {
+	for _, period := range []int64{60, 3600} {
+		at := p.At / period * period
+		var a aggregate
+		var b []byte
+		err := tx.QueryRow("SELECT payload FROM aggregates WHERE space=? AND resource=? AND period=? AND at=?", space, key, period, at).Scan(&b)
+		if err == nil {
+			if e := json.Unmarshal(b, &a); e != nil {
+				return e
+			}
+		} else if err != sql.ErrNoRows {
+			return err
+		}
+		a.add(p)
+		b, err = json.Marshal(a)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO aggregates VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET payload=excluded.payload", space, key, period, at, b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
+	period := 0
+	switch in.Operation {
+	case "minute":
+		period = 60
+	case "hour":
+		period = 3600
+	case "":
+	default:
+		return badBody
+	}
+	switch in.Revision {
+	case 1, 24, 168:
+	case 720, 2160, 8760:
+		if period != 3600 {
+			return badBody
+		}
+	default:
+		return badBody
+	}
+	table := "samples"
+	if period != 0 {
+		table = "aggregates"
+	}
+	filter := ""
+	if period == 60 {
+		filter = " AND period=60"
+	} else if period == 3600 {
+		filter = " AND period=3600"
+	}
+	bucket := max(int64(1), in.Revision*3600/240)
+	return scanRows(tx, `SELECT payload FROM (SELECT payload,at,row_number() OVER(PARTITION BY at/? ORDER BY at DESC) n FROM `+table+` WHERE space=? AND resource=? AND at>=?`+filter+`) WHERE n=1 ORDER BY at`, func(r *sql.Rows) error {
+		var b []byte
+		var p point
+		if err := r.Scan(&b); err != nil {
+			return err
+		}
+		if period == 0 {
+			if err := json.Unmarshal(b, &p); err != nil {
+				return err
+			}
+		} else {
+			var a aggregate
+			if err := json.Unmarshal(b, &a); err != nil {
+				return err
+			}
+			p = a.point()
+		}
+		o.History = append(o.History, p)
+		return nil
+	}, bucket, o.Space, in.Target, now-in.Revision*3600)
+}
+func prune(tx *sql.Tx, now int64) error {
+	var spaces []string
+	if e := scanRows(tx, "SELECT id FROM spaces", func(r *sql.Rows) error {
+		var id string
+		if e := r.Scan(&id); e != nil {
+			return e
+		}
+		spaces = append(spaces, id)
+		return nil
+	}); e != nil {
+		return e
+	}
+	for _, space := range spaces {
+		p, e := getPolicy(tx, space)
+		if e != nil {
+			return e
+		}
+		for _, q := range []struct {
+			table, stamp, condition string
+			days                    int
+		}{
+			{"samples", "received", "", p.RawDays}, {"aggregates", "at", " AND period=60", p.RawDays}, {"aggregates", "at", " AND period=3600", p.HourDays}, {"incidents", "ended", " AND ended>0", p.EventDays}, {"deliveries", "created", " AND status NOT IN ('pending','sending','uncertain')", p.EventDays}} {
+			if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND "+q.stamp+"<?"+q.condition, space, now-int64(q.days)*86400); e != nil {
+				return e
+			}
+			if q.table == "samples" || q.table == "aggregates" {
+				cols := "resource,at"
+				if q.table == "aggregates" {
+					cols = "resource,period,at"
+				}
+				if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND ("+cols+") IN (SELECT "+cols+" FROM "+q.table+" WHERE space=?"+q.condition+" ORDER BY "+q.stamp+" DESC LIMIT -1 OFFSET ?)", space, space, p.MaxRows); e != nil {
+					return e
+				}
+			}
+		}
+	}
+	return nil
+}

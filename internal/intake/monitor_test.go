@@ -263,7 +263,7 @@ func TestLocalTransports(t *testing.T) {
 		done <- e == nil && strings.Contains(string(b), "恢复")
 		s.PrintfLine("250 ok")
 	}()
-	if e := c.email(ctx, "恢复", pool); e != nil || !<-done {
+	if e := c.email(ctx, "恢复", pool, false); e != nil || !<-done {
 		t.Fatal("smtp", e)
 	}
 }

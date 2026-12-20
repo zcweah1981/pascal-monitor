@@ -1,0 +1,355 @@
+import React, { useState, useEffect } from 'react'
+
+const groups = [
+  [
+    '采集与探测',
+    [
+      ['Interval', '主机与容器 · 秒'],
+      ['Website', '网站 · 秒', 60, 3600],
+      ['DNS', 'DNS · 秒', 300, 86400],
+    ],
+  ],
+  [
+    '触发阈值',
+    [
+      ['CPU', 'CPU · %', 1, 100],
+      ['Memory', '内存 · %', 1, 100],
+      ['Disk', '根分区 · %', 1, 100],
+      ['Latency', '响应时间 · ms（0 关闭）', 0, 60000],
+      ['TLS', '证书提前提醒 · 天', 1, 180],
+      ['Domain', '域名提前提醒 · 天', 1, 365],
+    ],
+  ],
+  [
+    '告警降噪',
+    [
+      ['Failures', '连续失败 · 次', 1, 10],
+      ['Pressure', '连续超限或缺失 · 次', 1, 10],
+      ['Recoveries', '连续正常后恢复 · 次', 1, 10],
+      ['Repeat', '未确认提醒 · 分钟（0 关闭）', 0, 1440],
+    ],
+  ],
+  [
+    '历史数据',
+    [
+      ['RawDays', '原始和分钟数据 · 天', 1, 30],
+      ['HourDays', '小时汇总 · 天', 1, 365],
+      ['EventDays', '事件与投递记录 · 天', 7, 730],
+      ['MaxRows', '每种采样精度的条数上限', 10000, 10000000],
+    ],
+  ],
+]
+const local = (t) =>
+  t ? new Date(t * 1000 - new Date(t * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
+export function Policy({ request, data, Modal }) {
+  const [saved, set] = useState(null),
+    [p, edit] = useState(null),
+    [msg, say] = useState(''),
+    [busy, wait] = useState(false),
+    [confirm, ask] = useState(false)
+  const space = data.Space
+  const load = (o) => {
+    set(o)
+    edit(o.Policy)
+  }
+  useEffect(() => {
+    request('policy', { space })
+      .then(load)
+      .catch((e) => say(e.message))
+  }, [space])
+  if (!p) return <p>{msg || '正在读取策略…'}</p>
+  const update = (name, value) => {
+    edit({ ...p, [name]: value })
+    say('')
+  }
+  const save = async (approved) => {
+    if (p.HourDays < p.RawDays) return say('小时汇总的保留天数不能少于原始数据。')
+    if ((p.Start || p.End) && (!p.Start || p.Start >= p.End || p.End - p.Start > 31 * 86400))
+      return say('请设置完整的维护窗口，结束时间应晚于开始时间，最长 31 天。')
+    if (!approved && groups[3][1].some(([k]) => p[k] < saved.Policy[k])) {
+      ask(true)
+      return
+    }
+    ask(false)
+    wait(true)
+    try {
+      load(await request('save-policy', { space, policy: p, name: approved ? 'confirm-retention' : '' }))
+      say('策略已保存。Agent 下次上报时接收新间隔。')
+    } catch (e) {
+      say(e.status === 400 ? '请检查策略的范围和时间。' : e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  const u = saved.Usage
+  return (
+    <form
+      className="policyPage"
+      onSubmit={(e) => {
+        e.preventDefault()
+        save(false)
+      }}
+    >
+      <section className="briefing">
+        <div>
+          <small>当前工作空间 · 已纳入监控的资源</small>
+          <h2>默认监控策略</h2>
+          <p>心跳独立运行，90 秒未收到心跳触发离线。阈值和恢复次数从后续采样开始判断。</p>
+        </div>
+        <div className="row">
+          <button
+            type="button"
+            onClick={() => {
+              edit(saved.Policy)
+              say('')
+            }}
+          >
+            撤销修改
+          </button>
+          <button className="primary" disabled={busy}>
+            保存策略
+          </button>
+        </div>
+      </section>
+      {msg && <p role="status">{msg}</p>}
+      <div className="split policyGrid">
+        {groups.map(([title, items], i) => (
+          <section key={title}>
+            <h2>{title}</h2>
+            <div className="fields policyFields">
+              {items.map(([k, label, min, max]) => (
+                <label key={k}>
+                  {label}
+                  {k === 'Interval' ? (
+                    <select name={k} value={p[k]} onChange={(e) => update(k, +e.target.value)}>
+                      {[15, 30, 60, 120, 300].map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="number"
+                      required
+                      name={k}
+                      min={min}
+                      max={max}
+                      value={p[k]}
+                      onChange={(e) => update(k, e.target.value === '' ? '' : +e.target.value)}
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+            {i === 0 && (
+              <>
+                <p>域名注册与独立证书每天检查一次。注册局暂时没有结果时，1 小时后重试。</p>
+                <small>主机与容器 15–300 秒 · 网站 60–3600 秒 · DNS 300–86400 秒</small>
+              </>
+            )}
+            {i === 1 && <small>CPU 按单核计算。网站检查包含 HTTPS 证书有效期，域名提醒独立使用注册局数据。</small>}
+            {i === 2 && (
+              <>
+                <label className="row">
+                  <input type="checkbox" checked={p.Merge} onChange={(e) => update('Merge', e.target.checked)} />
+                  合并依赖链上同时发生的故障通知
+                </label>
+                <div className="between">
+                  <h3>维护窗口</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      edit({ ...p, Start: 0, End: 0 })
+                      say('')
+                    }}
+                  >
+                    清除窗口
+                  </button>
+                </div>
+                <div className="fields policyFields">
+                  {[
+                    ['Start', '开始时间'],
+                    ['End', '结束时间'],
+                  ].map(([k, label]) => (
+                    <label key={k}>
+                      {label}
+                      <input
+                        type="datetime-local"
+                        name={k}
+                        value={local(p[k])}
+                        onChange={(e) => update(k, e.target.value ? Date.parse(e.target.value) / 1000 : 0)}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <small>按本地时区设置。维护期继续记录事件，暂停对外通知。窗口结束后补报仍未确认的活动故障。</small>
+              </>
+            )}
+            {i === 3 && (
+              <>
+                <small>达到期限或条数上限后，从最早记录开始清理。活动事件保留。</small>
+                <div className="trendValues">
+                  {[
+                    ['Raw', '原始样本'],
+                    ['Minutes', '分钟汇总'],
+                    ['Hours', '小时汇总'],
+                    ['Events', '事件'],
+                  ].map(([k, label]) => (
+                    <b key={k}>
+                      {label} · {u[k].toLocaleString()}
+                    </b>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        ))}
+      </div>
+      {confirm && (
+        <Modal close={() => ask(false)}>
+          <h2>缩短历史保留范围？</h2>
+          <p>超出新期限或容量的历史记录将在清理时永久删除。</p>
+          <div className="row">
+            <button type="button" onClick={() => ask(false)}>
+              取消
+            </button>
+            <button type="button" className="primary" onClick={() => save(true)}>
+              确认缩短并保存
+            </button>
+          </div>
+        </Modal>
+      )}
+    </form>
+  )
+}
+const config = {
+  webhook: [['Webhook', 'HTTPS 接收地址']],
+  email: [
+    ['SMTP', 'SMTP 主机和端口', 'smtp.example.com:465'],
+    ['User', '登录账号'],
+    ['Password', '授权码或密码'],
+    ['From', '发件邮箱'],
+    ['To', '收件邮箱'],
+  ],
+  telegram: [
+    ['TelegramToken', '机器人令牌'],
+    ['TelegramChat', '会话 ID'],
+  ],
+  wecom: [['WeCom', '企业微信群机器人 Webhook']],
+  feishu: [['Feishu', '飞书自定义机器人 Webhook']],
+}
+export function Destination({ channel, title, close, Modal, act, custom }) {
+  const [error, say] = useState(''),
+    [busy, wait] = useState(false)
+  const submit = async (op, destination) => {
+    wait(true)
+    try {
+      await act(op, channel, '', destination)
+      close()
+    } catch (e) {
+      say(e.status === 400 ? '请检查地址、令牌或邮箱格式。' : e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <Modal close={close}>
+      <form
+        className="fields"
+        autoComplete="off"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit('save-destination', Object.fromEntries(new FormData(e.currentTarget)))
+        }}
+      >
+        <h2>配置{title}</h2>
+        <small>保存后将替换当前配置并停用订阅，建议先试发再启用。凭据只写入，不回显。</small>
+        {config[channel].map(([k, label, hint]) => (
+          <label key={k}>
+            {label}
+            <input
+              name={k}
+              type={['Password', 'TelegramToken', 'Webhook', 'WeCom', 'Feishu'].includes(k) ? 'password' : 'text'}
+              autoComplete="new-password"
+              required
+              maxLength={1024}
+              placeholder={hint}
+            />
+          </label>
+        ))}
+        <small>
+          {channel === 'email' ? '使用隐式 TLS，端口 465。' : '仅支持公网 HTTPS。机器人请使用无需签名校验的地址。'}
+        </small>
+        {error && <span role="alert">{error}</span>}
+        <div className="row">
+          {custom && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (window.confirm('移除当前渠道配置并取消待发通知？')) submit('remove-destination')
+              }}
+            >
+              移除配置
+            </button>
+          )}
+          <button className="primary" disabled={busy}>
+            保存渠道
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+export function Impact({ event, catalog, go }) {
+  const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
+  const edges = catalog.edges || []
+  function walk(from, to) {
+    const seen = new Set([event.Key])
+    for (const k of seen) for (const e of edges) if (e[from] === k) seen.add(e[to])
+    seen.delete(event.Key)
+    return [...seen].map((k) => nodes.get(k)).filter(Boolean)
+  }
+  const target = nodes.get(event.Key)
+  const active = catalog.events.filter((e) => !e.Ended && e.Cluster === event.Cluster)
+  const roots = walk('from', 'to').filter((n) => ['warn', 'bad'].includes(n.latest?.State))
+  const impacted =
+    event.Rule === 'offline' || target?.kind === 'host'
+      ? catalog.resources.filter((n) => n.host === target?.host && n.key !== event.Key)
+      : walk('to', 'from')
+  const projects = [...new Set([target, ...impacted].flatMap((n) => n?.projects || []))]
+  return (
+    <section className="event impactPanel">
+      <div className="between">
+        <h2>故障影响分析</h2>
+        <button className="border" onClick={() => go('projects', event.Key)}>
+          定位拓扑
+        </button>
+      </div>
+      <p>
+        可能影响 {projects.length} 个项目 · {projects.join('、') || '未归属'}
+        {active.length > 1 ? ' · 已合并 ' + active.length + ' 条关联告警' : ''}
+      </p>
+      <small>
+        {event.Rule === 'offline'
+          ? '设备离线仅表示内部读数中断，公网结果独立判断。'
+          : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
+      </small>
+      <div className="row">
+        <b>优先排查</b>
+        {(roots.length ? roots : [target]).filter(Boolean).map((n) => (
+          <button key={n.key} onClick={() => go('resources', n.key)}>
+            {n.name}
+          </button>
+        ))}
+      </div>
+      <div className="row">
+        <b>关联资源 · {impacted.length}</b>
+        {impacted.map((n) => (
+          <button key={n.key} onClick={() => go('resources', n.key)}>
+            {n.name} · {n.latest?.Text || '无读数'}
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}

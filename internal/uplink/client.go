@@ -136,10 +136,13 @@ func FromCredential(b []byte) (*Client, error) {
 
 func (c *Client) Host() string { return c.id.Host }
 
-func (c *Client) Health(ctx context.Context, data any) ([]string, error) {
-	var reply struct{ Watch []string }
+func (c *Client) Health(ctx context.Context, data any) ([]string, int, error) {
+	var reply struct {
+		Watch    []string
+		Interval int
+	}
 	err := c.post(ctx, "health", data, &reply)
-	return reply.Watch, err
+	return reply.Watch, reply.Interval, err
 }
 
 func (c *Client) Tasks(ctx context.Context, data, response any) error {

@@ -25,6 +25,7 @@ END;
 PRAGMA user_version=4;`
 
 type deviceDetail struct {
+	Interval                int
 	Seen, Polled, Heartbeat int64
 	Health                  *operations.Health
 	Choices                 []operations.Choice
@@ -44,6 +45,11 @@ func expireJobs(tx *sql.Tx, space, host string, now int64) error {
 func (o *overview) taskAction(tx *sql.Tx, op string, in input, now int64) error {
 	d := new(deviceDetail)
 	o.Detail = d
+	pol, e := getPolicy(tx, o.Space)
+	if e != nil {
+		return e
+	}
+	d.Interval = pol.Interval
 	var key, health, choices []byte
 	err := tx.QueryRow(`SELECT d.credential,coalesce(d.heartbeat,0),coalesce(t.seen,0),t.health,coalesce(t.polled,0),t.choices FROM devices d LEFT JOIN telemetry t ON d.workspace=t.space AND d.host=t.host AND d.credential=t.identity WHERE d.workspace=? AND d.host=?`, o.Space, in.Host).Scan(&key, &d.Heartbeat, &d.Seen, &health, &d.Polled, &choices)
 	if err == sql.ErrNoRows {
@@ -176,7 +182,11 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "Watch": watch}, tx.Commit()
+		pol, e := getPolicy(tx, space)
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"ok": true, "Watch": watch, "Interval": pol.Interval}, tx.Commit()
 	}
 	if err = expireJobs(tx, space, host, now); err != nil {
 		return nil, err

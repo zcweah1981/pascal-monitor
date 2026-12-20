@@ -191,7 +191,7 @@ refactor: extract report summary formatter
 
 - React 19、JSX、Vite 和 npm 构成交互原型。原型中的扫描、账号、订阅、事件与通知均为演示。静态 Worker 只做资源托管与路由回退。
 - Go 使用根目录单模块，发现预览只读标准输入、写标准输出，不访问主机或网络。前端与 Go 预览独立运行。仅原型使用预生成的脱敏预览，正式代码不得导入原型或测试样本。
-- [Linux Agent](docs/linux-agent.md) 由 `cmd/pascal-agent/` 和 `internal/agent/` 实现单次本地只读采样与发现，未经授权不开启容器或代理模块。[接入服务](docs/intake.md) 位于 `cmd/pascal-server/` 和 `internal/intake/`，SQLite 驱动仅供服务端与测试使用。设备主动连接在 `internal/uplink/`，不导入维护模块。[快捷安装脚本](internal/intake/installer.sh) 使用动态低权限身份，按需启动的读取助手只接受安装时指定的范围。系统服务预检与常驻读取需保持相同的权限与临时目录隔离。`internal/intake/catalog.go` 负责初始化预览、事务入库和正式项目、资源及检查计划查询。开发测试使用隔离实例和独立数据库，功能开发完成后从登录开始按用户流程验收。[监控与告警](docs/monitoring.md) 由 `monitor.go` 存储采样和事件，`probes.go` 负责公网检查，`delivery.go` 负责通知。正式简报和拓扑共用工作空间目录和历史 API。Cloud PostgreSQL、异地探针和只读 MCP 待实现。
+- [Linux Agent](docs/linux-agent.md) 由 `cmd/pascal-agent/` 和 `internal/agent/` 实现单次本地只读采样与发现，未经授权不开启容器或代理模块。[接入服务](docs/intake.md) 位于 `cmd/pascal-server/` 和 `internal/intake/`，SQLite 驱动仅供服务端与测试使用。设备主动连接在 `internal/uplink/`，不导入维护模块。[快捷安装脚本](internal/intake/installer.sh) 使用动态低权限身份，按需启动的读取助手只接受安装时指定的范围。系统服务预检与常驻读取需保持相同的权限与临时目录隔离。`internal/intake/catalog.go` 负责初始化预览、事务入库和正式项目、资源及检查计划查询。开发测试使用隔离实例和独立数据库，功能开发完成后从登录开始按用户流程验收。[监控与告警](docs/monitoring.md) 由 `monitor.go` 存储采样和事件，`probes.go` 负责公网检查，`policy.go` 和 `noise.go` 管理空间策略与降噪，`history.go` 负责汇总与清理，`rdap.go` 查询注册到期，`delivery.go` 与 `destinations.go` 负责通知。正式简报和拓扑共用工作空间目录和历史 API。Cloud PostgreSQL、异地探针和只读 MCP 待实现。
 
 ### 3. 目录与代码放置
 
@@ -205,7 +205,7 @@ refactor: extract report summary formatter
 
 - [本机维护](docs/operations.md) 由显式的 `pascal-agent ops` 或单独启用的[受控维护服务](docs/tasks.md)进入，代码在 `internal/operations/`。发现结果不能授权操作。变更限本机策略中的具体对象，先预览、确认、记录审计，再执行和复核。禁止任意命令、自动重试和给采集账户追加 Docker 控制权限。真实写操作另行取得目标与范围授权。任务按设备与空间隔离，主机预览、用户确认后才能执行。断线只补传结果，不重发操作。
 - 采集范围逐模块授权，主机本地按白名单提取。不得传输原始环境变量、完整命令、日志正文、口令和私钥。只读挂载 Docker Socket 不能保证操作只读。
-- 允许按任务需要读取仓库根目录已忽略的 `.deploy.env`。按完整前缀分别解析 `SERVERHOST-TEST` 测试配置与 `BYTESIGN-DEPLOY` 部署配置，不能混用、整文件执行或把文件打进产物。只在内存使用所需字段，私钥路径交给 SSH 客户端。不得回显、复制到文档或日志、提交或外传凭据。Agent 本身不得加载该文件。
+- 允许按任务需要读取仓库根目录已忽略的 `.deploy.env`。按完整前缀分别解析 `SERVERHOST-TEST` 测试配置与 `BYTESIGN-DEPLOY` 部署配置，不能混用、整文件执行或把文件打进产物。只在内存使用所需字段，私钥路径交给 SSH 客户端。不得回显、复制到文档或日志、提交或外传凭据。Agent 本身不得加载该文件。控制台渠道凭据仅写入服务端，禁止回显或记录明文。`channels.key` 与数据库必须配套保护和恢复。
 - 配置可读不代表授权部署。按用户确认的目标和范围执行，测试不操作部署机、DNS 或生产服务。保留 SSH 主机密钥校验，使用普通身份运行采集器。
 - [发现协议](docs/discovery.md) 中的主机身份、Compose 项目、服务和槽位共同标识逻辑服务。容器替换只更新实例。路由需要网络和上游证据，名称相似不能自动归类。禁止用权限不足推断资源已消失。
 - 设备配对码只经安全管道传递，设备文件与数据库置于独立私有目录。工作空间从设备身份解析，所有资源、关系及幂等操作按空间隔离。配对码短期一次性，过期快照需重新比对。区分内部运行状态、外部可用性和首次采样前的待验证状态。

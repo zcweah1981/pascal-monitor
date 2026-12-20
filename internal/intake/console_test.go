@@ -198,7 +198,7 @@ func TestUpgradeAndConsole(t *testing.T) {
 	c := do(&viewer, "catalog", in, 200).Catalog
 	query := input{Space: a, Target: c.Resources[0].Key, Revision: 24}
 	do(&viewer, "history", query, 200)
-	for _, op := range []string{"ack", "protocol", "notifications", "channel", "test-channel"} {
+	for _, op := range []string{"ack", "policy", "save-policy", "mute", "save-destination", "remove-destination", "protocol", "notifications", "channel", "test-channel"} {
 		do(&viewer, op, query, 403)
 	}
 	query.Revision = 30

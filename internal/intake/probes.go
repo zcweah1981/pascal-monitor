@@ -99,10 +99,7 @@ func webCheck(ctx context.Context, q probe, client *http.Client, at int64) point
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
 		days := int(time.Until(resp.TLS.PeerCertificates[0].NotAfter).Hours() / 24)
 		p.Days = &days
-		if days < 14 {
-			p.Text = fmt.Sprintf("证书剩余 %d 天", days)
-			return p
-		}
+
 	}
 	if q.kind == "tls" && p.Days != nil {
 		p.Text = fmt.Sprintf("剩余 %d 天", *p.Days)
@@ -174,6 +171,9 @@ func (db *Store) runProbes(ctx context.Context) error {
 
 // Only the serving process runs monitors. Bootstrap and other CLI calls never probe.
 func (db *Store) StartMonitoring(dir string) (func(), error) {
+	if err := db.loadKey(dir); err != nil {
+		return nil, err
+	}
 	if err := db.loadChannels(dir); err != nil {
 		return nil, err
 	}
@@ -185,6 +185,7 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 	for _, work := range []func(){
 		func() { db.checkOffline(db.now().Unix()) },
 		func() { db.runProbes(ctx) },
+		func() { db.registerDomains(ctx) },
 		func() { db.deliver(ctx) },
 	} {
 		wg.Add(1)

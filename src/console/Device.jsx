@@ -179,7 +179,7 @@ export function Device({ host, space, request, date }) {
     h = d.Health,
     latest = version[h?.Arch],
     online = d.Heartbeat && Date.now() / 1000 - d.Heartbeat < 90
-  const fresh = online && Date.now() / 1000 - d.Seen < 90
+  const fresh = online && Date.now() / 1000 - d.Seen < Math.max(90, d.Interval * 2)
   const history = d.History || [],
     current = history.find((t) => active.includes(t.Status)),
     focus = current || history[0]
@@ -253,7 +253,9 @@ export function Device({ host, space, request, date }) {
               {latest}
             </details>
           )}
-          <small>最后心跳 {date(d.Heartbeat)}　指标约每 30 秒更新</small>
+          <small>
+            最后心跳 {date(d.Heartbeat)}　指标约每 {d.Interval} 秒更新
+          </small>
           <Trend resource={{ key: host + '/host' }} request={request} space={space} />
           {edit && <small>未授权远程升级时，可在「管理 Agent」获取主机升级命令。</small>}
         </>

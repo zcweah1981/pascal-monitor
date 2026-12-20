@@ -22,6 +22,8 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Policy                  *policy           `json:",omitempty"`
+	Usage                   *usage            `json:",omitempty"`
 	History                 []point           `json:",omitempty"`
 	Notify                  *notificationView `json:",omitempty"`
 	Detail                  *deviceDetail     `json:",omitempty"`
@@ -158,7 +160,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		}
 		return o, err
 	}
-	if in.Space != "" && (op == "history" || op == "ack" || op == "protocol" || op == "notifications" || op == "channel" || op == "test-channel") {
+	if in.Space != "" && (op == "policy" || op == "save-policy" || op == "save-destination" || op == "remove-destination" || op == "mute" || op == "history" || op == "ack" || op == "protocol" || op == "notifications" || op == "channel" || op == "test-channel") {
 		if op != "history" && o.Role == "viewer" {
 			return o, invalid
 		}

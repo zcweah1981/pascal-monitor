@@ -1,8 +1,9 @@
+import { Destination, Impact } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
 
 const phase = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
-const channels = { email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
+const channels = { wecom: '企业微信', feishu: '飞书', email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
 const delivery = {
   pending: '等待投递',
   sending: '投递中',
@@ -91,14 +92,15 @@ function Spark({ points, metric, small }) {
   )
 }
 export function Trend({ resource, space, request }) {
-  const [period, range] = useState(1),
+  const [resolution, precision] = useState(''),
+    [period, range] = useState(1),
     [metric, choose] = useState(''),
     [rows, set] = useState(null),
     [failed, warn] = useState(false)
   useEffect(() => {
     let alive = true
     const load = () =>
-      request('history', { space, target: resource.key, revision: period })
+      request('history', { space, target: resource.key, revision: period, operation: resolution })
         .then((r) => {
           if (alive) {
             set(r.History || [])
@@ -115,21 +117,50 @@ export function Trend({ resource, space, request }) {
       alive = false
       clearInterval(timer)
     }
-  }, [period, resource.key, space])
-  const latest = resource.latest || rows?.at(-1)
+  }, [period, resolution, resource.key, space])
+  const latest = resource.latest || (!resolution && rows?.at(-1))
   const available = Object.keys(fields).filter((k) => k === 'State' || rows?.some((p) => value(p, k) != null))
   const selected = available.includes(metric) ? metric : available[0]
   const series = rows?.filter((p) => value(p, selected) != null) || []
   return (
     <section className="trendPanel">
+      {resource.kind === 'domain' && (
+        <div>
+          <b>域名注册到期</b>
+          <small className={'signal-' + resource.registration?.State}>
+            {resource.registration?.Text || '等待查询'} · {resource.registration?.Domain || resource.name}
+          </small>
+          {!!resource.registration?.Expires && <small>到期 {when(resource.registration.Expires)}</small>}
+        </div>
+      )}
       <div className="between">
         <b>历史趋势</b>
         <select aria-label="时间范围" value={period} onChange={(e) => range(+e.target.value)}>
           <option value={1}>近 1 小时</option>
           <option value={24}>近 24 小时</option>
           <option value={168}>近 7 天</option>
+          {resolution === 'hour' && (
+            <>
+              <option value={720}>近 30 天</option>
+              <option value={2160}>近 90 天</option>
+              <option value={8760}>近一年</option>
+            </>
+          )}
         </select>
       </div>
+      <select
+        aria-label="数据精度"
+        value={resolution}
+        onChange={(e) => {
+          precision(e.target.value)
+          if (period > 168) range(168)
+        }}
+      >
+        <option value="">原始采样</option>
+        <option value="minute">分钟汇总</option>
+        <option value="hour">小时汇总</option>
+      </select>
+      {resolution && <small>汇总显示区间均值，累计值取末次读数。图表按时间抽样展示。</small>}
       {failed ? (
         <small role="alert">读取趋势失败</small>
       ) : !rows ? (
@@ -154,7 +185,7 @@ export function Trend({ resource, space, request }) {
           ) : (
             series.length > 0 && (
               <small>
-                峰值 {fixed(Math.max(...series.map((p) => value(p, selected))))} {fields[selected][1]}
+                图中最高值 {fixed(Math.max(...series.map((p) => value(p, selected))))} {fields[selected][1]}
               </small>
             )
           )}
@@ -212,10 +243,10 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
   const event = list.find((e) => e.ID === chosen) || list[0]
   const item = index.get(event?.Key)
   const edit = data.Role !== 'viewer'
-  async function ack() {
+  async function ack(op = 'ack', revision = 0) {
     wait(true)
     try {
-      await request('ack', { space: data.Space, target: event.ID })
+      await request(op, { space: data.Space, target: event.ID, revision })
       reload()
       warn('')
     } catch (e) {
@@ -239,11 +270,21 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
               <p>
                 {item?.projects.join('、')} · {item?.host} {event.Actor && ' · 已由 ' + event.Actor + ' 确认'}
               </p>
+              {event.Muted > time && !event.Ended && <small>同组通知静默至 {when(event.Muted)}</small>}
               {error && <span role="alert">{error}</span>}
             </div>
             <div className="row">
+              {edit && !event.Ended && (
+                <button
+                  className="border"
+                  disabled={busy}
+                  onClick={() => ack('mute', event.Muted > time ? 0 : 60)}
+                >
+                  {event.Muted > time ? '取消静默' : '静默 1 小时'}
+                </button>
+              )}
               {edit && event.Phase === 'open' && (
-                <button className="primary" disabled={busy} onClick={ack}>
+                <button className="primary" disabled={busy} onClick={() => ack()}>
                   确认告警
                 </button>
               )}
@@ -253,6 +294,7 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
             </div>
           </section>
         )}
+        {event && <Impact event={event} catalog={catalog} go={go} />}
         <Table
           items={list}
           columns={['事件', '状态', '资源', '项目', '首次发生', '结束或持续时间']}
@@ -375,7 +417,9 @@ function ProjectTrend({ nodes, space, request }) {
   )
 }
 
-export function Notifications({ data, request, Table, query }) {
+export function Notifications({ data, request, Table, query, Modal }) {
+  const [channel, open] = useState(''),
+    [message, info] = useState('')
   const [view, set] = useState(null),
     [error, warn] = useState(''),
     [busy, wait] = useState(false)
@@ -386,13 +430,15 @@ export function Notifications({ data, request, Table, query }) {
   useEffect(() => {
     load()
   }, [data])
-  async function act(op, k, name) {
+  async function act(op, k, name, destination) {
     wait(true)
     warn('')
     try {
-      await request(op, { space: data.Space, target: k, name })
+      await request(op, { space: data.Space, target: k, name, destination })
+      info(op === 'test-channel' ? '已加入试发队列，请查看投递记录。' : '渠道设置已更新')
       await load()
     } catch (e) {
+      if (op.endsWith('destination')) throw e
       warn(e.message)
     } finally {
       wait(false)
@@ -401,23 +447,38 @@ export function Notifications({ data, request, Table, query }) {
   const values = (r) => [r.Body, delivery[r.Status], channels[r.Channel], when(r.Created), r.Attempts]
   return (
     <div className="scanPage">
-      <p>站内事件自动记录。外部渠道需由部署管理员为当前空间配置，开启后推送首次告警和恢复通知。</p>
+      <p>站内事件自动记录。为当前空间配置渠道，试发成功后启用告警和恢复通知。</p>
+      {message && <p role="status">{message}</p>}
+      {channel && (
+        <Destination
+          channel={channel}
+          title={channels[channel]}
+          Modal={Modal}
+          close={() => open('')}
+          act={act}
+          custom={view.Custom?.includes(channel)}
+        />
+      )}
       {error && <span role="alert">{error}</span>}
       {view &&
         Object.entries(channels).map(([k, title]) => {
           const ready = view.Available?.includes(k),
             on = view.Enabled?.includes(k)
           return (
-            <div key={k} className="between item">
-              <strong>{title}</strong>
+            <div key={k} className="between item channelRow">
+              <strong>
+                {title}
+                <small>{ready ? (on ? '已启用' : '未启用') : '未配置'}</small>
+              </strong>
               <div className="row">
+                <button className="border" onClick={() => open(k)}>
+                  配置{title}
+                </button>
                 {ready ? (
                   <button className="border" disabled={busy} onClick={() => act('test-channel', k, '')}>
                     试发
                   </button>
-                ) : (
-                  <small>未配置</small>
-                )}
+                ) : null}
                 {(ready || on) && (
                   <button className="primary" disabled={busy} onClick={() => act('channel', k, on ? 'off' : 'on')}>
                     {on ? '停用' : '启用'}

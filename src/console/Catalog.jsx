@@ -1,3 +1,4 @@
+import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
 import { kinds, describe, evidence, routes, projectNames } from './discovery.js'
@@ -12,7 +13,7 @@ function schedule(checks) {
         (c) =>
           (kinds[c.kind] || { expiry: '到期时间' }[c.kind] || c.kind.toUpperCase()) +
           ' · ' +
-          (c.seconds === 86400 ? '每天' : c.seconds < 60 ? c.seconds + ' 秒' : c.seconds / 60 + ' 分钟'),
+          (c.seconds === 86400 ? '每天' : c.seconds % 60 !== 0 ? c.seconds + ' 秒' : c.seconds / 60 + ' 分钟'),
       )
       .join('、') || '—'
   )
@@ -475,7 +476,7 @@ export function CatalogPage(props) {
   const [error, warn] = useState(false)
   const [tick, refresh] = useState(0)
   useEffect(() => {
-    if ((page === 'discovery' && !scan) || page === 'notifications') return
+    if ((page === 'discovery' && !scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
     request('catalog', { space: data.Space })
       .then((r) => {
@@ -491,6 +492,7 @@ export function CatalogPage(props) {
       canceled = true
     }
   }, [data, scan, tick, page])
+  if (page === 'policy') return data.Role === 'viewer' ? null : <Policy {...props} />
   if (page === 'notifications') return data.Role === 'viewer' ? null : <Notifications {...props} Table={Table} />
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))
     return <Discovery {...props} initialize={data.Role === 'viewer' ? null : start} />

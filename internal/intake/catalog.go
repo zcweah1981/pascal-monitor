@@ -47,8 +47,9 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
-	Latest   *point `json:"latest,omitempty"`
-	Protocol string `json:"protocol,omitempty"`
+	Registration *registration `json:"registration,omitempty"`
+	Latest       *point        `json:"latest,omitempty"`
+	Protocol     string        `json:"protocol,omitempty"`
 	discovery.Candidate
 	Host     string  `json:"host"`
 	Revision int64   `json:"revision"`
@@ -285,6 +286,15 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		o.Plan, err = prepare(scan, c, in.Choices, now)
 		if err != nil {
 			return err
+		}
+		pol, err := getPolicy(tx, o.Space)
+		if err != nil {
+			return err
+		}
+		for _, row := range o.Plan.Rows {
+			for i, r := range row.Checks {
+				row.Checks[i].Seconds = pol.seconds(r.Kind)
+			}
 		}
 		body, err := json.Marshal(o.Plan)
 		if err != nil {

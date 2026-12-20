@@ -1,0 +1,224 @@
+package intake
+
+import (
+	"bytes"
+	"context"
+
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"testing"
+)
+
+func TestPolicyAndSuppression(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	db, e := Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if e = db.loadKey(dir); e != nil {
+		t.Fatal(e)
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	exec := func(s string, args ...any) {
+		t.Helper()
+		if _, e := tx.Exec(s, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	exec(`INSERT INTO spaces VALUES('a','QA',0);INSERT INTO accounts VALUES('admin','',x'00',NULL,0);
+ INSERT INTO devices VALUES('a','dev',NULL,1,1);
+ INSERT INTO scans VALUES('a','dev',1,1,1,x'00',x'00');
+ INSERT INTO resources VALUES('a','web','dev',1,x'00'),('a','proxy','dev',1,x'00');
+ INSERT INTO dependencies VALUES('a','web','proxy','proof');
+ INSERT INTO checks VALUES('a','proxy','container',30,0),('a','web','container',30,0);`)
+	o := &overview{Space: "a", User: "admin"}
+	p := defaults()
+	now := int64(1900000000)
+	p.Start = now - 1
+	p.End = now + 120
+	p.Repeat = 1
+	p.Interval = 15
+	p.Failures = 2
+	p.Recoveries = 2
+	p.Pressure = 1
+	p.MaxRows = 10000
+	p.CPU = 50
+	if e := db.policyAction(tx, o, "save-policy", input{Policy: &p, Name: "confirm-retention"}, now); e != nil {
+		t.Fatal(e)
+	}
+	bad := p
+	bad.RawDays = 1
+	if e := db.policyAction(tx, o, "save-policy", input{Policy: &bad}, now); e != conflict {
+		t.Fatal("retention approval")
+	}
+	bad = p
+	bad.Failures = 0
+	if e := db.policyAction(tx, o, "save-policy", input{Policy: &bad}, now); e != badBody {
+		t.Fatal("invalid policy")
+	}
+	in := input{Target: "webhook", Destination: &channels{Webhook: "https://notify.example.org/hidden-test-value"}}
+	if e := db.saveDestination(tx, o, "save-destination", in, now); e != nil {
+		t.Fatal(e)
+	}
+	var b []byte
+	if e := tx.QueryRow("SELECT sealed FROM destinations").Scan(&b); e != nil || bytes.Contains(b, []byte("hidden-test-value")) {
+		t.Fatal("cleartext stored")
+	}
+	cfg, custom, e := db.destination(tx, "a", "webhook")
+	if e != nil || !custom || cfg.Webhook != in.Destination.Webhook {
+		t.Fatal("destination")
+	}
+	exec("INSERT INTO subscriptions VALUES('a','webhook')")
+	count := func(table string, want int) {
+		t.Helper()
+		var n int
+		if e := tx.QueryRow("SELECT count(*) FROM " + table).Scan(&n); e != nil || n != want {
+			t.Fatal(table, n, want, e)
+		}
+	}
+	record := func(key, state string, delta int64, cpu *float64) {
+		t.Helper()
+		if e := db.record(tx, "a", key, point{At: now + delta, State: state, Text: state, CPU: cpu}, now+delta); e != nil {
+			t.Fatal(e)
+		}
+	}
+	record("web", "bad", 0, nil)
+	count("incidents", 0)
+	record("web", "bad", 15, nil)
+	count("incidents", 1)
+	cpu := 60.0
+	record("proxy", "ok", 15, &cpu)
+	count("incidents", 2)
+	count("deliveries", 0)
+	count("aggregates", 4)
+	check := func(n int64) {
+		if e := reminders(tx, now+n); e != nil {
+			t.Fatal(e)
+		}
+	}
+	check(119)
+	count("deliveries", 0)
+	check(121)
+	count("deliveries", 1)
+	var id string
+	if e := tx.QueryRow("SELECT id FROM incidents LIMIT 1").Scan(&id); e != nil {
+		t.Fatal(e)
+	}
+	if e := db.monitorAction(tx, o, "mute", input{Target: id, Revision: 1}, now+130); e != nil {
+		t.Fatal(e)
+	}
+	check(185)
+	count("deliveries", 1)
+	check(191)
+	count("deliveries", 2)
+	record("proxy", "ok", 195, nil)
+	record("proxy", "ok", 210, nil)
+	count("deliveries", 2)
+	record("web", "ok", 210, nil)
+	record("web", "ok", 225, nil)
+	count("deliveries", 3)
+	if e = sampleHistory(tx, o, input{Revision: 720, Operation: "hour", Target: "proxy"}, now+230); e != nil || len(o.History) == 0 || o.History[0].CPU == nil || *o.History[0].CPU != 60 {
+		t.Fatal("rollup", e)
+	}
+	if e = prune(tx, now+9*86400); e != nil {
+		t.Fatal(e)
+	}
+	count("samples", 0)
+	count("aggregates WHERE period=60", 0)
+	count("aggregates WHERE period=3600", 2)
+	exec("UPDATE checks SET kind='dns' WHERE resource='web'")
+	exec("INSERT INTO registrations VALUES('a','web','example.com',?,?)", now, now+50*86400)
+	p.Domain = 60
+	if e := db.policyAction(tx, o, "save-policy", input{Policy: &p}, now); e != nil {
+		t.Fatal(e)
+	}
+	count("incidents WHERE rule='expiry' AND ended=0", 1)
+	p.Domain = 30
+	if e := db.policyAction(tx, o, "save-policy", input{Policy: &p}, now+1); e != nil {
+		t.Fatal(e)
+	}
+	count("incidents WHERE rule='expiry' AND phase='resolved'", 1)
+	if e = prune(tx, now+200*86400); e != nil {
+		t.Fatal(e)
+	}
+	count("aggregates", 0)
+	count("incidents", 0)
+	exec("WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<10008) INSERT INTO samples SELECT 'a','web',?+i,?+i,x'00' FROM seq", now, now)
+	if e := prune(tx, now+11000); e != nil {
+		t.Fatal(e)
+	}
+	count("samples", 10000)
+	var earliest int64
+	if e := tx.QueryRow("SELECT min(at) FROM samples").Scan(&earliest); e != nil || earliest != now+9 {
+		t.Fatal("oldest rows retained")
+	}
+}
+
+type localRDAP struct{ raw string }
+
+func (r localRDAP) RoundTrip(req *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	if req.URL.Path != "/domain/example.co.uk" {
+		return nil, invalid
+	}
+	fmt.Fprint(w, r.raw)
+	return w.Result(), nil
+}
+func TestRegistrationAndBots(t *testing.T) {
+	if registeredName("docs.example.co.uk") != "example.co.uk" || registeredName("localhost") != "" {
+		t.Fatal("domain")
+	}
+	c := &http.Client{Transport: localRDAP{`{"ldhName":"EXAMPLE.CO.UK","events":[{"eventAction":"expiration","eventDate":"2031-01-01T00:00:00Z"}]}`}}
+	r := registration{Checked: 1, Expires: lookupExpiry(context.Background(), c, "https://rdap.example.org", "example.co.uk")}
+	if r.Expires == 0 {
+		t.Fatal("missing expiry")
+	}
+	r.Checked = r.Expires - 100
+	r.describe(r.Checked, 30)
+	if r.State != "bad" {
+		t.Fatal(r)
+	}
+	r.describe(r.Checked+3*86400, 30)
+	if r.State != "unknown" {
+		t.Fatal(r)
+	}
+	for _, endpoint := range []string{"http://public.example/path", "https://127.0.0.1", "https://user:pass@host.example/", "https://notify.example:1234"} {
+		if validEndpoint("webhook", channels{Webhook: endpoint}) {
+			t.Fatal("unsafe URL")
+		}
+	}
+	for _, k := range []string{"wecom", "feishu"} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload map[string]any
+			if json.NewDecoder(r.Body).Decode(&payload) != nil {
+				t.Error("bad json")
+			}
+			if k == "wecom" && payload["msgtype"] != "text" || k == "feishu" && payload["msg_type"] != "text" {
+				t.Error("bad bot payload")
+			}
+			if r.URL.Path == "/fail" {
+				fmt.Fprint(w, `{"errcode":1,"code":1}`)
+				return
+			}
+			fmt.Fprint(w, `{"errcode":0,"code":0}`)
+		}))
+		defer srv.Close()
+		for _, path := range []string{"", "/fail"} {
+			endpoint, _ := url.JoinPath(srv.URL, path)
+			cfg := channels{WeCom: endpoint, Feishu: endpoint}
+			if e := cfg.send(context.Background(), k, "测试", 1, srv.Client()); (e != nil) != (path != "") {
+				t.Fatal(k, e)
+			}
+		}
+	}
+}

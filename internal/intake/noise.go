@@ -1,0 +1,142 @@
+package intake
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+)
+
+func consecutive(tx *sql.Tx, space, key string, since, seconds int64, cur point, want int) (bool, error) {
+	if want <= 1 {
+		return true, nil
+	}
+	last := cur.At
+	n := 0
+	err := scanRows(tx, "SELECT payload FROM samples WHERE space=? AND resource=? AND received>=? ORDER BY at DESC LIMIT ?", func(row *sql.Rows) error {
+		var raw []byte
+		var p point
+		if e := row.Scan(&raw); e != nil {
+			return e
+		}
+		if e := json.Unmarshal(raw, &p); e != nil {
+			return e
+		}
+		if p.State != cur.State || last-p.At > seconds*2+10 || p.State == "warn" && p.Text != cur.Text || p.Instance != cur.Instance {
+			n = -100
+		}
+		n++
+		last = p.At
+		return nil
+	}, space, key, since, want)
+	return n == want, err
+}
+
+func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message string, now int64) error {
+	var cluster string
+	if bad {
+		id := secret()
+		res, e := tx.Exec(`INSERT INTO incidents(id,space,resource,rule,message,opened,cluster) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, id, space, key, rule, message, now, id)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			_, e = tx.Exec("UPDATE incidents SET message=? WHERE space=? AND resource=? AND rule=? AND ended=0 AND message<>?", message, space, key, rule, message)
+			return e
+		}
+		p, e := getPolicy(tx, space)
+		if e != nil {
+			return e
+		}
+		if p.Merge && rule == "check" {
+			// Follow each direction separately so sibling services are not merged via a shared proxy.
+			e = tx.QueryRow(`WITH RECURSIVE
+ upstream(k) AS (SELECT source FROM dependencies WHERE space=? AND target=? UNION SELECT source FROM dependencies JOIN upstream ON target=k WHERE space=?),
+ downstream(k) AS (SELECT target FROM dependencies WHERE space=? AND source=? UNION SELECT target FROM dependencies JOIN downstream ON source=k WHERE space=?)
+ SELECT cluster FROM incidents WHERE space=? AND rule='check' AND ended=0 AND id<>? AND (resource IN upstream OR resource IN downstream) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id).Scan(&cluster)
+			if e == nil {
+				_, e = tx.Exec("UPDATE incidents SET cluster=? WHERE id=?", cluster, id)
+				return e
+			}
+			if e != sql.ErrNoRows {
+				return e
+			}
+		}
+		return notifyGroup(tx, space, id, p, now)
+	}
+	err := tx.QueryRow(`UPDATE incidents SET phase='resolved',ended=? WHERE space=? AND resource=? AND rule=? AND ended=0 RETURNING cluster`, now, space, key, rule).Scan(&cluster)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p, err := getPolicy(tx, space)
+	if err != nil {
+		return err
+	}
+	var remain, sent, mute int64
+	if err = tx.QueryRow("SELECT sum(ended=0),max(notified),max(muted) FROM incidents WHERE space=? AND cluster=?", space, cluster).Scan(&remain, &sent, &mute); err != nil {
+		return err
+	}
+	if remain == 0 && (mute > now || p.maintenance(now)) {
+		_, err = tx.Exec("UPDATE deliveries SET status='cancelled' WHERE space=? AND cluster=? AND status='pending'", space, cluster)
+		return err
+	}
+	if remain != 0 || sent == 0 {
+		return nil
+	}
+	return enqueue(tx, space, "恢复 · "+key+" · "+message, now, cluster)
+}
+func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
+	if p.maintenance(now) {
+		return nil
+	}
+	var last, mute, count int64
+	var key, msg string
+	e := tx.QueryRow(`SELECT max(notified),max(muted),sum(phase='open') FROM incidents WHERE space=? AND cluster=?`, space, cluster).Scan(&last, &mute, &count)
+	if e != nil {
+		return e
+	}
+	if count == 0 || mute > now || last != 0 && (p.Repeat == 0 || now-last < int64(p.Repeat)*60) {
+		return nil
+	}
+	if e = tx.QueryRow("SELECT resource,message FROM incidents WHERE space=? AND cluster=? AND phase='open' ORDER BY opened,id LIMIT 1", space, cluster).Scan(&key, &msg); e != nil {
+		return e
+	}
+	header := "告警"
+	if last > 0 {
+		header = "提醒"
+	}
+	if count > 1 {
+		header += fmt.Sprintf("（关联 %d 项）", count)
+	}
+	if e = enqueue(tx, space, header+" · "+key+" · "+msg, now, cluster); e != nil {
+		return e
+	}
+	_, e = tx.Exec("UPDATE incidents SET notified=? WHERE space=? AND cluster=?", now, space, cluster)
+	return e
+}
+func reminders(tx *sql.Tx, now int64) error {
+	var groups [][2]string
+	e := scanRows(tx, "SELECT DISTINCT space,cluster FROM incidents WHERE phase='open'", func(row *sql.Rows) error {
+		var g [2]string
+		if e := row.Scan(&g[0], &g[1]); e != nil {
+			return e
+		}
+		groups = append(groups, g)
+		return nil
+	})
+	if e != nil {
+		return e
+	}
+	for _, g := range groups {
+		p, e := getPolicy(tx, g[0])
+		if e != nil {
+			return e
+		}
+		if e = notifyGroup(tx, g[0], g[1], p, now); e != nil {
+			return e
+		}
+	}
+	return nil
+}

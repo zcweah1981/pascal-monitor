@@ -389,3 +389,47 @@
     margin-top: 10px;
   }
 }
+.live .policyGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.live .fields.policyFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  padding: 0;
+  border: 0;
+  margin: 16px 0;
+}
+.policyFields label,
+.policyGrid section,
+.policyFields input,
+.policyFields select {
+  min-width: 0;
+  max-width: 100%;
+}
+.policyGrid .trendValues,
+.impactPanel .row {
+  margin-top: 16px;
+}
+.live .channelRow,
+.live .channelRow .row,
+.live .impactPanel .row,
+.live .briefing .row,
+.policyPage .row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  gap: 10px;
+}
+.impactPanel button {
+  color: var(--accent);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.trendPanel small {
+  display: block;
+}
+@media (max-width: 960px) {
+  .live .policyGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

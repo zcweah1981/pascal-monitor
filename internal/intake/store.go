@@ -21,8 +21,11 @@ import (
 
 type Store struct {
 	*sql.DB
-	now      func() time.Time
-	channels map[string]channels
+	now                    func() time.Time
+	channels               map[string]channels
+	channelKey             []byte
+	lastPrune, rdapRefresh int64
+	registries             map[string]string
 }
 
 var invalid = errors.New("invalid intake request")
@@ -114,7 +117,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(monitorSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 5:
+		if _, err = tx.Exec(policySchema); err != nil {
+			return err
+		}
+	case 6:
 	default:
 		return invalid
 	}

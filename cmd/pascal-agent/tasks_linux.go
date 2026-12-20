@@ -72,7 +72,8 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string) {
 	start := time.Now()
 	h := operations.Health{Arch: runtime.GOARCH, Version: version("/proc/self/exe")}
 	var watch []string
-	tick := time.NewTicker(30 * time.Second)
+	interval := 30
+	tick := time.NewTicker(time.Duration(interval) * time.Second)
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		h.At = time.Now().Unix()
@@ -92,7 +93,11 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string) {
 				conn.Close()
 			}
 		}
-		if keys, err := c.Health(ctx, h); err == nil {
+		if keys, n, err := c.Health(ctx, h); err == nil {
+			if n >= 15 && n <= 300 && n != interval {
+				interval = n
+				tick.Reset(time.Duration(n) * time.Second)
+			}
 			watch = keys
 		}
 		select {

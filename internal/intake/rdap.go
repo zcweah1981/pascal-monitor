@@ -1,0 +1,197 @@
+package intake
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"golang.org/x/net/publicsuffix"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+type registration struct {
+	Domain           string
+	Checked, Expires int64
+	State, Text      string
+}
+
+func registeredName(host string) string {
+	host = strings.ToLower(host)
+	_, ok := publicsuffix.PublicSuffix(host)
+	if !ok {
+		return ""
+	}
+	name, e := publicsuffix.EffectiveTLDPlusOne(host)
+	if e != nil {
+		return ""
+	}
+	return name
+}
+func rdapGet(ctx context.Context, c *http.Client, endpoint string, dst any) error {
+	req, e := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	if e != nil {
+		return invalid
+	}
+	req.Header.Set("Accept", "application/rdap+json, application/json")
+	resp, e := c.Do(req)
+	if e != nil {
+		return e
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return invalid
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(dst)
+}
+func lookupExpiry(ctx context.Context, c *http.Client, base, domain string) int64 {
+	u, e := url.Parse(base)
+	if domain == "" || e != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() != "" || u.User != nil || u.RawQuery != "" {
+		return 0
+	}
+	var out struct {
+		LDHName string
+		Events  []struct{ EventAction, EventDate string }
+	}
+	if rdapGet(ctx, c, strings.TrimRight(base, "/")+"/domain/"+domain, &out) != nil || !strings.EqualFold(out.LDHName, domain) {
+		return 0
+	}
+	for _, ev := range out.Events {
+		if ev.EventAction == "expiration" {
+			if t, e := time.Parse(time.RFC3339, ev.EventDate); e == nil {
+				return t.Unix()
+			}
+		}
+	}
+	return 0
+}
+func (r *registration) describe(now int64, days int) {
+	r.State = "unknown"
+	r.Text = "注册到期时间未知"
+	if r.Expires <= 0 || now-r.Checked > 2*86400 {
+		return
+	}
+	left := (r.Expires - now) / 86400
+	r.State = "ok"
+	r.Text = fmt.Sprintf("域名剩余 %d 天", left)
+	if left < int64(days) {
+		r.State = "bad"
+	}
+	if r.Expires <= now {
+		r.Text = "域名已到期"
+	}
+}
+
+const registrationQuery = `SELECT r.resource,r.domain,r.checked,r.expires FROM registrations r JOIN checks c ON r.space=c.space AND r.resource=c.resource WHERE r.space=? AND c.kind='dns' AND r.checked>=c.since`
+
+func (db *Store) evaluateDomains(tx *sql.Tx, space string, p policy, now int64) error {
+	type entry struct {
+		key string
+		registration
+	}
+	var records []entry
+	err := scanRows(tx, registrationQuery, func(row *sql.Rows) error {
+		var v entry
+		if e := row.Scan(&v.key, &v.Domain, &v.Checked, &v.Expires); e != nil {
+			return e
+		}
+		records = append(records, v)
+		return nil
+	}, space)
+	if err != nil {
+		return err
+	}
+	for _, r := range records {
+		r.describe(now, p.Domain)
+		if r.State != "unknown" {
+			if e := db.incident(tx, space, r.key, "expiry", r.State == "bad", r.Domain+" · "+r.Text, now); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now int64) error {
+	p, e := getPolicy(tx, space)
+	if e != nil {
+		return e
+	}
+	return scanRows(tx, registrationQuery, func(row *sql.Rows) error {
+		var key string
+		var r registration
+		if e := row.Scan(&key, &r.Domain, &r.Checked, &r.Expires); e != nil {
+			return e
+		}
+		r.describe(now, p.Domain)
+		n := index[key]
+		n.Registration = &r
+		if r.State == "bad" && n.Latest != nil && n.Latest.State == "ok" {
+			n.Latest.State = "bad"
+			n.Latest.Text = r.Text
+		}
+		return nil
+	}, space)
+}
+
+// A single worker shares the public IANA bootstrap between checks. No contact
+// records, registrar payloads or subdomain labels are sent to the console.
+func (db *Store) registerDomains(ctx context.Context) {
+	now := db.now().Unix()
+	var space, key, host string
+	var since int64
+	if db.QueryRow(`SELECT c.space,c.resource,json_extract(n.node,'$.name'),c.since FROM checks c JOIN resources n ON c.space=n.space AND c.resource=n.key LEFT JOIN registrations r ON c.space=r.space AND c.resource=r.resource WHERE c.kind='dns' AND (r.checked IS NULL OR r.checked<c.since OR r.checked<=?-CASE WHEN r.expires>0 THEN 86400 ELSE 3600 END) ORDER BY r.checked LIMIT 1`, now).Scan(&space, &key, &host, &since) != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	c := publicClient()
+	name := registeredName(host)
+	reg := registration{Domain: name, Checked: now}
+	if name != "" {
+		if db.rdapRefresh <= now {
+			var data struct{ Services [][][]string }
+			db.rdapRefresh = now + 600
+			if rdapGet(ctx, c, "https://data.iana.org/rdap/dns.json", &data) == nil {
+				db.registries = map[string]string{}
+				for _, pair := range data.Services {
+					if len(pair) == 2 && len(pair[1]) > 0 {
+						for _, tld := range pair[0] {
+							db.registries[tld] = pair[1][0]
+						}
+					}
+				}
+				db.rdapRefresh = now + 86400
+			}
+		}
+		tld := name[strings.LastIndex(name, ".")+1:]
+		base := db.registries[tld]
+		if base == "" && tld == "com" {
+			base = "https://rdap.verisign.com/com/v1/"
+		}
+		reg.Expires = lookupExpiry(ctx, c, base, name)
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		return
+	}
+	defer tx.Rollback()
+	var current int64
+	if tx.QueryRow("SELECT since FROM checks WHERE space=? AND resource=? AND kind='dns'", space, key).Scan(&current) != nil || current != since {
+		return
+	}
+	if _, e = tx.Exec("INSERT INTO registrations VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET domain=excluded.domain,checked=excluded.checked,expires=excluded.expires", space, key, name, now, reg.Expires); e != nil {
+		return
+	}
+	p, e := getPolicy(tx, space)
+	if e != nil {
+		return
+	}
+	reg.describe(now, p.Domain)
+	if reg.State != "unknown" && db.incident(tx, space, key, "expiry", reg.State == "bad", name+" · "+reg.Text, now) != nil {
+		return
+	}
+	tx.Commit()
+}

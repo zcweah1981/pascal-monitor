@@ -25,20 +25,24 @@ import (
 // Destinations are provisioned on the server per workspace. The browser
 // only receives channel names and delivery states, never endpoints or secrets.
 type channels struct {
-	Webhook, TelegramToken, TelegramChat string
-	SMTP, User, Password, From, To       string
+	WeCom, Feishu, Webhook, TelegramToken, TelegramChat string
+	SMTP, User, Password, From, To                      string
 }
 type delivery struct {
 	ID, Created, Attempts int64
 	Channel, Body, Status string
 }
 type notificationView struct {
-	Available, Enabled []string
-	Log                []delivery
+	Available, Enabled, Custom []string
+	Log                        []delivery
 }
 
 func (c channels) has(channel string) bool {
 	switch channel {
+	case "feishu":
+		return c.Feishu != ""
+	case "wecom":
+		return c.WeCom != ""
 	case "telegram":
 		return c.TelegramToken != "" && c.TelegramChat != ""
 	case "webhook":
@@ -68,16 +72,25 @@ func (db *Store) loadChannels(dir string) error {
 	}
 	return nil
 }
-func enqueue(tx *sql.Tx, space, body string, now int64) error {
-	_, err := tx.Exec(`INSERT INTO deliveries(space,channel,body,created,due) SELECT space,channel,?,?,? FROM subscriptions WHERE space=?`, body, now, now, space)
+func enqueue(tx *sql.Tx, space, body string, now int64, cluster string) error {
+	_, err := tx.Exec(`INSERT INTO deliveries(space,channel,body,created,due,cluster) SELECT space,channel,?,?,?,? FROM subscriptions WHERE space=?`, body, now, now, cluster, space)
 	return err
 }
 func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input, now int64) error {
-	cfg := db.channels[o.Space]
+	if op == "save-destination" || op == "remove-destination" {
+		return db.saveDestination(tx, o, op, in, now)
+	}
 	if op == "notifications" {
 		v := new(notificationView)
 		o.Notify = v
-		for _, k := range []string{"webhook", "email", "telegram"} {
+		for _, k := range []string{"webhook", "email", "telegram", "feishu", "wecom"} {
+			cfg, custom, e := db.destination(tx, o.Space, k)
+			if e != nil {
+				return e
+			}
+			if custom {
+				v.Custom = append(v.Custom, k)
+			}
 			if cfg.has(k) {
 				v.Available = append(v.Available, k)
 			}
@@ -101,12 +114,28 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 			return nil
 		}, o.Space)
 	}
+	cfg, _, e := db.destination(tx, o.Space, in.Target)
+	if e != nil {
+		return e
+	}
+	switch in.Target {
+	case "webhook", "email", "telegram", "wecom", "feishu":
+	default:
+		return badBody
+	}
 	if !cfg.has(in.Target) && !(op == "channel" && in.Name == "off") {
 		return invalid
 	}
 	var err error
 	switch {
 	case op == "test-channel":
+		var count int
+		if e := tx.QueryRow("SELECT count(*) FROM deliveries WHERE space=? AND created>? AND body='Pascal Monitor · 测试通知'", o.Space, now-60).Scan(&count); e != nil {
+			return e
+		}
+		if count >= 5 {
+			return conflict
+		}
 		_, err = tx.Exec("INSERT INTO deliveries(space,channel,body,created,due) VALUES(?,?,?,?,?)", o.Space, in.Target, "Pascal Monitor · 测试通知", now, now)
 	case in.Name == "on":
 		_, err = tx.Exec("INSERT INTO subscriptions VALUES(?,?) ON CONFLICT DO NOTHING", o.Space, in.Target)
@@ -120,20 +149,22 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 	if err != nil {
 		return err
 	}
-	return audit(tx, now, o.User, o.Space, op, in.Target+" "+in.Name)
+	return audit(tx, now, o.User, o.Space, op, in.Target)
 }
 
 func (db *Store) deliver(ctx context.Context) {
 	for range 8 {
 		now := db.now().Unix()
-		var id, attempt int64
-		var space, k, body string
-		if db.QueryRow(`UPDATE deliveries SET attempts=attempts+1,status='sending' WHERE id=(SELECT id FROM deliveries WHERE status='pending' AND due<=? ORDER BY id LIMIT 1) RETURNING id,attempts,space,channel,body`, now).Scan(&id, &attempt, &space, &k, &body) != nil {
+		id, attempt, k, body, cfg, custom, e := db.nextDelivery(now)
+		if e != nil {
 			return
 		}
+		var client *http.Client
+		if custom {
+			client = publicClient()
+		}
 		status := "sent"
-		cfg := db.channels[space]
-		if !cfg.has(k) || cfg.send(ctx, k, body, id, nil) != nil {
+		if !cfg.has(k) || cfg.send(ctx, k, body, id, client) != nil {
 			status = "pending"
 			if attempt >= 3 {
 				status = "failed"
@@ -148,10 +179,18 @@ func (c channels) send(ctx context.Context, k, body string, id int64, client *ht
 	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	if k == "email" {
-		return c.email(ctx, body, nil)
+		return c.email(ctx, body, nil, client != nil)
 	}
 	endpoint := c.Webhook
 	content := map[string]any{"message": body, "id": id}
+	if k == "feishu" {
+		endpoint = c.Feishu
+		content = map[string]any{"msg_type": "text", "content": map[string]string{"text": body}}
+	}
+	if k == "wecom" {
+		endpoint = c.WeCom
+		content = map[string]any{"msgtype": "text", "text": map[string]string{"content": body}}
+	}
 	if k == "telegram" {
 		endpoint = "https://api.telegram.org/bot" + c.TelegramToken + "/sendMessage"
 		content = map[string]any{"chat_id": c.TelegramChat, "text": body}
@@ -177,6 +216,19 @@ func (c channels) send(ctx context.Context, k, body string, id int64, client *ht
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return invalid
 	}
+	if k == "feishu" || k == "wecom" {
+		var res struct{ Code, ErrCode *int }
+		if json.NewDecoder(io.LimitReader(response.Body, 32768)).Decode(&res) != nil {
+			return invalid
+		}
+		code := res.Code
+		if k == "wecom" {
+			code = res.ErrCode
+		}
+		if code == nil || *code != 0 {
+			return invalid
+		}
+	}
 	if k == "telegram" {
 		var reply struct{ OK bool }
 		if json.NewDecoder(io.LimitReader(response.Body, 32768)).Decode(&reply) != nil || !reply.OK {
@@ -185,7 +237,7 @@ func (c channels) send(ctx context.Context, k, body string, id int64, client *ht
 	}
 	return nil
 }
-func (c channels) email(ctx context.Context, body string, roots *x509.CertPool) error {
+func (c channels) email(ctx context.Context, body string, roots *x509.CertPool, public bool) error {
 	host, _, err := net.SplitHostPort(c.SMTP)
 	if err != nil {
 		return invalid
@@ -197,7 +249,21 @@ func (c channels) email(ctx context.Context, body string, roots *x509.CertPool) 
 		}
 	}
 	dial := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: roots}}
-	conn, err := dial.DialContext(ctx, "tcp", c.SMTP)
+	var conn net.Conn
+	if public {
+		raw, e := publicDial(ctx, "tcp", c.SMTP)
+		if e != nil {
+			return invalid
+		}
+		t := tls.Client(raw, dial.Config)
+		if t.HandshakeContext(ctx) != nil {
+			raw.Close()
+			return invalid
+		}
+		conn = t
+	} else {
+		conn, err = dial.DialContext(ctx, "tcp", c.SMTP)
+	}
 	if err != nil {
 		return invalid
 	}

@@ -48,7 +48,8 @@ const pages = {
   events: ['事件', Bell],
   devices: ['设备管理', HardDrives],
   discovery: ['资源发现', Graph],
-  notifications: ['通知设置', Gear],
+  policy: ['监控策略', Pulse],
+  notifications: ['通知中心', Gear],
   members: ['成员权限', UsersThree],
   spaces: ['工作空间', Buildings],
   audit: ['操作记录', ListChecks],
@@ -56,6 +57,10 @@ const pages = {
 const actions = {
   ack: '确认告警',
   protocol: '修改网站协议',
+  'save-policy': '保存监控策略',
+  'save-destination': '配置通知渠道',
+  'remove-destination': '移除通知配置',
+  mute: '设置告警静默',
   channel: '设置通知渠道',
   'test-channel': '试发通知',
   'task-preview': '申请维护预览',
@@ -576,7 +581,7 @@ function App() {
       if (o.Space) sessionStorage.setItem('pm-space', o.Space)
       set(o)
       warn('')
-      if (o.Role === 'viewer' && ['audit', 'notifications'].includes(page)) go('daily')
+      if (o.Role === 'viewer' && ['audit', 'policy', 'notifications'].includes(page)) go('daily')
     } catch (e) {
       if (n !== epoch.current) return
       if (e.status === 403 && space) {
@@ -663,7 +668,7 @@ function App() {
       <nav>
         {Object.entries(pages).map(
           ([id, [text, Icon]]) =>
-            (!['audit', 'notifications'].includes(id) || data?.Role !== 'viewer') && (
+            (!['audit', 'policy', 'notifications'].includes(id) || data?.Role !== 'viewer') && (
               <button title={text} key={id} className={page === id ? 'on' : ''} onClick={() => go(id)}>
                 <Icon />
                 <span>{text}</span>
@@ -762,6 +767,7 @@ function App() {
                     {
                       daily: '项目状态、近期采样与待处理告警',
                       events: '当前告警与最近 7 天的事件，确认后仍持续检查',
+                      policy: '设置采集频率、触发条件、维护窗口和历史保留范围',
                       notifications: '管理告警和恢复通知，查看最近 100 条投递记录',
                       projects: '查看已确认的项目、共享资源和拓扑关系',
                       resources: '仅显示已入库资源，首次检查前为待验证',
@@ -791,7 +797,9 @@ function App() {
                 {error}
               </p>
             )}
-            {['daily', 'events', 'notifications', 'discovery', 'projects', 'resources'].includes(page) ? (
+            {['daily', 'events', 'policy', 'notifications', 'discovery', 'projects', 'resources'].includes(
+              page,
+            ) ? (
               <CatalogPage
                 Modal={Modal}
                 page={page}

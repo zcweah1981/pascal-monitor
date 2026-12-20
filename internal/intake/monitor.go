@@ -40,7 +40,8 @@ type point struct {
 
 type incident struct {
 	ID, Key, Rule, Message, Phase, Actor string
-	Opened, Ended                        int64
+	Opened, Ended, Muted                 int64
+	Cluster                              string
 }
 
 func percent(c *agent.Capacity) *float64 {
@@ -151,22 +152,35 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if err != nil {
 		return err
 	}
-	if p.At <= prev.At || seconds == 30 && p.At-prev.At < 15 {
+	if p.At <= prev.At || p.At-prev.At < seconds*3/4 {
 		return nil
 	}
 	gap := p.At - prev.At
-	if gap <= 90 && prev.Instance == p.Instance && p.Counter != nil && prev.Counter != nil && *p.Counter >= *prev.Counter {
+	if gap <= seconds*2+10 && prev.Instance == p.Instance && p.Counter != nil && prev.Counter != nil && *p.Counter >= *prev.Counter {
 		cpu := 100 * float64(*p.Counter-*prev.Counter) / (float64(gap) * 1e9)
 		p.CPU = &cpu
+	}
+	pol, e := getPolicy(tx, space)
+	if e != nil {
+		return e
+	}
+	if p.Days != nil && *p.Days < pol.TLS {
+		p.State = "bad"
+		p.Text = fmt.Sprintf("证书剩余 %d 天", *p.Days)
+	}
+	if p.State == "ok" && p.MS != nil && pol.Latency > 0 && *p.MS >= pol.Latency {
+		p.State = "warn"
+		p.Text = fmt.Sprintf("响应时间 ≥ %d ms", pol.Latency)
 	}
 	if p.State == "ok" {
 		for _, v := range []struct {
 			value *float64
 			name  string
-		}{{p.CPU, "CPU"}, {p.Memory, "内存"}, {p.Disk, "根分区"}} {
-			if v.value != nil && *v.value >= 90 {
+			limit int
+		}{{p.CPU, "CPU", pol.CPU}, {p.Memory, "内存", pol.Memory}, {p.Disk, "根分区", pol.Disk}} {
+			if v.value != nil && *v.value >= float64(v.limit) {
 				p.State = "warn"
-				p.Text = v.name + " 使用率 ≥ 90%"
+				p.Text = fmt.Sprintf("%s 使用率 ≥ %d%%", v.name, v.limit)
 				break
 			}
 		}
@@ -182,43 +196,22 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil
 	}
+	if e = rollup(tx, space, key, p); e != nil {
+		return e
+	}
 	if p.State == "unknown" {
 		return nil
 	}
-	if p.State == "warn" || p.Text == "未发现容器" {
-		if gap > 90 || prev.Text != p.Text {
-			return nil
-		}
+	need := pol.Failures
+	if p.State == "ok" {
+		need = pol.Recoveries
+	} else if p.State == "warn" || p.Text == "未发现容器" {
+		need = pol.Pressure
+	}
+	if ok, e := consecutive(tx, space, key, since, seconds, p, need); e != nil || !ok {
+		return e
 	}
 	return db.incident(tx, space, key, "check", p.State != "ok", p.Text, now)
-}
-
-func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message string, now int64) error {
-	var res sql.Result
-	var err error
-	if bad {
-		res, err = tx.Exec(`INSERT INTO incidents(id,space,resource,rule,message,opened) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, secret(), space, key, rule, message, now)
-		if err == nil {
-			if n, _ := res.RowsAffected(); n == 0 {
-				_, err = tx.Exec("UPDATE incidents SET message=? WHERE space=? AND resource=? AND rule=? AND ended=0 AND message<>?", message, space, key, rule, message)
-				return err
-			}
-		}
-	} else {
-		res, err = tx.Exec(`UPDATE incidents SET phase='resolved',ended=? WHERE space=? AND resource=? AND rule=? AND ended=0`, now, space, key, rule)
-	}
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil
-	}
-	header := "恢复"
-	if bad {
-		header = "告警"
-	}
-	body := header + " · " + key + " · " + message
-	return enqueue(tx, space, body, now)
 }
 
 func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
@@ -266,9 +259,12 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 	if err != nil {
 		return err
 	}
-	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 1000`, func(row *sql.Rows) error {
+	if err = readRegistrations(tx, space, index, now); err != nil {
+		return err
+	}
+	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 1000`, func(row *sql.Rows) error {
 		var i incident
-		if err := row.Scan(&i.ID, &i.Key, &i.Rule, &i.Message, &i.Opened, &i.Ended, &i.Phase, &i.Actor); err != nil {
+		if err := row.Scan(&i.ID, &i.Key, &i.Rule, &i.Message, &i.Opened, &i.Ended, &i.Phase, &i.Actor, &i.Muted, &i.Cluster); err != nil {
 			return err
 		}
 		c.Events = append(c.Events, i)
@@ -278,23 +274,26 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 
 func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now int64) error {
 	switch op {
+	case "policy", "save-policy":
+		return db.policyAction(tx, o, op, in, now)
 	case "history":
-		if in.Revision != 1 && in.Revision != 24 && in.Revision != 168 {
+		return sampleHistory(tx, o, in, now)
+	case "mute":
+		if in.Revision < 0 || in.Revision > 43200 {
 			return badBody
 		}
-		bucket := max(int64(1), in.Revision*3600/240)
-		return scanRows(tx, `SELECT payload FROM (SELECT payload,at,row_number() OVER(PARTITION BY at/? ORDER BY at DESC) n FROM samples WHERE space=? AND resource=? AND at>=?) WHERE n=1 ORDER BY at`, func(r *sql.Rows) error {
-			var b []byte
-			var p point
-			if e := r.Scan(&b); e != nil {
-				return e
-			}
-			if e := json.Unmarshal(b, &p); e != nil {
-				return e
-			}
-			o.History = append(o.History, p)
-			return nil
-		}, bucket, o.Space, in.Target, now-in.Revision*3600)
+		until := now + in.Revision*60
+		if in.Revision == 0 {
+			until = 0
+		}
+		res, e := tx.Exec("UPDATE incidents SET muted=? WHERE space=? AND cluster=(SELECT cluster FROM incidents WHERE space=? AND id=? AND ended=0)", until, o.Space, o.Space, in.Target)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return conflict
+		}
+		return audit(tx, now, o.User, o.Space, op, fmt.Sprintf("%s %d", in.Target, until))
 	case "ack":
 		res, e := tx.Exec("UPDATE incidents SET phase='ack',actor=? WHERE space=? AND id=? AND phase='open' AND ended=0", o.User, o.Space, in.Target)
 		if e != nil {
@@ -355,8 +354,14 @@ func (db *Store) checkOffline(now int64) error {
 			return e
 		}
 	}
-	if _, e = tx.Exec("DELETE FROM samples WHERE received<?", now-7*86400); e != nil {
+	if e = reminders(tx, now); e != nil {
 		return e
+	}
+	if now-db.lastPrune >= 300 {
+		if e = prune(tx, now); e != nil {
+			return e
+		}
+		db.lastPrune = now
 	}
 	return tx.Commit()
 }
