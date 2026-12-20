@@ -1,0 +1,96 @@
+package intake
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+)
+
+func (db *Store) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for _, action := range []string{"pair", "heartbeat", "snapshots"} {
+		mux.HandleFunc("POST /api/pascal/v1/"+action, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.RawQuery != "" || len(r.Header.Values("Authorization")) != 1 {
+				w.WriteHeader(401)
+				return
+			}
+			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !ok || len(token) != 64 {
+				w.WriteHeader(401)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+			result, err := db.handle(action, token, r.Body)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				w.WriteHeader(401)
+			case errors.Is(err, stale):
+				w.WriteHeader(409)
+			case errors.Is(err, invalid):
+				w.WriteHeader(403)
+			case errors.Is(err, badBody):
+				w.WriteHeader(400)
+			case err != nil:
+				w.WriteHeader(503)
+			default:
+				json.NewEncoder(w).Encode(result)
+			}
+		})
+	}
+	return mux
+}
+
+var badBody = errors.New("invalid input")
+
+func (db *Store) handle(action, token string, body io.Reader) (any, error) {
+	switch action {
+	case "pair":
+		var request struct {
+			Host string `json:"host"`
+		}
+		d := json.NewDecoder(body)
+		d.DisallowUnknownFields()
+		if d.Decode(&request) != nil || d.Decode(new(any)) != io.EOF || !discovery.ValidIdentifier(request.Host) {
+			return nil, badBody
+		}
+		key, err := db.pair(request.Host, token)
+		return map[string]string{"token": key}, err
+	case "heartbeat":
+		res, err := db.Exec("UPDATE devices SET heartbeat=? WHERE credential=?", db.now().Unix(), digest(token))
+		if err != nil {
+			return nil, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return nil, sql.ErrNoRows
+		}
+		return map[string]bool{"ok": true}, nil
+	default:
+		var host string
+		if err := db.QueryRow("SELECT host FROM devices WHERE credential=?", digest(token)).Scan(&host); err != nil {
+			return nil, err
+		}
+		s, err := discovery.Decode(body)
+		if err != nil || len(s.Services) > 1024 || len(s.Routes) > 1024 {
+			return nil, badBody
+		}
+		if host != s.Host {
+			return nil, invalid
+		}
+		bindings := len(s.Routes)
+		for _, route := range s.Routes {
+			bindings += len(route.Bindings)
+		}
+		if bindings > 4096 {
+			return nil, badBody
+		}
+		rev, err := db.save(token, s)
+		return map[string]int{"revision": rev}, err
+	}
+}

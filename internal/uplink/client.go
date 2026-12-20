@@ -1,0 +1,217 @@
+// Package uplink sends only heartbeats and schema-validated discovery snapshots.
+// It has no dependency on maintenance commands or the server's database.
+package uplink
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+)
+
+const DefaultServer = "https://www.biztint.com"
+
+type Identity struct {
+	Host   string `json:"host"`
+	Server string `json:"server"`
+	CA     []byte `json:"ca,omitempty"`
+	Token  string `json:"token"`
+}
+
+type Client struct {
+	id   Identity
+	http *http.Client
+}
+
+var invalid = errors.New("invalid agent configuration")
+var denied = errors.New("authorization rejected")
+var retry = errors.New("connection unavailable")
+var rejected = errors.New("upload rejected")
+
+func client(id Identity) (*Client, error) {
+	u, err := url.Parse(id.Server)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || id.Server != "https://"+u.Host || !discovery.ValidIdentifier(id.Host) {
+		return nil, invalid
+	}
+	if b, err := hex.DecodeString(id.Token); err != nil || len(b) != 32 {
+		return nil, invalid
+	}
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if len(id.CA) > 0 {
+		config.RootCAs = x509.NewCertPool()
+		if !config.RootCAs.AppendCertsFromPEM(id.CA) {
+			return nil, invalid
+		}
+	}
+	tr := &http.Transport{TLSClientConfig: config, IdleConnTimeout: 65 * time.Second, MaxResponseHeaderBytes: 32 << 10}
+	return &Client{id, &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+func private(path string, dir bool) bool {
+	st, err := os.Lstat(path)
+	return err == nil && (dir && st.IsDir() || !dir && st.Mode().IsRegular()) && (runtime.GOOS == "windows" || st.Mode().Perm()&0077 == 0)
+}
+
+// Pair consumes a short-lived code via stdin. Reserve the identity path before
+// contacting the server so a second attempt cannot overwrite a working device.
+func Pair(ctx context.Context, path, server, host, ca string, in io.Reader) error {
+	if !private(filepath.Dir(path), true) {
+		return invalid
+	}
+	b, err := io.ReadAll(io.LimitReader(in, 128))
+	if err != nil || len(b) >= 128 {
+		return invalid
+	}
+	id := Identity{Host: host, Server: strings.TrimSuffix(server, "/"), Token: strings.TrimSpace(string(b))}
+	if ca != "" {
+		id.CA, err = os.ReadFile(ca)
+		if err != nil || len(id.CA) == 0 || len(id.CA) > 256<<10 || bytes.Contains(id.CA, []byte("PRIVATE KEY")) {
+			return invalid
+		}
+	}
+	c, err := client(id)
+	if err != nil {
+		return err
+	}
+	defer c.http.CloseIdleConnections()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return invalid
+	}
+	saved := false
+	defer func() {
+		if !saved {
+			f.Close()
+			os.Remove(path)
+		}
+	}()
+	var res struct{ Token string }
+	if err = c.post(ctx, "pair", map[string]string{"host": host}, &res); err != nil {
+		return err
+	}
+	id.Token = res.Token
+	if _, err = client(id); err != nil {
+		return invalid
+	}
+	if json.NewEncoder(f).Encode(id) != nil || f.Sync() != nil || f.Close() != nil {
+		return invalid
+	}
+	saved = true
+	return nil
+}
+
+func Load(path string) (*Client, error) {
+	if !private(filepath.Dir(path), true) || !private(path, false) {
+		return nil, invalid
+	}
+	b, err := os.ReadFile(path)
+	var id Identity
+	if err != nil || json.Unmarshal(b, &id) != nil {
+		return nil, invalid
+	}
+	return client(id)
+}
+
+func (c *Client) Host() string { return c.id.Host }
+
+func (c *Client) post(ctx context.Context, op string, data, result any) error {
+	raw, err := json.Marshal(data)
+	if err != nil || len(raw) > 4<<20 {
+		return rejected
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", c.id.Server+"/api/pascal/v1/"+op, bytes.NewReader(raw))
+	if err != nil {
+		return invalid
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.id.Token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return retry
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == 401 || resp.StatusCode == 403:
+		return denied
+	case resp.StatusCode >= 500 || resp.StatusCode == 429 || resp.StatusCode == 408:
+		return retry
+	case resp.StatusCode != 200:
+		return rejected
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(result) != nil {
+		return retry
+	}
+	return nil
+}
+
+func (c *Client) Run(ctx context.Context, scan func() discovery.Snapshot, log io.Writer) error {
+	defer c.http.CloseIdleConnections()
+	var next time.Time
+	delay := time.Second
+	offline := false
+	for ctx.Err() == nil {
+		var ack struct{ OK bool }
+		err := c.post(ctx, "heartbeat", struct{}{}, &ack)
+		if err == nil && !ack.OK {
+			err = retry
+		}
+		if err == nil && (offline || !time.Now().Before(next)) {
+			s := scan()
+			if s.Host != c.id.Host || s.Validate() != nil {
+				return invalid
+			}
+			var res struct{ Revision int }
+			err = c.post(ctx, "snapshots", s, &res)
+			if err == nil && res.Revision <= 0 {
+				err = retry
+			}
+			if err == nil {
+				next = time.Now().Add(5 * time.Minute)
+				io.WriteString(log, "snapshot accepted\n")
+			}
+			if err == rejected {
+				io.WriteString(log, "snapshot rejected\n")
+				next = time.Now().Add(time.Minute)
+				err = nil
+			}
+		}
+		wait := 30 * time.Second
+		switch err {
+		case nil:
+			if offline {
+				io.WriteString(log, "reconnected\n")
+			}
+			offline = false
+			delay = time.Second
+		case retry:
+			if !offline {
+				io.WriteString(log, "connection unavailable, retrying\n")
+			}
+			offline = true
+			wait = delay + rand.N(delay/4)
+			delay = min(24*time.Second, delay*2)
+		default:
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+	}
+	return nil
+}

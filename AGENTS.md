@@ -191,7 +191,7 @@ refactor: extract report summary formatter
 
 - React 19、JSX、Vite 和 npm 构成交互原型。浏览器中的扫描、账号、订阅、事件与通知均为演示。静态 Worker 只做资源托管与路由回退。
 - Go 使用根目录单模块，发现预览只读标准输入、写标准输出，不访问主机或网络。前端与 Go 预览独立运行。仅原型使用预生成的脱敏预览，正式代码不得导入原型或测试样本。
-- [Linux Agent](docs/linux-agent.md) 由 `cmd/pascal-agent/` 和 `internal/agent/` 实现单次本地只读采样与发现，未经授权不开启容器或代理模块。规划中的 React + TypeScript、Go 服务端、探针和只读 MCP 按功能落地。自托管用 SQLite，Cloud 用 PostgreSQL，共用存储契约。当前没有可部署的监控后端。
+- [Linux Agent](docs/linux-agent.md) 由 `cmd/pascal-agent/` 和 `internal/agent/` 实现单次本地只读采样与发现，未经授权不开启容器或代理模块。[接入服务](docs/intake.md) 位于 `cmd/pascal-server/` 和 `internal/intake/`，SQLite 驱动仅供服务端与测试使用。设备主动连接在 `internal/uplink/`，不导入维护模块。候选拓扑尚未转为正式监控，Cloud PostgreSQL、探针、正式前端和只读 MCP 待实现。
 
 ### 3. 目录与代码放置
 
@@ -207,7 +207,7 @@ refactor: extract report summary formatter
 - 允许按任务需要读取仓库根目录已忽略的 `.deploy.env`。按完整前缀分别解析 `SERVERHOST-TEST` 测试配置与 `BYTESIGN-DEPLOY` 部署配置，不能混用、整文件执行或把文件打进产物。只在内存使用所需字段，私钥路径交给 SSH 客户端。不得回显、复制到文档或日志、提交或外传凭据。Agent 本身不得加载该文件。
 - 配置可读不代表授权部署。按用户确认的目标和范围执行，测试不操作部署机、DNS 或生产服务。保留 SSH 主机密钥校验，使用普通身份运行采集器。
 - [发现协议](docs/discovery.md) 中的主机身份、Compose 项目、服务和槽位共同标识逻辑服务。容器替换只更新实例。路由需要网络和上游证据，名称相似不能自动归类。禁止用权限不足推断资源已消失。
-- 接入服务端时，工作空间从设备身份解析，所有资源、关系及幂等操作按空间隔离。配对码短期一次性，过期快照需重新比对。区分内部运行状态、外部可用性和首次采样前的待验证状态。
+- 设备配对码只经安全管道传递，设备文件与数据库置于独立私有目录。工作空间从设备身份解析，所有资源、关系及幂等操作按空间隔离。配对码短期一次性，过期快照需重新比对。区分内部运行状态、外部可用性和首次采样前的待验证状态。
 - 真实采集仅限明确授权的隔离测试机。不得将原型命令用于安装，不用生产环境、真实通知或支付验证本地改动。
 - 原型所有页面从 [工作空间模型](src/prototype/workspace.js) 读取项目、资源、成员关系与状态。用稳定键去重，列表顺序、展示名和容器实例均不可代替逻辑服务键。项目归属、是否推荐、是否采样分开处理，不按推荐结果删除依赖。
 - 发现证据与检查结果分开保存。正式探测未返回前为待验证，心跳丢失时关联内部读数为未知，独立 HTTP 探测保留自己的结论。暂停及未授权均不能显示为正常，缺失指标不补零、不画趋势。
@@ -226,6 +226,6 @@ refactor: extract report summary formatter
 
 - 前端使用 Node.js 22 或 24，首次检出运行 `npm ci`。先检查本地 5206 端口，已有本项目服务可复用，否则运行 `npm run dev`。按改动在浏览器走受影响的场景，发现向导入口为 `/?view=install`。
 - 静态托管改动先运行 `npm run build` 再运行 `npm run test:sites`。产物必须包含 `dist/client/index.html`、`dist/server/index.js` 和 `dist/.openai/hosting.json`。离线交付运行 `npm run offline` 并检查生成文件。`npm test` 包含托管和工作空间测试，依赖先前构建。
-- Go 1.24+，改动运行 `gofmt`、`go test ./...`、`go vet ./...` 和 [样本预览](README.md#发现预览)。修改身份或归类规则时复验乱序、跨主机、容器替换、权限不足、歧义和敏感字段拒绝。
+- Go 1.24+，改动运行 `gofmt`、`go test ./...`、`go vet ./...` 和 [样本预览](README.md#发现预览)。设备链路验证见[接入文档](docs/intake.md)。修改身份或归类规则时复验乱序、跨主机、容器替换、权限不足、歧义和敏感字段拒绝。
 - 原型逻辑运行 `npm run test:workspace`。发现规则或样本改动后运行 `node scripts/sync-discovery.mjs`，再用 `npm run check:discovery` 比对 Go 输出。项目、权限、接入或状态联动改动还要运行 [浏览器回归](README.md#浏览器回归)，检查真实点击、刷新和窄屏。
 - 样本与浏览器演练不能证明采集权限、持久化、租户隔离、探测或通知可用。真实环境验收条件见 [阶段计划](PLAN.md)。

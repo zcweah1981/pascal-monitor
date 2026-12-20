@@ -1,0 +1,84 @@
+// Command pascal-server serves the Agent API. Administrative operations are local only.
+package main
+
+import (
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/zcweah1981/pascal-monitor/internal/intake"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "接入服务操作失败，请检查参数、私有目录、数据库、证书和监听地址")
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	invalid := errors.New("invalid flags")
+	if len(args) == 0 {
+		return invalid
+	}
+	flags := flag.NewFlagSet("pascal-server "+args[0], flag.ContinueOnError)
+	dir := flags.String("state", "", "private database directory (0700)")
+	space := flags.String("workspace", "", "workspace")
+	host := flags.String("host", "", "host")
+	revision := flags.Int("revision", 0, "historical scan (0: latest)")
+	addr := flags.String("listen", "127.0.0.1:9443", "listen address")
+	cert := flags.String("cert", "", "TLS certificate")
+	key := flags.String("key", "", "TLS key")
+	local := flags.Bool("local-http", false, "loopback only, for local TLS termination")
+	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *dir == "" {
+		return invalid
+	}
+	if args[0] != "serve" && (*space == "" || *host == "") {
+		return invalid
+	}
+	db, err := intake.Open(*dir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	switch args[0] {
+	case "invite":
+		code, err := db.Invite(*space, *host)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Println(code)
+		return err
+	case "revoke":
+		return db.Revoke(*space, *host)
+	case "status":
+		s, err := db.Status(*space, *host, *revision)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(s)
+	case "serve":
+		ip, _, err := net.SplitHostPort(*addr)
+		if err != nil || *local && (!net.ParseIP(ip).IsLoopback() || *cert != "" || *key != "") {
+			return invalid
+		}
+		server := &http.Server{Handler: db.Handler(), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+		listener, err := net.Listen("tcp", *addr)
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		fmt.Fprintln(os.Stderr, "listening", listener.Addr())
+		if *local {
+			return server.Serve(listener)
+		}
+		return server.ServeTLS(listener, *cert, *key)
+	}
+	return invalid
+}

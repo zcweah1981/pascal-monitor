@@ -18,11 +18,7 @@ type report struct {
 	Issues  []string          `json:"issues,omitempty"`
 }
 
-func run(args []string, out, diag io.Writer, sample func() (agent.Metrics, []string)) int {
-	var cfg agent.Config
-	flags := flag.NewFlagSet("pascal-agent", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	flags.StringVar(&cfg.Host, "host", "", "稳定的测试主机标识（必填）")
+func discoveryFlags(flags *flag.FlagSet, cfg *agent.Config) {
 	flags.StringVar(&cfg.Socket, "docker-socket", "", "允许读取容器列表的本地 Unix 套接字绝对路径")
 	flags.IntVar(&cfg.DockerListFD, "docker-list-fd", 0, "继承的容器列表只读文件描述符，与套接字互斥")
 	flags.IntVar(&cfg.ConfigFD, "config-fd", 0, "继承的代理配置只读文件描述符，与配置路径互斥")
@@ -30,6 +26,14 @@ func run(args []string, out, diag io.Writer, sample func() (agent.Metrics, []str
 	flags.StringVar(&cfg.File, "config", "", "获准读取的单个代理配置文件绝对路径")
 	flags.StringVar(&cfg.Proxy, "proxy", "", "代理容器名称")
 	flags.StringVar(&cfg.Network, "network", "", "指定网络使用 v1，Caddy 省略时按共享网络生成 v2")
+}
+
+func run(args []string, out, diag io.Writer, sample func() (agent.Metrics, []string)) int {
+	var cfg agent.Config
+	flags := flag.NewFlagSet("pascal-agent", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&cfg.Host, "host", "", "稳定的测试主机标识（必填）")
+	discoveryFlags(flags, &cfg)
 	snapshot := flags.Bool("snapshot", false, "仅输出发现快照，跳过性能采样")
 	err := flags.Parse(args)
 	if err != nil || flags.NArg() != 0 || !cfg.Valid() {

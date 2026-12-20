@@ -1,0 +1,263 @@
+// Package intake accepts outbound Agent connections. It never executes host operations.
+package intake
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+	_ "modernc.org/sqlite"
+)
+
+type Store struct {
+	*sql.DB
+	now func() time.Time
+}
+
+var invalid = errors.New("invalid intake request")
+var stale = errors.New("stale snapshot")
+
+// A graph is an immutable discovery proposal, not a set of active monitors.
+// Keep the original validated snapshot and the derived graph together.
+const schema = `
+CREATE TABLE invitations(
+ workspace TEXT NOT NULL, host TEXT NOT NULL, code BLOB UNIQUE NOT NULL, expires INTEGER NOT NULL,
+ PRIMARY KEY(workspace,host));
+CREATE TABLE devices(
+ workspace TEXT NOT NULL, host TEXT NOT NULL, credential BLOB UNIQUE, paired INTEGER NOT NULL, heartbeat INTEGER,
+ PRIMARY KEY(workspace,host));
+CREATE TABLE scans(
+ workspace TEXT NOT NULL, host TEXT NOT NULL, revision INTEGER NOT NULL,
+ collected INTEGER NOT NULL, received INTEGER NOT NULL, snapshot BLOB NOT NULL, topology BLOB NOT NULL,
+ PRIMARY KEY(workspace,host,revision),
+ FOREIGN KEY(workspace,host) REFERENCES devices(workspace,host));
+PRAGMA user_version=1;`
+
+func Open(dir string) (*Store, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
+		return nil, invalid
+	}
+	file := filepath.Join(dir, "intake.sqlite")
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	st, err = os.Lstat(file)
+	if err != nil || !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
+		return nil, invalid
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(file), RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"}
+	if runtime.GOOS == "windows" {
+		u.Path = "/" + u.Path
+	}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err = migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db, time.Now}, nil
+}
+
+func migrate(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	switch version {
+	case 0:
+		if _, err = tx.Exec(schema); err != nil {
+			return err
+		}
+	case 1:
+	default:
+		return invalid
+	}
+	return tx.Commit()
+}
+
+func secret() string {
+	var b [32]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func digest(s string) []byte {
+	h := sha256.Sum256([]byte(s))
+	return h[:]
+}
+
+func (db *Store) Invite(space, host string) (string, error) {
+	if !discovery.ValidIdentifier(space) || !discovery.ValidIdentifier(host) {
+		return "", invalid
+	}
+	code := secret()
+	now := db.now()
+	_, err := db.Exec("DELETE FROM invitations WHERE expires<=?", now.Unix())
+	if err != nil {
+		return "", err
+	}
+	_, err = db.Exec(`INSERT INTO invitations VALUES(?,?,?,?)
+ ON CONFLICT(workspace,host) DO UPDATE SET code=excluded.code,expires=excluded.expires`, space, host, digest(code), now.Add(5*time.Minute).Unix())
+	if err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+func (db *Store) Revoke(space, host string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM invitations WHERE workspace=? AND host=?", space, host); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE devices SET credential=NULL WHERE workspace=? AND host=?", space, host); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (db *Store) pair(host, code string) (string, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var space string
+	now := db.now().Unix()
+	err = tx.QueryRow("DELETE FROM invitations WHERE code=? AND host=? AND expires>? RETURNING workspace", digest(code), host, now).Scan(&space)
+	if err != nil {
+		return "", err
+	}
+	token := secret()
+	_, err = tx.Exec(`INSERT INTO devices VALUES(?,?,?,?,NULL)
+ ON CONFLICT(workspace,host) DO UPDATE SET credential=excluded.credential,paired=excluded.paired,heartbeat=NULL`, space, host, digest(token), now)
+	if err != nil {
+		return "", err
+	}
+	return token, tx.Commit()
+}
+
+type Status struct {
+	Workspace string             `json:"workspace"`
+	Host      string             `json:"host"`
+	State     string             `json:"state"`
+	Heartbeat int64              `json:"heartbeat,omitempty"`
+	Revision  int                `json:"revision"`
+	Received  int64              `json:"received,omitempty"`
+	Topology  *discovery.Preview `json:"topology,omitempty"`
+}
+
+func (db *Store) Status(space, host string, revision int) (Status, error) {
+	s := Status{Workspace: space, Host: host}
+	var revoked bool
+	err := db.QueryRow("SELECT credential IS NULL,coalesce(heartbeat,0) FROM devices WHERE workspace=? AND host=?", space, host).Scan(&revoked, &s.Heartbeat)
+	if err != nil {
+		return s, err
+	}
+	switch {
+	case revoked:
+		s.State = "revoked"
+	case s.Heartbeat == 0:
+		s.State = "paired"
+	case db.now().Unix()-s.Heartbeat >= 90:
+		s.State = "offline"
+	default:
+		s.State = "online"
+	}
+	var graph []byte
+	err = db.QueryRow(`SELECT revision,received,topology FROM scans WHERE workspace=? AND host=? AND (?=0 OR revision=?) ORDER BY revision DESC LIMIT 1`, space, host, revision, revision).Scan(&s.Revision, &s.Received, &graph)
+	if errors.Is(err, sql.ErrNoRows) && revision == 0 {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	err = json.Unmarshal(graph, &s.Topology)
+	return s, err
+}
+
+func (db *Store) save(token string, s discovery.Snapshot) (int, error) {
+	now := db.now()
+	if age := now.Sub(s.CollectedAt); age > 5*time.Minute || age < -30*time.Second {
+		return 0, stale
+	}
+	graph, err := discovery.Classify(s)
+	if err != nil {
+		return 0, invalid
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var space, host string
+	if err = tx.QueryRow("SELECT workspace,host FROM devices WHERE credential=?", digest(token)).Scan(&space, &host); err != nil {
+		return 0, err
+	}
+	if host != s.Host {
+		return 0, invalid
+	}
+	var rev int
+	var last int64
+	var previous []byte
+	err = tx.QueryRow("SELECT revision,collected,snapshot FROM scans WHERE workspace=? AND host=? ORDER BY revision DESC LIMIT 1", space, host).Scan(&rev, &last, &previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	collected := s.CollectedAt.UnixNano()
+	// Store capture time separately so identical periodic scans share one revision.
+	s.CollectedAt = time.Time{}
+	payload, err := json.Marshal(s)
+	if err != nil {
+		return 0, err
+	}
+	same := bytes.Equal(previous, payload)
+	if collected < last || collected == last && !same {
+		return 0, stale
+	}
+	if collected == last {
+		return rev, nil
+	}
+	topology, err := json.Marshal(graph)
+	if err != nil {
+		return 0, err
+	}
+	if same {
+		_, err = tx.Exec("UPDATE scans SET collected=?,received=?,topology=? WHERE workspace=? AND host=? AND revision=?", collected, now.Unix(), topology, space, host, rev)
+	} else {
+		rev++
+		_, err = tx.Exec("INSERT INTO scans VALUES(?,?,?,?,?,?,?)", space, host, rev, collected, now.Unix(), payload, topology)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return rev, tx.Commit()
+}

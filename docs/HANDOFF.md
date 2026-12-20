@@ -75,7 +75,7 @@ npm run dev
 | [Shell.jsx](../src/prototype/Shell.jsx) | TopBar、useAccount、CloudPage。角色和订阅是前端状态，界面禁用操作不能代替服务端鉴权。 |
 | [data.js](../src/prototype/data.js) / [Charts.jsx](../src/prototype/Charts.jsx) | 项目示例、场景推演、ECharts 图形和模拟时间序列。正式模式不得用示例填补缺失数据。 |
 | [monitor.css](../src/prototype/monitor.css) / [discovery.css](../src/prototype/discovery.css) / [shell.css](../src/prototype/shell.css) | 通用主题和响应式容器、发现向导、顶部栏与 Cloud 工作区。 |
-| [worker/index.js](../worker/index.js) / [打包脚本](../scripts/prepare-sites-build.mjs) / [测试](../tests/sites-worker.test.mjs) | 静态站点托管和测试。当前没有实际的监控服务端、数据库、调度器、支付或身份系统。 |
+| [worker/index.js](../worker/index.js) / [打包脚本](../scripts/prepare-sites-build.mjs) / [测试](../tests/sites-worker.test.mjs) | 静态站点托管和测试。设备接入服务独立运行。尚未接入正式监控、调度器、支付或用户身份系统。 |
 
 浏览器原型使用 React 19、JavaScript/JSX、Vite、ECharts、Phosphor。Go [预览命令](../cmd/discovery-preview/main.go) 调用 [发现包](../internal/discovery/)，不依赖原型数据。TypeScript 迁移尚未开始。正式入口须与原型分离，使用相同的领域语义并重新验证服务端授权。真实模式空数据、离线、未授权和采集中要有独立状态。
 
@@ -115,4 +115,4 @@ npm run dev
 
 ## 7. 可直接交给新 Codex 会话的起始任务
 
-> 先复跑 Go 测试、v1 样本和 v2 多网络用例。M1.2 已验证单机 Compose 和共享 Caddy 入口。继续评估不同测试栈兼容性与资源开销，保留不确定的站点归属。M1.3 接入服务需要区分外层报告和内层快照版本。不要使用部署机或上传原始配置。
+> 先读[接入协议与验证记录](intake.md)，复跑 Go 测试、v1 样本和 v2 多网络用例。M1.3 已支持配对、认证、心跳重连、快照上报和 SQLite 候选拓扑。下一步落实成员鉴权、预览确认、取消和幂等导入，再接入受控任务。不要使用部署机或上传原始配置。
