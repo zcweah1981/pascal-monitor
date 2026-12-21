@@ -16,7 +16,7 @@ import (
 func TestPolicyAndSuppression(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, e := Open(dir)
+	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -35,10 +35,10 @@ func TestPolicyAndSuppression(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	exec(`INSERT INTO spaces VALUES('a','QA',0);INSERT INTO accounts VALUES('admin','',x'00',NULL,0);
+	exec(`INSERT INTO spaces VALUES('a','QA',0);INSERT INTO accounts VALUES('admin','','{}',NULL,0);
  INSERT INTO devices VALUES('a','dev',NULL,1,1);
- INSERT INTO scans VALUES('a','dev',1,1,1,x'00',x'00');
- INSERT INTO resources VALUES('a','web','dev',1,x'00'),('a','proxy','dev',1,x'00');
+ INSERT INTO scans VALUES('a','dev',1,1,1,'{}','{}');
+ INSERT INTO resources VALUES('a','web','dev',1,'{}'),('a','proxy','dev',1,'{}');
  INSERT INTO dependencies VALUES('a','web','proxy','proof');
  INSERT INTO checks VALUES('a','proxy','container',30,0),('a','web','container',30,0);`)
 	o := &overview{Space: "a", User: "admin"}
@@ -161,7 +161,7 @@ func TestPolicyAndSuppression(t *testing.T) {
 	}
 	count("aggregates", 0)
 	count("incidents", 0)
-	exec("WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<10008) INSERT INTO samples SELECT 'a','web',?+i,?+i,x'00' FROM seq", now, now)
+	exec("WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<10008) INSERT INTO samples SELECT 'a','web',?+i,?+i,'{}' FROM seq", now, now)
 	if e := prune(tx, now+11000); e != nil {
 		t.Fatal(e)
 	}

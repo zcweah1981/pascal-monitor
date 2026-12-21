@@ -57,7 +57,7 @@ func (o *overview) requestScans(tx *sql.Tx, hosts []string, at time.Time) error 
 		res, err := tx.Exec(`INSERT INTO scan_requests(space,host,requested_ns,previous)
  VALUES(?,?,?,(SELECT coalesce(max(revision),0) FROM scans WHERE workspace=? AND host=?))
  ON CONFLICT(space,host) DO UPDATE SET requested_ns=excluded.requested_ns,previous=excluded.previous,completed=0,revision=0
- WHERE completed>0 OR requested_ns/1000000000<=?`, o.Space, host, at.UnixNano(), o.Space, host, now-rescanTTL)
+ WHERE scan_requests.completed>0 OR scan_requests.requested_ns/1000000000<=?`, o.Space, host, at.UnixNano(), o.Space, host, now-rescanTTL)
 		if err != nil {
 			return err
 		}

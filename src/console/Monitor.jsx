@@ -127,7 +127,7 @@ export function Trend({ resource, space, request, expanded = false }) {
   const series = rows?.filter((p) => value(p, selected) != null) || []
   return (
     <section className="trendPanel">
-      {resource.kind === 'domain' && (
+      {resource.kind === 'domain' && !resource.lifecycle && (
         <div>
           <b>域名注册到期</b>
           <small className={'signal-' + resource.registration?.State}>

@@ -47,6 +47,7 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
+	Lifecycle    *lifecycle    `json:"lifecycle,omitempty"`
 	Vantages     []vantage     `json:"vantages,omitempty"`
 	DNS          *point        `json:"dns,omitempty"`
 	Registration *registration `json:"registration,omitempty"`
@@ -58,6 +59,7 @@ type resource struct {
 	Checks   []check `json:"checks"`
 }
 type catalog struct {
+	Inactive   []*resource      `json:"inactive,omitempty"`
 	Probes     []observer       `json:"probes,omitempty"`
 	Events     []incident       `json:"events"`
 	Generation int64            `json:"generation"`
@@ -84,10 +86,12 @@ func readCatalog(tx *sql.Tx, space string) (*catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = scanRows(tx, "SELECT host,revision,node FROM resources WHERE space=? ORDER BY key", func(r *sql.Rows) error {
+	err = scanRows(tx, `SELECT r.host,r.revision,r.node,coalesce(l.status,''),coalesce(l.at,0),coalesce(l.actor,''),coalesce(l.monitored,0)
+ FROM resources r LEFT JOIN resource_lifecycle l ON l.space=r.space AND l.resource=r.key WHERE r.space=? ORDER BY r.key`, func(r *sql.Rows) error {
 		var data []byte
 		n := &resource{Checks: []check{}}
-		if e := r.Scan(&n.Host, &n.Revision, &data); e != nil {
+		var life lifecycle
+		if e := r.Scan(&n.Host, &n.Revision, &data, &life.Status, &life.At, &life.Actor, &life.Monitored); e != nil {
 			return e
 		}
 		if e := json.Unmarshal(data, &n.Candidate); e != nil {
@@ -95,7 +99,12 @@ func readCatalog(tx *sql.Tx, space string) (*catalog, error) {
 		}
 		n.Projects = []string{}
 		index[n.Key] = n
-		c.Resources = append(c.Resources, n)
+		if life.Status != "" {
+			n.Lifecycle = &life
+			c.Inactive = append(c.Inactive, n)
+		} else {
+			c.Resources = append(c.Resources, n)
+		}
 		return nil
 	}, space)
 	if err != nil {
@@ -148,9 +157,10 @@ func readCatalog(tx *sql.Tx, space string) (*catalog, error) {
 }
 
 type choice struct {
-	Key      string   `json:"key"`
-	Projects []string `json:"projects"`
-	Mode     string   `json:"mode"`
+	Reactivate bool     `json:"reactivate,omitempty"`
+	Key        string   `json:"key"`
+	Projects   []string `json:"projects"`
+	Mode       string   `json:"mode"`
 }
 type importRow struct {
 	choice
@@ -337,6 +347,9 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		if err != nil {
 			return err
 		}
+		if err = o.checkReactivation(tx, scan, now); err != nil {
+			return err
+		}
 		levels, err := loadLevels(tx, o.Space)
 		if err != nil {
 			return err
@@ -392,11 +405,21 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	if err != nil {
 		return err
 	}
+	if err = o.checkReactivation(tx, scan, now); err != nil {
+		return err
+	}
 	if err = applyPlan(tx, o.Space, scan, o.Plan, now); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("UPDATE imports SET confirmed=?,applied=? WHERE space=? AND id=?", now, generation+1, o.Space, o.Plan.ID); err != nil {
 		return err
+	}
+	for _, row := range o.Plan.Rows {
+		if row.Reactivate {
+			if err = audit(tx, now, o.User, o.Space, "resource-reactivate", row.Key); err != nil {
+				return err
+			}
+		}
 	}
 	o.Plan.Confirmed = true
 	return o.changed(tx, op, in.Host, now)
@@ -406,7 +429,7 @@ func (o *overview) changed(tx *sql.Tx, op, target string, now int64) error {
 	if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
 		return err
 	}
-	if op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
+	if op == "resource-archive" || op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
 		if err := captureVersions(tx, o.Space, op, now); err != nil {
 			return err
 		}
@@ -456,86 +479,119 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 	for _, n := range s.Graph.Candidates {
 		nodes[n.Key] = n
 	}
-	// Only refresh dependencies between two explicitly selected endpoints.
-	if s.Graph.Docker == "ok" && s.Graph.Proxy == "ok" {
-		selected := []string{}
-		for _, row := range p.Rows {
-			if row.Mode == "monitor" || row.Mode == "record" {
-				selected = append(selected, row.Key)
+	// Bind a set per statement instead of making several round trips per
+	// resource. Both stores consume the same validated, server-owned plan.
+	type membership struct{ Key, Title string }
+	type schedule struct {
+		Key, Kind string
+		Seconds   int
+	}
+	var selected, ignored, paused, reactivated []string
+	var resources []discovery.Candidate
+	var members []membership
+	var projects []project
+	var checks []schedule
+	seen := map[string]bool{}
+	for _, r := range p.Rows {
+		switch r.Mode {
+		case "defer":
+			continue
+		case "ignore":
+			if !r.Reused {
+				ignored = append(ignored, r.Key)
 			}
+			continue
+		case "record":
+			paused = append(paused, r.Key)
 		}
+		if r.Reactivate {
+			reactivated = append(reactivated, r.Key)
+		}
+		selected = append(selected, r.Key)
+		n := nodes[r.Key]
+		n.Projects = nil
+		resources = append(resources, n)
+		for _, title := range r.Projects {
+			if !seen[title] {
+				seen[title] = true
+				projects = append(projects, project{ID: secret()[:24], Title: title})
+			}
+			members = append(members, membership{r.Key, title})
+		}
+		for _, c := range r.Checks {
+			checks = append(checks, schedule{r.Key, c.Kind, c.Seconds})
+		}
+	}
+	// SQL receives one JSON array, never an interpolated key, name or document.
+	batch := func(q string, rows any, params ...any) error {
+		raw, err := json.Marshal(rows)
+		if err != nil {
+			return err
+		}
+		if string(raw) == "null" || string(raw) == "[]" {
+			return nil
+		}
+		_, err = tx.Exec(q, append(params, string(raw))...)
+		return err
+	}
+	if err := batch(`INSERT INTO ignored SELECT ?,value FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`, ignored, space); err != nil {
+		return err
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	if s.Graph.Docker == "ok" && s.Graph.Proxy == "ok" {
 		keys, err := json.Marshal(selected)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`WITH selected AS (SELECT value FROM json_each(?))
- DELETE FROM dependencies WHERE space=? AND source IN selected AND target IN selected`, string(keys), space); err != nil {
+		if _, err := tx.Exec(`WITH selected AS (SELECT value FROM json_each(?))
+ DELETE FROM dependencies WHERE space=? AND source IN (SELECT value FROM selected) AND target IN (SELECT value FROM selected)`, string(keys), space); err != nil {
 			return err
 		}
 	}
-	for _, r := range p.Rows {
-		if r.Mode == "defer" {
-			continue
-		}
-		if r.Mode == "ignore" {
-			if !r.Reused {
-				if _, err := tx.Exec("INSERT INTO ignored VALUES(?,?) ON CONFLICT DO NOTHING", space, r.Key); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		n := nodes[r.Key]
-		if r.Mode == "record" {
-			if _, err := tx.Exec("DELETE FROM checks WHERE space=? AND resource=?", space, r.Key); err != nil {
-				return err
-			}
-			if _, err := tx.Exec("UPDATE incidents SET ended=?,phase='disabled' WHERE space=? AND resource=? AND ended=0", now, space, r.Key); err != nil {
-				return err
-			}
-		}
-		n.Projects = nil
-		data, err := json.Marshal(n)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.Exec(`INSERT INTO resources VALUES(?,?,?,?,?) ON CONFLICT(space,key) DO UPDATE SET
-  revision=excluded.revision,node=excluded.node`, space, r.Key, s.Graph.Host, s.Revision, data); err != nil {
-			return err
-		}
-		for _, q := range []string{
-			"DELETE FROM ignored WHERE space=? AND key=?",
-			"DELETE FROM project_resources WHERE space=? AND resource=?",
-		} {
-			if _, err = tx.Exec(q, space, r.Key); err != nil {
-				return err
-			}
-		}
-		for _, name := range r.Projects {
-			if _, err = tx.Exec("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(space,title) DO NOTHING", space, secret()[:24], name); err != nil {
-				return err
-			}
-			if _, err = tx.Exec("INSERT INTO project_resources SELECT space,id,? FROM projects WHERE space=? AND title=?", r.Key, space, name); err != nil {
-				return err
-			}
-		}
-		for _, rule := range r.Checks {
-			// Keep the existing sample window and in-flight probe leases. The
-			// classification can switch between container and database.
-			if _, err = tx.Exec(`UPDATE checks SET kind=?,seconds=? WHERE space=? AND resource=?
- AND (kind<>? OR seconds<>?)`, rule.Kind, rule.Seconds, space, r.Key, rule.Kind, rule.Seconds); err != nil {
-				return err
-			}
-			if _, err = tx.Exec(`INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,?,?,?)
- ON CONFLICT(space,resource,kind) DO NOTHING`, space, r.Key, rule.Kind, rule.Seconds, now); err != nil {
-				return err
-			}
-		}
+	if err := batch("DELETE FROM resource_lifecycle WHERE space=? AND resource IN (SELECT value FROM json_each(?))", reactivated, space); err != nil {
+		return err
 	}
-	for _, e := range p.Edges {
-		if _, err := tx.Exec("INSERT INTO dependencies VALUES(?,?,?,?) ON CONFLICT DO NOTHING", space, e.From, e.To, e.Evidence); err != nil {
-			return err
-		}
+	if err := batch("DELETE FROM checks WHERE space=? AND resource IN (SELECT value FROM json_each(?))", paused, space); err != nil {
+		return err
+	}
+	if err := batch("UPDATE incidents SET ended=?,phase='disabled' WHERE space=? AND ended=0 AND resource IN (SELECT value FROM json_each(?))", paused, now, space); err != nil {
+		return err
+	}
+	if err := batch(`INSERT INTO resources SELECT ?,json_extract(value,'$.key'),?,?,value FROM json_each(?) WHERE true
+ ON CONFLICT(space,key) DO UPDATE SET revision=excluded.revision,node=excluded.node`, resources, space, s.Graph.Host, s.Revision); err != nil {
+		return err
+	}
+	if err := batch("DELETE FROM ignored WHERE space=? AND key IN (SELECT value FROM json_each(?))", selected, space); err != nil {
+		return err
+	}
+	if err := batch("DELETE FROM project_resources WHERE space=? AND resource IN (SELECT value FROM json_each(?))", selected, space); err != nil {
+		return err
+	}
+	if err := batch(`INSERT INTO projects SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.title')
+ FROM json_each(?) WHERE true ON CONFLICT(space,title) DO NOTHING`, projects, space); err != nil {
+		return err
+	}
+	if err := batch(`INSERT INTO project_resources SELECT p.space,p.id,json_extract(m.value,'$.Key')
+ FROM (SELECT space,id,title FROM projects WHERE space=?) p JOIN json_each(?) m ON p.title=json_extract(m.value,'$.Title')`, members, space); err != nil {
+		return err
+	}
+	// A reclassified container or database keeps its window and in-flight leases.
+	if err := batch(`UPDATE checks AS c SET kind=x.kind,seconds=x.seconds FROM (
+ SELECT ? AS workspace,json_extract(value,'$.Key') AS resource,json_extract(value,'$.Kind') AS kind,
+ CAST(json_extract(value,'$.Seconds') AS BIGINT) AS seconds FROM json_each(?)) x
+ WHERE c.space=x.workspace AND c.resource=x.resource AND (c.kind<>x.kind OR c.seconds<>x.seconds)`, checks, space); err != nil {
+		return err
+	}
+	if err := batch(`INSERT INTO checks(space,resource,kind,seconds,since)
+ SELECT ?,json_extract(value,'$.Key'),json_extract(value,'$.Kind'),CAST(json_extract(value,'$.Seconds') AS BIGINT),?
+ FROM json_each(?) WHERE true ON CONFLICT(space,resource,kind) DO NOTHING`, checks, space, now); err != nil {
+		return err
+	}
+	if err := batch(`INSERT INTO dependencies SELECT ?,json_extract(value,'$.from'),json_extract(value,'$.to'),json_extract(value,'$.evidence')
+ FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`, p.Edges, space); err != nil {
+		return err
 	}
 	// A manual relationship survives a new instance, but not loss of all shared memberships.
 	_, err := tx.Exec(`DELETE FROM dependencies AS d WHERE d.space=? AND d.evidence='manual:cross-host'

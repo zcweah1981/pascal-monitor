@@ -27,7 +27,7 @@ import (
 func TestMonitorLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, err := Open(dir)
+	db, err := contractStore(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +176,8 @@ func TestMonitorLifecycle(t *testing.T) {
 	}
 	in.Target = web
 	// A long series is sampled from the same space and stable key in time order.
-	if _, e := db.Exec(`WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<1000)
-		INSERT INTO samples SELECT ?,?,?-i*600,?-i*600,json_object('At',?-i*600,'State','ok') FROM seq`, space, web, now.Unix()-600, now.Unix()-600, now.Unix()-600); e != nil {
+	if _, e := db.Exec(db.fixtureSQL(`WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+		INSERT INTO samples SELECT ?,?,?-i*600,?-i*600,json_object('At',?-i*600,'State','ok') FROM seq`), space, web, now.Unix()-600, now.Unix()-600, now.Unix()-600); e != nil {
 		t.Fatal(e)
 	}
 	for _, period := range []int64{1, 24, 168} {
@@ -277,7 +277,7 @@ func TestLocalTransports(t *testing.T) {
 func TestNotificationQueue(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, e := Open(dir)
+	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}

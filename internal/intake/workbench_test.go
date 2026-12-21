@@ -8,7 +8,7 @@ import (
 func TestProjectReplayAndLevels(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, e := Open(dir)
+	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -18,10 +18,10 @@ func TestProjectReplayAndLevels(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec(`INSERT INTO spaces VALUES('a','QA',0);INSERT INTO accounts VALUES('admin','',x'00',NULL,0);
+	_, e = tx.Exec(`INSERT INTO spaces VALUES('a','QA',0);INSERT INTO accounts VALUES('admin','','{}',NULL,0);
  INSERT INTO devices VALUES('a','dev',NULL,1,1);
- INSERT INTO scans VALUES('a','dev',1,1,1,x'00',x'00');
- INSERT INTO resources VALUES('a','web','dev',1,x'00'),('a','proxy','dev',1,x'00'),('a','site','dev',1,x'00');
+ INSERT INTO scans VALUES('a','dev',1,1,1,'{}','{}');
+ INSERT INTO resources VALUES('a','web','dev',1,'{}'),('a','proxy','dev',1,'{}'),('a','site','dev',1,'{}');
  INSERT INTO projects VALUES('a','one','A'),('a','two','B');
  INSERT INTO project_resources VALUES('a','one','web'),('a','two','web'),('a','two','proxy'),('a','one','site');
  INSERT INTO dependencies VALUES('a','site','proxy','route:p/n/x'),('a','proxy','web','route:p/n/y');
@@ -31,7 +31,7 @@ func TestProjectReplayAndLevels(t *testing.T) {
 	}
 	o := &overview{Space: "a", User: "admin"}
 	now := int64(1900000000)
-	if _, err := tx.Exec(`UPDATE resources SET node=json_object('key',key,'kind','container','name',key)`); err != nil {
+	if _, err := tx.Exec(db.fixtureSQL(`UPDATE resources SET node=json_object('key',key,'kind','container','name',key)`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := captureVersions(tx, "a", "confirm", now); err != nil {
@@ -140,11 +140,33 @@ func TestProjectReplayAndLevels(t *testing.T) {
 	if e := tx.QueryRow("SELECT count(*) FROM incident_actions").Scan(&count); e != nil || count != 0 {
 		t.Fatal("retained actions", e)
 	}
-	if _, e := tx.Exec(`UPDATE checks SET kind='dns' WHERE resource IN ('web','proxy');
+	if _, e := tx.Exec(`UPDATE checks SET kind='dns' WHERE resource IN ('web','proxy')`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := tx.Exec(`
  INSERT INTO registrations VALUES('a','web','a.example',?,?),('a','proxy','b.example',?,?);`, now, now+60*86400, now, now+60*86400); e != nil {
 		t.Fatal(e)
 	}
 	save("two", "web", 4, overrides{"Domain": 90}, nil)
+	catalog, e := readCatalog(tx, "a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = readStatus(tx, "a", catalog, now); e != nil {
+		t.Fatal("domain status in resource list", e)
+	}
+	seen := 0
+	for _, r := range catalog.Resources {
+		if r.Registration != nil {
+			seen++
+			if (r.Registration.State == "bad") != (r.Key == "web") {
+				t.Fatal("wrong registration policy", r.Key, r.Registration.State)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatal("expected two registration records", seen)
+	}
 	if e := tx.QueryRow("SELECT count(*) FROM incidents WHERE rule='expiry' AND ended=0").Scan(&count); e != nil || count != 1 {
 		t.Fatal("domain policy escaped resource", e, count)
 	}

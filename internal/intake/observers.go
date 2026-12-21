@@ -105,13 +105,13 @@ func (o *overview) manageProbe(tx *sql.Tx, op string, in input, now int64) error
 }
 
 func readObservers(tx *sql.Tx, space string, c *catalog, index map[string]*resource, now int64) error {
-	return scanRows(tx, `SELECT p.serial,p.name,p.title,p.paired,p.beat,p.expires,p.control,p.gap,p.recovered,t.resource,coalesce(c.seconds,0),s.payload
- FROM probes p JOIN probe_targets t ON t.space=p.space AND t.name=p.name
+	return scanRows(tx, `SELECT p.serial,p.name,p.title,p.paired,p.beat,p.expires,p.control,p.gap,p.recovered,coalesce(t.resource,''),coalesce(c.seconds,0),s.payload
+ FROM probes p LEFT JOIN probe_targets t ON t.space=p.space AND t.name=p.name
  LEFT JOIN checks c ON c.space=t.space AND c.resource=t.resource AND c.kind IN ('http','tls','dns')
  LEFT JOIN probe_samples s ON s.space=p.space AND s.serial=p.serial AND s.resource=t.resource AND s.at=(
   SELECT max(at) FROM probe_samples WHERE space=p.space AND serial=p.serial AND resource=t.resource AND at>=c.since)
  WHERE p.space=? AND (p.credential IS NOT NULL OR p.expires>?) ORDER BY p.name,t.resource`, func(row *sql.Rows) error {
-		var p observer
+		p := observer{Targets: []string{}}
 		var key string
 		var paired, seconds int64
 		var raw []byte
@@ -127,8 +127,14 @@ func readObservers(tx *sql.Tx, space string, c *catalog, index map[string]*resou
 		if len(c.Probes) == 0 || c.Probes[len(c.Probes)-1].Host != p.Host {
 			c.Probes = append(c.Probes, p)
 		}
+		if key == "" {
+			return nil
+		}
 		current := &c.Probes[len(c.Probes)-1]
 		current.Targets = append(current.Targets, key)
+		if index[key] == nil {
+			return nil
+		}
 		v := vantage{Host: p.Host, Title: p.Title, State: p.State}
 		switch {
 		case seconds == 0:

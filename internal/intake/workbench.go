@@ -84,7 +84,7 @@ func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
 	b.Inherited = map[string]overrides{}
 	b.Resources = map[string]overrides{}
 	names := map[string][]string{}
-	e = scanRows(tx, `SELECT m.resource,p.title FROM project_resources m JOIN project_resources r ON r.resource=m.resource AND r.space=m.space JOIN projects p ON p.space=r.space AND p.id=r.project WHERE m.space=? AND m.project=?`, func(row *sql.Rows) error {
+	e = scanRows(tx, `SELECT m.resource,p.title FROM project_resources m JOIN active_resources a ON a.space=m.space AND a.key=m.resource JOIN project_resources r ON r.resource=m.resource AND r.space=m.space JOIN projects p ON p.space=r.space AND p.id=r.project WHERE m.space=? AND m.project=?`, func(row *sql.Rows) error {
 		var key, title string
 		if err := row.Scan(&key, &title); err != nil {
 			return err
@@ -108,9 +108,10 @@ func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
  UNION ALL SELECT a.at,f.resource,f.id,a.action,'',f.rule,a.id FROM faults f JOIN incident_actions a ON f.id=a.incident
  UNION ALL SELECT ended,resource,id,CASE phase WHEN 'disabled' THEN '停用' ELSE '恢复' END,'',rule,9223372036854775807 FROM faults WHERE ended>0
  ), matching AS (
- SELECT s.*,CASE WHEN stamp<v.at THEN 0 ELSE v.id END version,json_extract(n.value,'$.name') name,
+ SELECT s.*,CASE WHEN stamp<v.at OR stamp=v.until THEN 0 ELSE v.id END version,json_extract(n.value,'$.name') name,
  row_number() OVER (PARTITION BY stamp,s.id,seq ORDER BY v.project=v.owner DESC,v.id DESC) AS priority
- FROM steps s JOIN topology_versions v ON v.space=? AND v.owner=? AND (v.at<=s.stamp OR v.reason='baseline') AND (v.until IS NULL OR s.stamp<v.until)
+ FROM steps s JOIN topology_versions v ON v.space=? AND v.owner=? AND (v.at<=s.stamp OR v.reason='baseline')
+ AND (v.until IS NULL OR s.stamp<v.until OR (s.stamp=v.until AND s.action='停用'))
  JOIN json_each(v.payload,'$.Nodes') n ON json_extract(n.value,'$.key')=s.resource
  WHERE stamp BETWEEN ? AND ?
  ) SELECT stamp,resource,id,action,message,rule,version,name FROM matching WHERE priority=1
@@ -150,7 +151,7 @@ func (b *board) frame(tx *sql.Tx, space, raw string, at int64) error {
  SELECT DISTINCT r.host FROM incidents i JOIN resources r ON i.space=r.space AND i.resource=r.key
  WHERE i.space=? AND i.rule='offline' AND i.opened<=? AND (i.ended=0 OR i.ended>?)
  )
- SELECT m.resource,m.kind,m.seconds,m.host IN offline,s.payload,
+ SELECT m.resource,m.kind,m.seconds,m.host IN (SELECT host FROM offline),s.payload,
  EXISTS(SELECT 1 FROM incidents i WHERE i.space=m.space AND i.resource=m.resource AND i.rule='expiry' AND i.opened<=? AND (i.ended=0 OR i.ended>?))
  FROM members m
  LEFT JOIN samples s ON s.space=m.space AND s.resource=m.resource AND s.at=(

@@ -16,7 +16,7 @@ import (
 func TestTopologyHistory(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, e := Open(dir)
+	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -35,7 +35,7 @@ func TestTopologyHistory(t *testing.T) {
 	exec := func(q string) { t.Helper(); _, err := tx.Exec(q); must(err) }
 	exec(`INSERT INTO spaces VALUES('a','QA',0),('b','other',0);
  INSERT INTO devices VALUES('a','dev',NULL,1,1);
- INSERT INTO scans VALUES('a','dev',1,1,1,x'00',x'00');
+ INSERT INTO scans VALUES('a','dev',1,1,1,'{}','{}');
  INSERT INTO resources VALUES('a','web','dev',1,'{"key":"web","kind":"container","name":"old"}'),('a','site','dev',1,'{"key":"site","name":"entry","kind":"site"}');
  INSERT INTO projects VALUES('a','one','A'),('a','two','B'),('b','one','other');
  INSERT INTO project_resources VALUES('a','one','web'),('a','one','site');
@@ -45,7 +45,7 @@ func TestTopologyHistory(t *testing.T) {
 	must(captureVersions(tx, "a", "confirm", 100))
 	must(captureVersions(tx, "a", "confirm", 101))
 	must(db.incident(tx, "a", "web", "check", true, "stopped", 105))
-	exec(`DELETE FROM dependencies;DELETE FROM checks;UPDATE resources SET node=json_set(node,'$.name','new') WHERE key='web';
+	exec(`DELETE FROM dependencies;DELETE FROM checks;UPDATE resources SET node='{"key":"web","kind":"container","name":"new"}' WHERE key='web';
  UPDATE project_resources SET project='two' WHERE resource='web';UPDATE projects SET title='new' WHERE id='one' AND space='a';`)
 	must(captureVersions(tx, "a", "confirm", 111))
 	o := overview{Space: "a"}
@@ -94,7 +94,7 @@ func TestTopologyHistory(t *testing.T) {
 func TestProcessCostValidation(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, e := Open(dir)
+	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -159,7 +159,7 @@ func TestWrongReceiptIsNotConfirmation(t *testing.T) {
 func TestThreeYearDailySeries(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, e := Open(dir)
+	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -171,8 +171,8 @@ func TestThreeYearDailySeries(t *testing.T) {
 	defer tx.Rollback()
 	if _, e = tx.Exec(`INSERT INTO spaces VALUES('a','QA',0);
  INSERT INTO devices VALUES('a','dev',NULL,1,1);
- INSERT INTO scans VALUES('a','dev',1,1,1,x'00',x'00');
- INSERT INTO resources VALUES('a','web','dev',1,x'00');
+ INSERT INTO scans VALUES('a','dev',1,1,1,'{}','{}');
+ INSERT INTO resources VALUES('a','web','dev',1,'{}');
  INSERT INTO policies VALUES('a','{"DayDays":1095}');`); e != nil {
 		t.Fatal(e)
 	}

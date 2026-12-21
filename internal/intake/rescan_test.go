@@ -79,8 +79,8 @@ func TestRescanKeepsCheckAndSampleWindow(t *testing.T) {
 	s.Routes = []discovery.Route{{Domain: "shop.example", Proxy: "edge", Bindings: []discovery.Binding{{Upstream: "web"}}, Certificate: true}}
 	confirmScan(t, db, scanDraft(t, db, token, s, 0))
 	key := "west/compose/shop/web/1"
-	if _, err := db.Exec(`INSERT INTO probes(space,name,title,serial,issuer,expires,credential,paired) VALUES('a','point','outside','probe','qa',0,x'01',1);
- INSERT INTO probe_targets VALUES('a','point','west/site/shop.example',x'05',777);`); err != nil {
+	if _, err := db.Exec(`INSERT INTO probes(space,name,title,serial,issuer,expires,credential,paired) VALUES('a','point','outside','probe','qa',0,'example',1);
+ INSERT INTO probe_targets VALUES('a','point','west/site/shop.example','lease',777);`); err != nil {
 		t.Fatal(err)
 	}
 	initial := s.Services[0].Instance
@@ -125,7 +125,7 @@ func TestRescanKeepsCheckAndSampleWindow(t *testing.T) {
 		t.Fatal("lost logical service")
 	}
 	scanCount(t, db, 5, "SELECT count(*) FROM checks WHERE since=?", fleetNow)
-	scanCount(t, db, 1, "SELECT count(*) FROM probe_targets WHERE lease=x'05' AND deadline=777")
+	scanCount(t, db, 1, "SELECT count(*) FROM probe_targets WHERE lease='lease' AND deadline=777")
 	now += 18
 	record(s.Services[0].Instance, 9000000000)
 	now += 30
@@ -187,7 +187,7 @@ func TestConcurrentHostImports(t *testing.T) {
 		plans = append(plans, previewScan(t, db, scanDraft(t, db, token, s, 0)))
 	}
 	// Contention includes a second SQLite connection, not only the Go connection pool.
-	other, err := Open(db.dir)
+	other, err := contractStore(t, db.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestConcurrentHostImports(t *testing.T) {
 	}
 	scanCount(t, db, 8, "SELECT count(*) FROM audit WHERE action='confirm'")
 	scanCount(t, db, 8, "SELECT generation FROM spaces WHERE id='a'")
-	if db.QueryRow("PRAGMA foreign_key_check").Scan(new(string)) != sql.ErrNoRows {
+	if !db.postgres && db.QueryRow("PRAGMA foreign_key_check").Scan(new(string)) != sql.ErrNoRows {
 		t.Fatal("foreign key violation")
 	}
 }
@@ -544,7 +544,7 @@ func TestRescanMigrationAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restored.Close()
-	scanCount(t, restored, 10, "PRAGMA user_version")
+	scanCount(t, restored, 11, "PRAGMA user_version")
 	scanCount(t, restored, 1, "SELECT count(*) FROM imports WHERE id='done' AND confirmed=4 AND applied IS NULL")
 	scanCount(t, restored, 1, "SELECT count(*) FROM scan_requests WHERE host='west' AND awaiting=1")
 	scanCount(t, restored, 0, "SELECT count(*) FROM pragma_foreign_key_check")

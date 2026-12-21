@@ -131,7 +131,7 @@ func (db *Store) saveDestination(tx *sql.Tx, o *overview, op string, in input, n
 		}
 		b, _ := json.Marshal(in.Destination)
 		sealed := a.Seal(nil, nil, b, []byte(o.Space+"\x00"+k))
-		if _, e = tx.Exec("INSERT INTO destinations VALUES(?,?,?) ON CONFLICT DO UPDATE SET sealed=excluded.sealed", o.Space, k, sealed); e != nil {
+		if _, e = tx.Exec("INSERT INTO destinations VALUES(?,?,?) ON CONFLICT(space,channel) DO UPDATE SET sealed=excluded.sealed", o.Space, k, sealed); e != nil {
 			return e
 		}
 	} else {
@@ -189,7 +189,7 @@ func (db *Store) nextDelivery(now int64) (int64, int64, string, string, channels
 	var id, attempt int64
 	var space, k, body string
 	e = tx.QueryRow(`UPDATE deliveries SET attempts=attempts+1,status='sending' WHERE id=(SELECT d.id FROM deliveries d LEFT JOIN policies p ON p.space=d.space WHERE status='pending' AND due<=? AND (cluster='' OR
- (NOT (? >= coalesce(json_extract(p.config,'$.Start'),0) AND ? < coalesce(json_extract(p.config,'$.End'),0)) AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.space=d.space AND i.cluster=d.cluster AND i.muted>?))) ORDER BY d.id LIMIT 1) RETURNING id,attempts,space,channel,body`, now, now, now, now).Scan(&id, &attempt, &space, &k, &body)
+ (NOT (? >= coalesce(CAST(json_extract(p.config,'$.Start') AS BIGINT),0) AND ? < coalesce(CAST(json_extract(p.config,'$.End') AS BIGINT),0)) AND NOT EXISTS (SELECT 1 FROM incidents i WHERE i.space=d.space AND i.cluster=d.cluster AND i.muted>?))) ORDER BY d.id LIMIT 1) RETURNING id,attempts,space,channel,body`, now, now, now, now).Scan(&id, &attempt, &space, &k, &body)
 	if e != nil {
 		return 0, 0, "", "", channels{}, false, e
 	}

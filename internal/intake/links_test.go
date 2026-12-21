@@ -8,13 +8,13 @@ import (
 
 func TestCrossHostDependencies(t *testing.T) {
 	db := fleetStore(t)
-	_, err := db.Exec(`INSERT INTO devices VALUES('a','A',NULL,1,1),('a','B',NULL,1,1);
- INSERT INTO scans VALUES('a','A',1,1,1,x'00',x'00'),('a','B',1,1,1,x'00',x'00');
- INSERT INTO resources VALUES('a','site','A',1,x'00'),('a','app','A',1,x'00'),('a','db','B',1,x'00'),('a','other','B',1,x'00'),('a','host','B',1,x'00');
+	_, err := db.Exec(db.fixtureSQL(`INSERT INTO devices VALUES('a','A',NULL,1,1),('a','B',NULL,1,1);
+ INSERT INTO scans VALUES('a','A',1,1,1,'{}','{}'),('a','B',1,1,1,'{}','{}');
+ INSERT INTO resources VALUES('a','site','A',1,'{}'),('a','app','A',1,'{}'),('a','db','B',1,'{}'),('a','other','B',1,'{}'),('a','host','B',1,'{}');
  UPDATE resources SET node=json_object('key',key,'kind',CASE key WHEN 'site' THEN 'site' WHEN 'host' THEN 'host' WHEN 'db' THEN 'database' ELSE 'container' END,'name',key);
  INSERT INTO projects VALUES('a','proj','Shop'),('a','second','Other');
  INSERT INTO project_resources VALUES('a','proj','site'),('a','proj','app'),('a','proj','db'),('a','proj','host'),('a','second','other');
- INSERT INTO dependencies VALUES('a','site','app','route:test');`)
+ INSERT INTO dependencies VALUES('a','site','app','route:test');`))
 	if err != nil {
 		t.Fatal(err)
 	}

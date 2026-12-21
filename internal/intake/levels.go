@@ -191,7 +191,7 @@ func (db *Store) saveScope(tx *sql.Tx, o *overview, in input, now int64) error {
 	}
 	var generation int64
 	var member bool
-	if e = tx.QueryRow(`SELECT generation,EXISTS(SELECT 1 FROM project_resources WHERE space=? AND project=? AND resource=?) FROM spaces WHERE id=? AND EXISTS(SELECT 1 FROM projects WHERE space=? AND id=?)`, o.Space, in.Name, in.Target, o.Space, o.Space, in.Name).Scan(&generation, &member); e == sql.ErrNoRows {
+	if e = tx.QueryRow(`SELECT generation,EXISTS(SELECT 1 FROM project_resources r JOIN active_resources a ON a.space=r.space AND a.key=r.resource WHERE r.space=? AND r.project=? AND r.resource=?) FROM spaces WHERE id=? AND EXISTS(SELECT 1 FROM projects WHERE space=? AND id=?)`, o.Space, in.Name, in.Target, o.Space, o.Space, in.Name).Scan(&generation, &member); e == sql.ErrNoRows {
 		return conflict
 	}
 	if e != nil {
@@ -218,7 +218,7 @@ func (db *Store) saveScope(tx *sql.Tx, o *overview, in input, now int64) error {
 	if len(in.Overrides) == 0 {
 		_, e = tx.Exec("DELETE FROM scoped_policies WHERE space=? AND scope=? AND target=?", o.Space, in.Operation, target)
 	} else {
-		_, e = tx.Exec("INSERT INTO scoped_policies VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET config=excluded.config", o.Space, in.Operation, target, raw)
+		_, e = tx.Exec("INSERT INTO scoped_policies VALUES(?,?,?,?) ON CONFLICT(space,scope,target) DO UPDATE SET config=excluded.config", o.Space, in.Operation, target, raw)
 	}
 	if e != nil {
 		return e

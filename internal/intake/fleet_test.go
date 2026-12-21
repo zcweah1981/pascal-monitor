@@ -17,16 +17,19 @@ func fleetStore(t *testing.T) *Store {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := Open(dir)
+	db, err := contractStore(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
 	db.now = func() time.Time { return time.Unix(fleetNow, 0) }
-	_, err = db.Exec(`INSERT INTO accounts VALUES('owner','',x'00',NULL,0),('reader','',x'00',NULL,0);
+	_, err = db.Exec(`INSERT INTO accounts VALUES('owner','','',NULL,0),('reader','','',NULL,0);
  INSERT INTO spaces VALUES('a','A',0),('b','B',0);
- INSERT INTO members VALUES('a','owner','owner'),('a','reader','viewer'),('b','owner','owner');
- INSERT INTO sessions VALUES(?,'owner',?),(?,'reader',?)`, digest("admin"), fleetNow+3600, digest("viewer"), fleetNow+3600)
+ INSERT INTO members VALUES('a','owner','owner'),('a','reader','viewer'),('b','owner','owner');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO sessions VALUES(?,'owner',?),(?,'reader',?)`, digest("admin"), fleetNow+3600, digest("viewer"), fleetNow+3600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +114,7 @@ INSERT INTO probe_samples VALUES('a','sample','app',2,'{"State":"ok","At":2}');`
 	if e = readStatus(tx, "a", c, 2); e != nil || len(c.Probes) != 1 || len(c.Resources[0].Vantages) != 1 || c.Resources[0].Vantages[0].Latest.State != "ok" {
 		t.Fatal("lost external readings", e)
 	}
-	if e = tx.QueryRow("SELECT user_version,(SELECT count(*) FROM host_profiles WHERE group_name='west') FROM pragma_user_version").Scan(&v, &n); e != nil || v != 10 || n != 1 {
+	if e = tx.QueryRow("SELECT user_version,(SELECT count(*) FROM host_profiles WHERE group_name='west') FROM pragma_user_version").Scan(&v, &n); e != nil || v != 11 || n != 1 {
 		t.Fatal("restored schema or labels", v, n, e)
 	}
 }

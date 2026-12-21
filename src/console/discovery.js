@@ -45,6 +45,7 @@ export function evidence(node) {
 }
 
 export function describe(node, scan) {
+  if (node.lifecycle) return node.lifecycle.Status === 'archived' ? '已归档' : '已移除'
   if (node.instance && node.latest?.Instance && node.instance !== node.latest.Instance)
     return '采样实例 · ' + node.latest.Text
   if (node.checks) return node.checks.length ? node.latest?.Text || '待验证' : '仅登记'
@@ -129,9 +130,10 @@ function missingReason(node, graph) {
 export function reviewScan({ graph }, catalog) {
   const { host, candidates } = graph
   const known = new Map(catalog.resources.filter((n) => n.host === host).map((n) => [n.key, n]))
+  const inactive = new Map((catalog.inactive || []).filter((n) => n.host === host).map((n) => [n.key, n]))
   const ignored = new Set(catalog.ignored)
   const seen = new Set(candidates.map((n) => n.key))
-  const initial = !known.size
+  const initial = !known.size && !inactive.size
   const links = (edges) => {
     const bySource = new Map()
     for (const { from, to, evidence } of edges) {
@@ -150,6 +152,11 @@ export function reviewScan({ graph }, catalog) {
     const row = {
       key, node, prior,
       projects: prior?.projects || (projects.length ? projects : kind === 'host' ? [host] : []),
+    }
+    const held = inactive.get(key)
+    if (held) {
+      if (held.projects.length) row.projects = held.projects
+      return { ...row, lifecycle: held.lifecycle, mode: 'defer', change: describe(held) }
     }
     if (!prior) {
       if (ignored.has(key)) return { ...row, mode: 'ignore', change: '已跳过' }

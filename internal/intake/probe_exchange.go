@@ -80,7 +80,7 @@ func (p probeIdentity) pull(tx *sql.Tx, beat webprobe.Heartbeat, now int64) (web
  LEFT JOIN protocols s ON s.space=t.space AND s.resource=t.resource
  WHERE t.space=? AND t.name=? AND t.deadline<=? AND c.kind IN ('http','tls','dns') AND c.since<=?
  AND NOT EXISTS(SELECT 1 FROM probe_samples x WHERE x.space=t.space AND x.serial=? AND x.resource=t.resource
- AND x.at>=max(c.since,?) AND x.at>?-c.seconds)
+ AND x.at>=c.since AND x.at>=? AND x.at>?-c.seconds)
  ORDER BY coalesce((SELECT max(at) FROM probe_samples x WHERE x.space=t.space AND x.serial=? AND x.resource=t.resource),0),t.resource LIMIT 4`,
 		func(row *sql.Rows) error {
 			var job webprobe.Job

@@ -84,7 +84,7 @@ func rollup(tx *sql.Tx, space, key string, p point) error {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec("INSERT INTO aggregates VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET payload=excluded.payload", space, key, period, at, b); err != nil {
+		if _, err = tx.Exec("INSERT INTO aggregates VALUES(?,?,?,?,?) ON CONFLICT(space,resource,period,at) DO UPDATE SET payload=excluded.payload", space, key, period, at, b); err != nil {
 			return err
 		}
 	}
@@ -192,7 +192,7 @@ func prune(tx *sql.Tx, now int64) error {
 			return e
 		}
 		if _, e = tx.Exec(`DELETE FROM probe_samples WHERE space=? AND (serial,resource,at) IN (
- SELECT serial,resource,at FROM probe_samples WHERE space=? ORDER BY at DESC LIMIT -1 OFFSET ?)`, space, space, p.MaxRows); e != nil {
+ SELECT serial,resource,at FROM probe_samples WHERE space=? ORDER BY at DESC LIMIT 9223372036854775807 OFFSET ?)`, space, space, p.MaxRows); e != nil {
 			return e
 		}
 		for _, q := range []struct {
@@ -208,7 +208,7 @@ func prune(tx *sql.Tx, now int64) error {
 				if q.table == "aggregates" {
 					cols = "resource,period,at"
 				}
-				if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND ("+cols+") IN (SELECT "+cols+" FROM "+q.table+" WHERE space=?"+q.condition+" ORDER BY "+q.stamp+" DESC LIMIT -1 OFFSET ?)", space, space, p.MaxRows); e != nil {
+				if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND ("+cols+") IN (SELECT "+cols+" FROM "+q.table+" WHERE space=?"+q.condition+" ORDER BY "+q.stamp+" DESC LIMIT 9223372036854775807 OFFSET ?)", space, space, p.MaxRows); e != nil {
 					return e
 				}
 			}

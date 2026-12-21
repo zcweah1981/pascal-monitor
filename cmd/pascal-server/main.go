@@ -31,6 +31,7 @@ func run(args []string) error {
 	}
 	flags := flag.NewFlagSet("pascal-server "+args[0], flag.ContinueOnError)
 	dir := flags.String("state", "", "private database directory (0700)")
+	postgres := flags.String("postgres-file", "", "private file containing a PostgreSQL URL")
 	copyDir := flags.String("backup", "", "new backup path or restore source")
 	space := flags.String("workspace", "", "workspace")
 	host := flags.String("host", "", "host")
@@ -44,19 +45,32 @@ func run(args []string) error {
 		return invalid
 	}
 	if args[0] == "restore" {
+		if *postgres != "" {
+			return intake.RestorePostgres(*copyDir, *dir, *postgres)
+		}
 		return intake.Restore(*copyDir, *dir)
 	}
 	if args[0] == "backup" {
 		if *copyDir == "" {
 			return invalid
 		}
-		if _, err := os.Stat(filepath.Join(*dir, "intake.sqlite")); err != nil {
+		marker := "intake.sqlite"
+		if *postgres != "" {
+			marker = "postgres.id"
+		}
+		if _, err := os.Stat(filepath.Join(*dir, marker)); err != nil {
 			return invalid
 		}
 	} else if args[0] != "serve" && args[0] != "bootstrap" && args[0] != "recover-owner" && (*space == "" || *host == "") {
 		return invalid
 	}
-	db, err := intake.Open(*dir)
+	var db *intake.Store
+	var err error
+	if *postgres != "" {
+		db, err = intake.OpenPostgres(*dir, *postgres)
+	} else {
+		db, err = intake.Open(*dir)
+	}
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,62 @@
+# M1.4 存储与恢复
+
+单机部署默认继续使用 SQLite。需要独立数据库时，服务端可选择 PostgreSQL。两者共用控制台、设备协议、资源键和监控任务。一个工作实例选择一种存储，一个状态目录只对应一个数据库。当前运行一个调度进程，不支持双写、在线切库或多个调度实例同时投递。
+
+## 新建 PostgreSQL 实例
+
+验证基线为 PostgreSQL 16。准备独立的空数据库，Pascal 专用登录角色需要连接数据库、创建并拥有 `pascal` 模式及其对象的权限。无需超级用户或创建其他数据库的权限。仅向该角色授予该库所需权限。首次接入会拒绝存在其他用户关系的库。
+
+由部署系统在服务端准备私有状态目录和独立连接文件。Linux 目录权限为 0700，文件权限为 0600。连接文件只写一条 URL。用户名、口令和路径如包含保留字符要先按 URL 规则转义。示例中的地址、数据库、账户和口令均为占位值。
+
+```text
+postgresql://monitor:REPLACE_ME@db.example.invalid:5432/pascal?sslmode=verify-full&sslrootcert=%2Frun%2Fsecrets%2Fdb-ca.crt
+```
+
+- 默认校验证书链和主机名。仅数字回环地址允许显式 `sslmode=disable`。不接受多地址、重复参数、连接串中的会话选项或自定义搜索路径。
+- 不把连接内容放入命令行、前端、Agent、日志、代码仓库或备份包。连接文件应独立于状态目录，客户端只传文件路径。
+- 启动前按 [README](../README.md) 构建并嵌入控制台及 Agent。先在私有终端生成所有者激活文件，再运行服务，激活完成后安全清理该文件。
+
+```sh
+umask 077
+pascal-server bootstrap -state /srv/pascal/state -postgres-file /run/secrets/pascal-db \
+  -workspace studio -user admin > /srv/pascal/owner-code
+pascal-server serve -state /srv/pascal/state -postgres-file /run/secrets/pascal-db \
+  -listen 127.0.0.1:9443 -cert /run/secrets/server.crt -key /run/secrets/server.key
+```
+
+同一部署的 `recover-owner`、`invite`、`status`、`revoke` 和 `backup` 也需传入上述两个路径。首次创建时在状态目录写入 `postgres.id` 并绑定服务器端 `pascal_meta`。启动与后续连接均核对标识和版本。已有 SQLite 文件的目录不能绑定 PostgreSQL。已有 PostgreSQL 标识的目录漏传参数会拒绝打开。数据库故障时不自动切换存储。若首次提交结果不明，保留原库和状态目录核实绑定，勿删除标识强制重建。
+
+## 数据契约
+
+- SQLite 沿用原迁移链。PostgreSQL 在事务内创建等效的 v10 基线，再复用 v11 的生命周期表与在管资源视图。已存在的 v10 库升级后，原资源均为在管。失败则回滚，未来版本拒绝打开。
+- 资源按空间和逻辑身份唯一，项目成员关系、检查、设备凭据、探针租约、复扫与导入重放均受空间约束。归档及恢复语义见[资源生命周期](lifecycle.md)。
+- PostgreSQL 通过事务级锁保护写入边界。不同设备可以并行上报，每台设备在事务中锁定对应的设备行。确认导入、切换策略或撤销授权等变更等待在途报告提交，并再次检查权限和版本。只读目录及历史查询使用一致快照。内部查询参数均独立传值。
+- 调度进程报告的磁盘余量指状态和备份目录所在文件系统。数据库容量估算沿用 SQLite 行成本，PostgreSQL 的索引、WAL、膨胀及远端磁盘需要单独观测。每日备份的空间保护按实际库大小计算。
+
+## 在线备份和离线恢复
+
+```sh
+pascal-server backup -state /srv/pascal/state -postgres-file /run/secrets/pascal-db \
+  -backup /srv/private-copies/snapshot
+pascal-server restore -backup /srv/private-copies/snapshot -state /srv/pascal/rehearsal-sqlite
+pascal-server restore -backup /srv/private-copies/snapshot -state /srv/pascal/rehearsal-postgres \
+  -postgres-file /run/secrets/pascal-rehearsal-db
+```
+
+1. 备份目标为尚不存在的目录。SQLite 使用一致副本，PostgreSQL 在一次可重复读事务中按依赖顺序逐行导出。两种来源都生成 `intake.sqlite`、`channels.key`、可选的 `notifications.json` 和 `sha256.json`。不导出数据库登录凭据和原库标识。备份仍含账户、设备及加密通知配置，必须按敏感数据保护。
+2. 恢复目标目录必须不存在。默认恢复到 SQLite。带 `-postgres-file` 时，先独立校验摘要、外键、数据库完整性和通知密钥，再向一个全新的专用库事务导入并校正序列。新目录会绑定新库。恢复命令不启动探测、通知和维护任务。
+3. 演练时务必隔离网络、设备和真实收件人。恢复数据可能含有效会话、设备凭据摘要、待处理任务和投递记录。用离线查询比对设备、拓扑版本、事件原文、采样、归档、审计和渠道可解密性，防止两个实例消费同一份任务。
+4. 真实切换前停止旧实例写入，保留原库、原状态目录、密钥、配置、对应二进制和最后一致快照。迁移到另一种存储也走备份和新目录恢复。回退前停止新实例，单独保全切换后的写入，再恢复原版本及配套状态。旧版 v10 程序不能直接打开 v11，切换后的写入需要另行核对。每日保留规则见[运行可靠性](reliability.md)。
+
+## 隔离测试
+
+[双库实测记录](m14-validation.md)包含 TLS、在线备份时并发写入、跨库恢复与 20、50、100 个设备身份的负载数据。
+
+`go test ./...` 默认跑 SQLite。启用 PostgreSQL 的测试进程只接受一次性本机实例，环境变量 `PASCAL_TEST_PG` 取值格式为 `postgres://pmtest:REPLACE_ME@127.0.0.1:PORT/postgres?sslmode=disable`，由测试工具通过进程环境提供。此处专用的测试角色需要在该临时实例内建库。用例创建随机 `pascal_test_*` 库，退出时只删除自己创建的数据库。勿传正式连接。
+
+```powershell
+go test ./... -count=1 -timeout=12m
+go test ./internal/intake -run 'Test(Postgres|DailyBackup|Lifecycle|Dormant|Concurrent)' -count=1
+```
+
+可选的 `PASCAL_FLEET_SCALE=1` 与 `PASCAL_BROWSER=1` 运行规模和浏览器用例，前提见[复扫验证](rescan.md)。数据库用例也覆盖迁移冲突回滚、并发登录和授权、重连时库标识变化、不同空间同名资源、归档后历史、跨库备份回读及错误的通知密钥。

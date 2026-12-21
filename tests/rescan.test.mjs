@@ -50,3 +50,19 @@ test('review ignores unrelated cross-host links but identifies local route chang
   graph.graph.edges.push({from:site.key,to:web.key,evidence:'route:edge/net/web'})
   assert.equal(reviewScan(graph,linked).rows[2].change, '依赖变化')
 })
+
+test('inactive keys require a fresh review even after archiving the entire host', () => {
+  const snap = make([host, web, extra])
+  const inactive = [
+    { ...known(host), lifecycle: { Status: 'archived', Monitored: true, At: 100 } },
+    { ...known(web), lifecycle: { Status: 'removed', At: 100 }, projects: [] },
+  ]
+  const review = reviewScan(snap, { ...catalog, resources: [], inactive })
+  assert.equal(review.initial, false)
+  assert.deepEqual(review.rows.map((r) => r.mode), ['defer', 'defer', 'defer'])
+  assert.deepEqual(review.rows[0].projects, ['手工调整'])
+  assert.deepEqual(review.rows[1].projects, ['shop'])
+  assert.equal(review.rows[0].change, '已归档')
+  assert.equal(review.rows[1].change, '已移除')
+  assert.deepEqual(review.absent, [])
+})

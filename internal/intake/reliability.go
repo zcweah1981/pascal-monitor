@@ -20,16 +20,17 @@ func (db *Store) reliability(tx *sql.Tx, space string, now int64, p policy) (*re
 	h.DiskLow = ok && free < 1<<30
 	var raw, minute, hour, day, external int64
 	// A missing reading has a grace period of two intervals plus transport slack.
-	e := scanRows(tx, `SELECT 0,c.seconds,count(*),sum(CASE WHEN
- max(c.since,coalesce((SELECT s.received FROM samples s WHERE s.space=c.space AND s.resource=c.resource ORDER BY at DESC LIMIT 1),0)) < ?-2*c.seconds-30
+	e := scanRows(tx, `WITH clock AS (SELECT CAST(? AS BIGINT) AS t)
+ SELECT 0,c.seconds,count(*),sum(CASE WHEN
+ c.since < t-2*c.seconds-30 AND coalesce((SELECT s.received FROM samples s WHERE s.space=c.space AND s.resource=c.resource ORDER BY at DESC LIMIT 1),0) < t-2*c.seconds-30
  THEN 1 ELSE 0 END)
- FROM checks c WHERE c.space=? AND c.since<=? GROUP BY c.seconds
+ FROM checks c CROSS JOIN clock WHERE c.space=? AND c.since<=t GROUP BY c.seconds
  UNION ALL SELECT 1,c.seconds,count(*),sum(CASE WHEN
- max(c.since,p.paired,coalesce((SELECT max(at) FROM probe_samples s WHERE s.space=c.space AND s.resource=c.resource AND s.serial=p.serial),0)) < ?-2*c.seconds-30
+ c.since < t-2*c.seconds-30 AND p.paired < t-2*c.seconds-30 AND coalesce((SELECT max(at) FROM probe_samples s WHERE s.space=c.space AND s.resource=c.resource AND s.serial=p.serial),0) < t-2*c.seconds-30
  THEN 1 ELSE 0 END)
  FROM probes p JOIN probe_targets t ON t.space=p.space AND t.name=p.name
  JOIN checks c ON c.space=t.space AND c.resource=t.resource AND c.kind IN ('http','tls','dns')
- WHERE p.space=? AND p.credential IS NOT NULL AND c.since<=? GROUP BY c.seconds`, func(r *sql.Rows) error {
+ CROSS JOIN clock WHERE p.space=? AND p.credential IS NOT NULL AND c.since<=t GROUP BY c.seconds`, func(r *sql.Rows) error {
 		var probe bool
 		var seconds, n, late int64
 		if e := r.Scan(&probe, &seconds, &n, &late); e != nil {
@@ -50,7 +51,7 @@ func (db *Store) reliability(tx *sql.Tx, space string, now int64, p policy) (*re
 		hour += rows(max(3600, seconds)) * int64(p.HourDays)
 		day += n * int64(p.DayDays)
 		return nil
-	}, now, space, now, now, space, now)
+	}, now, space, space)
 	if e != nil {
 		return nil, e
 	}

@@ -8,8 +8,8 @@ func editDependency(tx *sql.Tx, space, op string, in input) error {
 	var valid bool
 	err := tx.QueryRow(`SELECT EXISTS(
  SELECT 1 FROM project_resources a JOIN project_resources b ON b.space=a.space AND b.project=a.project
- JOIN resources src ON src.space=a.space AND src.key=a.resource
- JOIN resources dst ON dst.space=b.space AND dst.key=b.resource
+ JOIN active_resources src ON src.space=a.space AND src.key=a.resource
+ JOIN active_resources dst ON dst.space=b.space AND dst.key=b.resource
  WHERE a.space=? AND a.project=? AND a.resource=? AND b.resource=? AND src.host<>dst.host
  AND json_extract(CAST(src.node AS TEXT),'$.kind') IN ('site','container','database')
  AND json_extract(CAST(dst.node AS TEXT),'$.kind') IN ('container','database'))`, space, in.Name, in.Source, in.Target).Scan(&valid)

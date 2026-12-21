@@ -115,7 +115,7 @@ func (db *Store) OwnerCode(user, title string, recoverOwner bool) (string, error
 		if n != 0 {
 			return "", conflict
 		}
-		if _, err = tx.Exec("INSERT INTO accounts(name,salt,verifier) VALUES(?,'',X'')", user); err != nil {
+		if _, err = tx.Exec("INSERT INTO accounts(name,salt,verifier) VALUES(?,'',?)", user, []byte{}); err != nil {
 			return "", err
 		}
 		space, err = newSpace(tx, title, user)
@@ -125,7 +125,7 @@ func (db *Store) OwnerCode(user, title string, recoverOwner bool) (string, error
 	}
 	code := secret()
 	now := db.now()
-	if _, err = tx.Exec("UPDATE accounts SET salt='',verifier=X'',activation=?,deadline=? WHERE name=?", digest(code), now.Add(7*24*time.Hour).Unix(), user); err != nil {
+	if _, err = tx.Exec("UPDATE accounts SET salt='',verifier=?,activation=?,deadline=? WHERE name=?", []byte{}, digest(code), now.Add(7*24*time.Hour).Unix(), user); err != nil {
 		return "", err
 	}
 	if err = audit(tx, now.Unix(), "local", space, "owner-code", user); err != nil {

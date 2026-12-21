@@ -15,6 +15,7 @@ type member struct {
 	Expires    int64
 }
 type device struct {
+	Dormant                                bool
 	Rescan                                 string
 	Requested, Completed, ResultRevision   int64
 	AwaitingScan                           bool
@@ -29,6 +30,7 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Impact                  *impact           `json:",omitempty"`
 	Asset                   *assetView        `json:",omitempty"`
 	Pairs                   []hostPair        `json:",omitempty"`
 	Reliability             *reliability      `json:",omitempty"`
@@ -91,20 +93,20 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 	err = scanRows(tx, `WITH names AS (SELECT host FROM devices WHERE workspace=? UNION SELECT host FROM invitations WHERE workspace=? AND expires>?)
  SELECT n.host,d.paired IS NULL,d.credential IS NULL,coalesce(d.heartbeat,0),coalesce(s.received,0),coalesce(s.revision,0),coalesce(i.expires,0),
  coalesce(p.group_name,''),coalesce(p.tags,'[]'),coalesce(a.assets,0),coalesce(a.watches,0),
- coalesce(q.requested_ns/1000000000,0),coalesce(q.completed,0),coalesce(q.revision,0),coalesce(q.previous,0),coalesce(q.awaiting,0)
+ coalesce(q.requested_ns/1000000000,0),coalesce(q.completed,0),coalesce(q.revision,0),coalesce(q.previous,0),coalesce(q.awaiting,0),coalesce(d.heartbeat,d.paired,0)
  FROM names n LEFT JOIN devices d ON d.workspace=? AND d.host=n.host
  LEFT JOIN scan_requests q ON q.space=d.workspace AND q.host=n.host
  LEFT JOIN host_profiles p ON p.space=? AND p.host=n.host
- LEFT JOIN (SELECT r.host,count(*) assets,sum(EXISTS(SELECT 1 FROM checks c WHERE c.space=r.space AND c.resource=r.key)) watches
- FROM resources r WHERE r.space=? GROUP BY r.host) a ON a.host=n.host
+ LEFT JOIN (SELECT r.host,count(*) assets,count(*) FILTER(WHERE EXISTS(SELECT 1 FROM checks c WHERE c.space=r.space AND c.resource=r.key)) watches
+ FROM active_resources r WHERE r.space=? GROUP BY r.host) a ON a.host=n.host
  LEFT JOIN invitations i ON i.workspace=? AND i.host=n.host AND i.expires>?
  LEFT JOIN scans s ON s.workspace=d.workspace AND s.host=d.host AND s.revision=(SELECT max(revision) FROM scans WHERE workspace=d.workspace AND host=d.host)
  ORDER BY n.host`, func(r *sql.Rows) error {
 		var d device
 		var missing, revoked bool
 		var tags string
-		var previous int64
-		if e := r.Scan(&d.Host, &missing, &revoked, &d.Heartbeat, &d.Received, &d.Revision, &d.Expires, &d.Group, &tags, &d.Resources, &d.Monitored, &d.Requested, &d.Completed, &d.ResultRevision, &previous, &d.AwaitingScan); e != nil {
+		var previous, lastSeen int64
+		if e := r.Scan(&d.Host, &missing, &revoked, &d.Heartbeat, &d.Received, &d.Revision, &d.Expires, &d.Group, &tags, &d.Resources, &d.Monitored, &d.Requested, &d.Completed, &d.ResultRevision, &previous, &d.AwaitingScan, &lastSeen); e != nil {
 			return e
 		}
 		if d.Requested > 0 {
@@ -126,6 +128,7 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 		if missing {
 			d.State = "pending"
 		}
+		d.Dormant = !missing && (revoked || now-lastSeen >= 24*60*60)
 		o.Devices = append(o.Devices, d)
 		return nil
 	}, o.Space, o.Space, now, o.Space, o.Space, o.Space, o.Space, now)
@@ -145,7 +148,7 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 // The same transaction checks current membership and performs the scoped action.
 func (db *Store) manage(op, session string, in input) (overview, error) {
 	var o overview
-	tx, err := db.Begin()
+	tx, err := db.consoleTx(op)
 	if err != nil {
 		return o, err
 	}
@@ -210,6 +213,11 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
+		if err == nil && o.Role == "viewer" {
+			for _, r := range o.Catalog.Inactive {
+				r.Lifecycle.Actor = ""
+			}
+		}
 		if err == nil && in.Operation != "baseline" {
 			err = readStatus(tx, o.Space, o.Catalog, now)
 		}
@@ -235,6 +243,12 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if in.Space == "" || o.Role == "viewer" {
 		return o, invalid
+	}
+	if op == "lifecycle-preview" || op == "lifecycle-confirm" {
+		if err = o.lifecycleAction(tx, op, in, now); err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
 	}
 	if op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "link" || op == "unlink" {
 		err = o.catalogAction(tx, op, in, now)

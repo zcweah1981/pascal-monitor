@@ -16,7 +16,7 @@ import (
 func TestReadiness(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, err := Open(dir)
+	db, err := contractStore(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestLifecycle(t *testing.T) {
 	os.Chmod(dir, 0700)
 	now := time.Now().UTC()
 	open := func() *Store {
-		db, err := Open(dir)
+		db, err := contractStore(t, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +190,18 @@ func TestLifecycle(t *testing.T) {
 	}
 
 	db.Close()
-	data, err := os.ReadFile(filepath.Join(dir, "intake.sqlite"))
+	file := filepath.Join(dir, "intake.sqlite")
+	if db.postgres {
+		db = open()
+		scanCount(t, db, 0, "SELECT count(*) FROM devices WHERE octet_length(credential)<>32")
+		dst := filepath.Join(t.TempDir(), "from-postgres")
+		if db.loadKey(dir) != nil || db.Backup(t.Context(), dst) != nil {
+			t.Fatal("postgres backup")
+		}
+		file = filepath.Join(dst, "intake.sqlite")
+		db.Close()
+	}
+	data, err := os.ReadFile(file)
 	if err != nil || bytes.Contains(data, []byte(token)) || bytes.Contains(data, []byte(other)) || bytes.Contains(data, []byte(code)) {
 		t.Fatal("unsafe database")
 	}
@@ -209,7 +220,7 @@ func TestLifecycle(t *testing.T) {
 	if err != nil || restored.Topology.Candidates[0].Instance != "old" {
 		t.Fatal("restore failed")
 	}
-	if _, err = copyDB.Exec("PRAGMA user_version=11"); err != nil {
+	if _, err = copyDB.Exec("PRAGMA user_version=12"); err != nil {
 		t.Fatal(err)
 	}
 	copyDB.Close()

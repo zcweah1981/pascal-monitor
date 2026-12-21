@@ -13,6 +13,7 @@ function button(page, name) {
   return page.getByRole('button', { name, exact: true }).first()
 }
 async function nav(page, name) {
+  await page.getByLabel('当前工作空间').waitFor({ state: 'attached' })
   const open = button(page, '打开菜单')
   if (await open.isVisible()) await open.click()
   await button(page.locator('aside:visible'), name).click()
@@ -94,12 +95,14 @@ async function flow(browser) {
   assert.equal(initial.resources.length, 5)
   assert.equal(initial.ignored.length, 1)
   assert.equal(initial.projects.length, 2)
-  const target = initial.resources.find((n) => n.name === 'east-web').key
-  const health = async (id, offset) => post('health', {
-    Version: 'c'.repeat(64), Arch: 'amd64', At: Math.floor(Date.now() / 1000) + offset,
+  const first = initial.resources.find((n) => n.name === 'east-web')
+  const target = first.key
+  const health = async (id) => post('health', {
+    Version: 'c'.repeat(64), Arch: 'amd64', At: Math.floor(Date.now() / 1000),
     Containers: { [target]: { State: 'running', Instance: id.repeat(64), CPU: 50 } },
   }, tokens.east)
-  await health('a', -60)
+  const nextSample = Date.now() + first.checks[0].seconds * 1000
+  await health('a')
   stage = 'batch rescan'
   await nav(page, '设备管理')
   for (const host of hosts) await page.getByLabel('选择 ' + host).check()
@@ -111,7 +114,9 @@ async function flow(browser) {
   const next = [app('east', 'd'), app('east', 'b', 'job'), app('east', 'e', 'later')]
   await upload('east', next)
   await upload('west', [app('west', 'b', 'job'), app('west', 'a')])
-  await health('d', -5)
+  // Both readings must fall inside the actual monitoring interval.
+  if (Date.now() < nextSample) await new Promise((resolve) => setTimeout(resolve, nextSample - Date.now()))
+  await health('d')
   await click('刷新')
   await fleet.getByText('复扫无变化', { exact: true }).waitFor()
   await fleet.getByText('复扫有变化', { exact: true }).waitFor()
@@ -176,8 +181,68 @@ async function flow(browser) {
   await rowText('本次未见')
   await layout(page)
   assert.equal((await catalog()).generation, updated.generation)
+  stage = 'archive and cancel'
+  await nav(page, '资源')
+  await click('east-web')
+  await click('归档资源')
+  await page.locator('dialog').getByText('影响范围').waitFor()
+  await layout(page)
+  await click('取消')
+  assert.equal((await catalog()).resources.length, 5)
+  await click('归档资源')
+  await click('确认归档资源')
+  await page.getByRole('button', { name: '已归档 · 1', pressed: true }).waitFor()
+  await click('east-web')
+  await history.click()
+  await page.getByText(/2 个采样阶段/).waitFor()
+  const archived = await catalog()
+  assert.equal(archived.resources.length, 4)
+  assert.equal(archived.inactive[0].key, target)
+  stage = 'archived after reload'
+  await page.reload()
+  await nav(page, '资源')
+  await click('已归档 · 1')
+  await click('east-web')
+  stage = 'reactivate'
+  await click('复扫并核对')
+  await button(page, '复扫中').waitFor()
+  assert.equal((await beat('east')).rescan, true)
+  const after = (archived.inactive[0].lifecycle.At + 1) * 1000
+  if (Date.now() <= after) await new Promise((resolve) => setTimeout(resolve, after - Date.now() + 25))
+  await upload('east', next)
+  await click('刷新')
+  await click('核对并更新资源')
+  const selection = page.getByLabel('处理方式 east-web')
+  assert.equal(await selection.inputValue(), 'defer')
+  await selection.selectOption('monitor')
+  await click('初始化预览')
+  await rowText('重新纳管 · 纳入监控')
+  await click('确认入库')
+  await page.locator('.records tbody button').first().waitFor()
+  const restored = await catalog()
+  assert.equal(restored.resources.length, 5)
+  const same = restored.resources.find((n) => n.key === target)
+  assert(same.projects.includes('独立项目'))
+  assert(!same.latest)
+  stage = 'owner removal'
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await click('切换浅色')
+  await nav(page, '资源')
+  await click('west-job')
+  await click('归档资源')
+  await click('确认归档资源')
+  await page.getByRole('button', { name: '已归档 · 1', pressed: true }).waitFor()
+  await click('west-job')
+  await click('移除资源')
+  await layout(page)
+  await click('确认移除资源')
+  await page.getByRole('button', { name: '已移除 · 1', pressed: true }).waitFor()
+  await click('west-job')
+  await page.locator('.assetDetail').getByText('已解除归属').waitFor()
+  await layout(page)
+  assert.equal((await catalog()).inactive[0].lifecycle.Status, 'removed')
   assert.deepEqual(errors, [])
-  console.log('PASS concurrent previews, batch and individual rescans, replacement, history, conflicts, desktop and mobile')
+  console.log('PASS concurrency, rescans, history, conflicts, archive, reactivation, removal and desktop/mobile themes')
 }
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })

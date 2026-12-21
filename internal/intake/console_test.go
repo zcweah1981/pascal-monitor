@@ -53,6 +53,25 @@ func TestUpgradeAndConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("PASCAL_TEST_PG") != "" {
+		backup := filepath.Join(t.TempDir(), "legacy")
+		if e := db.loadKey(dir); e != nil {
+			t.Fatal(e)
+		}
+		if e := db.Backup(t.Context(), backup); e != nil {
+			t.Fatal(e)
+		}
+		db.Close()
+		dst := filepath.Join(t.TempDir(), "pg")
+		conn := testConnection(t, localPostgres(t))
+		if e := RestorePostgres(backup, dst, conn); e != nil {
+			t.Fatal(e)
+		}
+		db, err = OpenPostgres(dst, conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	defer db.Close()
 	now := time.Now()
 	db.now = func() time.Time { return now }
@@ -169,14 +188,19 @@ func TestUpgradeAndConsole(t *testing.T) {
 	stale := confirm
 	stale.PreviewID = do(&admin, "preview", draft, 200).Plan.ID
 	confirm.PreviewID = do(&admin, "preview", draft, 200).Plan.ID
-	if _, err := db.Exec("CREATE TRIGGER failcheck BEFORE INSERT ON checks BEGIN SELECT RAISE(ABORT,'fail'); END"); err != nil {
+	fail, reset := "CREATE TRIGGER failcheck BEFORE INSERT ON checks BEGIN SELECT RAISE(ABORT,'fail'); END", "DROP TRIGGER failcheck"
+	if db.postgres {
+		fail = "ALTER TABLE checks ADD CONSTRAINT failcheck CHECK(false)"
+		reset = "ALTER TABLE checks DROP CONSTRAINT failcheck"
+	}
+	if _, err := db.Exec(fail); err != nil {
 		t.Fatal(err)
 	}
 	do(&admin, "confirm", confirm, 503)
 	if len(do(&owner, "catalog", in, 200).Catalog.Projects) != 0 {
 		t.Fatal("partial import")
 	}
-	if _, err := db.Exec("DROP TRIGGER failcheck"); err != nil {
+	if _, err := db.Exec(reset); err != nil {
 		t.Fatal(err)
 	}
 	results := make(chan bool, 2)
@@ -299,7 +323,7 @@ func TestUpgradeAndConsole(t *testing.T) {
 func TestOriginAndLoginLimit(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, err := Open(dir)
+	db, err := contractStore(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

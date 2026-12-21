@@ -170,7 +170,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 	if dec.Decode(request) != nil || dec.Decode(new(any)) != io.EOF {
 		return nil, badBody
 	}
-	tx, err := db.Begin()
+	tx, err := db.beginWrite(op == "health")
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,11 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 	key := digest(token)
 	var space, host string
 	var beat int64
-	if err = tx.QueryRow("SELECT workspace,host,coalesce(heartbeat,0) FROM devices WHERE credential=?", key).Scan(&space, &host, &beat); err != nil {
+	lookup := "SELECT workspace,host,coalesce(heartbeat,0) FROM devices WHERE credential=?"
+	if db.postgres && op == "health" {
+		lookup += " FOR UPDATE"
+	}
+	if err = tx.QueryRow(lookup, key).Scan(&space, &host, &beat); err != nil {
 		return nil, err
 	}
 	if op == "health" {

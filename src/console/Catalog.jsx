@@ -1,3 +1,4 @@
+import { Lifecycle } from './Lifecycle.jsx'
 import { Asset } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
@@ -81,10 +82,14 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   const [conflict, stale] = useState(false)
   const [busy, lock] = useState(false)
   const active = rows.filter(included)
-  const remember = !review.initial && rows.some((r) => r.mode === 'ignore' && !r.prior && r.change !== '已跳过')
+  const remember = !review.initial && rows.some((r) => r.mode === 'ignore' && !r.prior && !r.lifecycle && r.change !== '已跳过')
   const device = data.Devices?.find((d) => d.Host === host)
   const changed = conflict || device?.Revision !== scan.revision || device?.AwaitingScan || device?.State === 'revoked'
   const waiting = device?.Rescan === 'pending'
+  const canReactivate = (r) => !r.lifecycle || (
+    (r.lifecycle.Status !== 'removed' || data.Role === 'owner') && device?.State === 'online' &&
+    scan.received > r.lifecycle.At && Math.floor(Date.parse(scan.graph.collectedAt) / 1000) > r.lifecycle.At
+  )
   const missing = active.filter((r) => !r.projects.length || r.projects.some((p) => Array.from(p).length > 48))
   const names = [
     ...new Set([
@@ -103,7 +108,10 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
     try {
       const args = { space: data.Space, host, revision: scan.revision }
       if (op === 'preview') {
-        const choices = rows.map(({ key, mode, projects }) => ({ key, mode, projects }))
+        const choices = rows.map((r) => ({
+          key: r.key, mode: r.mode, projects: r.projects,
+          ...(r.lifecycle && included(r) ? { reactivate: true } : {}),
+        }))
         preview((await request(op, { ...args, choices, generation: catalog.generation })).Plan)
       } else {
         await request(op, { ...args, previewId: plan.id })
@@ -141,7 +149,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       ? r.reused
         ? '保持原配置'
         : modes[r.mode]
-      : (r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
+      : (r.reactivate ? '重新纳管' : r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
     r.projects?.join('、') || '—',
     schedule(r.checks),
   ]
@@ -155,7 +163,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
           </button>
           <button
             className="primary"
-            disabled={busy || changed || waiting || (!active.length && !remember) || !!missing.length}
+            disabled={busy || changed || waiting || active.some((r) => !canReactivate(r)) || (!active.length && !remember) || !!missing.length}
             onClick={() => submit(plan ? 'confirm' : 'preview')}
           >
             {plan ? '确认入库' : '初始化预览'}
@@ -167,6 +175,9 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
         {rows.filter((r) => r.mode === 'record').length} · 跳过 {rows.filter((r) => r.mode === 'ignore').length}
         {rows.some((r) => r.mode === 'defer') && ' · 稍后确认 ' + rows.filter((r) => r.mode === 'defer').length}
       </p>
+      {rows.some((r) => r.lifecycle) && (
+        <p>已归档和已移除的资源默认保留原状态。设备在线且有更新的快照时才能重新选择。已移除项仅所有者可操作。</p>
+      )}
       {review.absent.length > 0 && <p className="warn">本轮未采集到的 {review.absent.length} 项已登记资源保持原配置与历史。</p>}
       {changed && !error && <p className="warn">设备或快照已变化，请重新核对最新发现。</p>}
       {waiting && <p className="warn">正在复扫，结果返回后才能提交。</p>}
@@ -208,6 +219,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
               <select
                 aria-label={'处理方式 ' + r.node.name}
                 value={r.mode}
+                disabled={!canReactivate(r)}
                 onChange={(e) => change(r.key, { mode: e.target.value })}
               >
                 {Object.entries(modes).map(([k, v]) => (
@@ -236,9 +248,18 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   )
 }
 
-function Library({ catalog, data, query, page, request, go, reload, initial, Modal }) {
-  const { resources, projects, edges, generation } = catalog
-  const focus = resources.find((r) => r.key === initial)
+function Library({ catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
+  const { resources, projects, edges, generation, inactive = [] } = catalog
+  const focus = resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
+  const [stage, showStage] = useState(focus?.lifecycle?.Status || 'active')
+  const dormant = new Set(data.Devices?.filter((d) => d.Dormant).map((d) => d.Host))
+  const groups = {
+    active: resources,
+    dormant: resources.filter((n) => dormant.has(n.host)),
+    archived: inactive.filter((n) => n.lifecycle.Status === 'archived'),
+    removed: inactive.filter((n) => n.lifecycle.Status === 'removed'),
+  }
+  const archived = stage === 'archived' || stage === 'removed'
   const start =
     page === 'projects' ? projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
   const [id, pick] = useState(start?.id || '')
@@ -260,7 +281,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial, Mod
   const [busy, lock] = useState(false)
   const project = projects.find((p) => p.id === id)
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
-  const list = project ? members(project) : resources
+  const list = project ? members(project) : groups[stage]
   const hosts = [...new Set(list.map((n) => n.host))]
   const current = hosts.includes(host) ? host : ''
   const scan = { graph: { candidates: list.filter((n) => !current || n.host === current), edges } }
@@ -287,7 +308,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial, Mod
       lock(false)
     }
   }
-  if (!resources.length)
+  if (!resources.length && !inactive.length)
     return (
       <div className="empty">
         <h3>还没有确认入库的资源</h3>
@@ -320,7 +341,10 @@ function Library({ catalog, data, query, page, request, go, reload, initial, Mod
       </section>
     )
   }
-  const values = (n) => [
+  const values = (n) => archived ? [
+    n.name, kinds[n.kind], n.projects.join('、') || '—', n.host,
+    describe(n), n.lifecycle.Actor || '—', new Date(n.lifecycle.At * 1000).toLocaleString('zh-CN', { hour12: false }),
+  ] : [
     n.name,
     kinds[n.kind],
     n.projects.join('、'),
@@ -331,6 +355,19 @@ function Library({ catalog, data, query, page, request, go, reload, initial, Mod
   ]
   return (
     <section className="scanPage">
+      {page === 'resources' && (
+        <>
+          <div className="scanTabs" role="group" aria-label="资源生命周期">
+            {Object.entries({ active: '在管', dormant: '待核对', archived: '已归档', removed: '已移除' }).map(([k, label]) => (
+              <button key={k} aria-pressed={k === stage} onClick={() => { showStage(k); select(''); filter('') }}>
+                {label} · {groups[k].length}
+              </button>
+            ))}
+          </div>
+          {stage === 'dormant' && <p>这些资源的设备已撤销或至少 24 小时未上报心跳。请核对设备状态，独立探测仍按自身结果判断。</p>}
+          {archived && <p>检查已停用。打开资源可查看保留的历史与重新纳管条件。</p>}
+        </>
+      )}
       {project && (
         <div className="between scanGroups">
           <div className="row">
@@ -443,7 +480,14 @@ function Library({ catalog, data, query, page, request, go, reload, initial, Mod
               {selected && (
                 <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
-                  {selected.protocol && (
+                  <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
+                    changed={(next) => {
+                      if (!project) showStage(next)
+                      select('')
+                      reload()
+                      reloadDevices()
+                    }} />
+                  {!selected.lifecycle && selected.protocol && (
                     <div className="row">
                       检查协议 · {selected.protocol.toUpperCase()}
                       {data.Role !== 'viewer' && (
@@ -476,9 +520,9 @@ function Library({ catalog, data, query, page, request, go, reload, initial, Mod
                 </Asset>
               )}
               <Table
-                key={query + current}
+                key={stage + query + current}
                 items={model.nodes.filter((n) => matches(values(n), query))}
-                columns={['资源名称', '类型', '项目归属', '设备', '状态', '检查计划', '最近采样']}
+                columns={['资源名称', '类型', '项目归属', '设备', '状态', ...(archived ? ['操作人', '操作时间'] : ['检查计划', '最近采样'])]}
                 values={values}
                 select={(n) => select(n.key)}
               />

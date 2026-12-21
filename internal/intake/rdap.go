@@ -119,7 +119,9 @@ func (db *Store) evaluateDomains(tx *sql.Tx, space string, p policy, now int64) 
 	return nil
 }
 func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now int64) error {
-	p, e := getPolicy(tx, space)
+	// Load overrides before opening the result set. A PostgreSQL transaction
+	// cannot start a second query while it is consuming registration rows.
+	policies, e := loadLevels(tx, space)
 	if e != nil {
 		return e
 	}
@@ -129,12 +131,8 @@ func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now
 		if e := row.Scan(&key, &r.Domain, &r.Checked, &r.Expires); e != nil {
 			return e
 		}
-		pol, err := resolveResource(tx, space, key, p)
-		if err != nil {
-			return err
-		}
-		r.describe(now, pol.Domain)
 		n := index[key]
+		r.describe(now, policies.resolve(key, n.Projects).Domain)
 		n.Registration = &r
 		if r.State == "bad" && n.Latest != nil && n.Latest.State == "ok" {
 			n.Latest.State = "bad"
@@ -150,7 +148,7 @@ func (db *Store) registerDomains(ctx context.Context) {
 	now := db.now().Unix()
 	var space, key, host string
 	var since int64
-	if db.QueryRow(`SELECT c.space,c.resource,json_extract(n.node,'$.name'),c.since FROM checks c JOIN resources n ON c.space=n.space AND c.resource=n.key LEFT JOIN registrations r ON c.space=r.space AND c.resource=r.resource WHERE c.kind='dns' AND (r.checked IS NULL OR r.checked<c.since OR r.checked<=?-CASE WHEN r.expires>0 THEN 86400 ELSE 3600 END) ORDER BY r.checked LIMIT 1`, now).Scan(&space, &key, &host, &since) != nil {
+	if db.QueryRow(`SELECT c.space,c.resource,json_extract(n.node,'$.name'),c.since FROM checks c JOIN resources n ON c.space=n.space AND c.resource=n.key LEFT JOIN registrations r ON c.space=r.space AND c.resource=r.resource WHERE c.kind='dns' AND (r.checked IS NULL OR r.checked<c.since OR r.checked<=?-CASE WHEN r.expires>0 THEN 86400 ELSE 3600 END) ORDER BY r.checked NULLS FIRST LIMIT 1`, now).Scan(&space, &key, &host, &since) != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
@@ -190,7 +188,7 @@ func (db *Store) registerDomains(ctx context.Context) {
 	if tx.QueryRow("SELECT since FROM checks WHERE space=? AND resource=? AND kind='dns'", space, key).Scan(&current) != nil || current != since {
 		return
 	}
-	if _, e = tx.Exec("INSERT INTO registrations VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET domain=excluded.domain,checked=excluded.checked,expires=excluded.expires", space, key, name, now, reg.Expires); e != nil {
+	if _, e = tx.Exec("INSERT INTO registrations VALUES(?,?,?,?,?) ON CONFLICT(space,resource) DO UPDATE SET domain=excluded.domain,checked=excluded.checked,expires=excluded.expires", space, key, name, now, reg.Expires); e != nil {
 		return
 	}
 	p, e := effective(tx, space, key)

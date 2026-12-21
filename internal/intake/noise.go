@@ -36,6 +36,14 @@ func consecutiveSeries(tx *sql.Tx, query string, seconds int64, cur point, want 
 }
 
 func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message string, now int64) error {
+	// Two otherwise independent hosts may belong to the same incident.
+	// Serialize changes to a group before choosing its leader or last recovery.
+	if db.postgres {
+		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(1885434732,2) WHERE ? OR EXISTS(
+ SELECT 1 FROM incidents WHERE space=? AND resource=? AND rule=? AND ended=0)`, bad, space, key, rule); err != nil {
+			return err
+		}
+	}
 	var cluster string
 	if bad {
 		id := secret()
@@ -79,7 +87,7 @@ func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message
 		return err
 	}
 	var remain, sent, mute int64
-	if err = tx.QueryRow("SELECT sum(ended=0),max(notified),max(muted) FROM incidents WHERE space=? AND cluster=?", space, cluster).Scan(&remain, &sent, &mute); err != nil {
+	if err = tx.QueryRow("SELECT count(*) FILTER(WHERE ended=0),max(notified),max(muted) FROM incidents WHERE space=? AND cluster=?", space, cluster).Scan(&remain, &sent, &mute); err != nil {
 		return err
 	}
 	if remain == 0 && (mute > now || p.maintenance(now)) {
@@ -97,7 +105,7 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 	}
 	var last, mute, count int64
 	var key, msg string
-	e := tx.QueryRow(`SELECT max(notified),max(muted),sum(phase='open') FROM incidents WHERE space=? AND cluster=?`, space, cluster).Scan(&last, &mute, &count)
+	e := tx.QueryRow(`SELECT max(notified),max(muted),count(*) FILTER(WHERE phase='open') FROM incidents WHERE space=? AND cluster=?`, space, cluster).Scan(&last, &mute, &count)
 	if e != nil {
 		return e
 	}

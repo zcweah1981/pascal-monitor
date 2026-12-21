@@ -3,6 +3,7 @@ module github.com/zcweah1981/pascal-monitor
 go 1.24.0
 
 require (
+	github.com/lib/pq v1.12.3
 	golang.org/x/net v0.50.0
 	modernc.org/sqlite v1.38.2
 )

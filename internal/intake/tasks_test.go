@@ -13,7 +13,7 @@ import (
 func TestTaskLeaseAndAuthority(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	db, e := Open(dir)
+	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -23,6 +23,7 @@ import (
 type Store struct {
 	*sql.DB
 	dir, dsn               string
+	postgres               bool
 	backed, checked        atomic.Int64
 	backupError            atomic.Bool
 	now                    func() time.Time
@@ -58,6 +59,9 @@ func Open(dir string) (*Store, error) {
 	}
 	st, err := os.Lstat(dir)
 	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
+		return nil, invalid
+	}
+	if _, err = os.Lstat(filepath.Join(dir, "postgres.id")); !os.IsNotExist(err) {
 		return nil, invalid
 	}
 	file := filepath.Join(dir, "intake.sqlite")
@@ -136,9 +140,6 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(stabilitySchema); err != nil {
 			return err
 		}
-		if err = seedVersions(tx); err != nil {
-			return err
-		}
 		fallthrough
 	case 8:
 		if _, err = tx.Exec(fleetSchema + probeSchema); err != nil {
@@ -149,9 +150,19 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(rescanSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 10:
+		if _, err = tx.Exec(lifecycleSchema + "PRAGMA user_version=11;"); err != nil {
+			return err
+		}
+	case 11:
 	default:
 		return invalid
+	}
+	if version < 8 {
+		if err = seedVersions(tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -168,14 +179,19 @@ func digest(s string) []byte {
 }
 
 func (db *Store) Invite(space, host string) (string, error) {
-	return issueCode(db, space, host, "", db.now())
+	tx, err := db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	code, err := issueCode(tx, space, host, "", db.now())
+	if err != nil {
+		return "", err
+	}
+	return code, tx.Commit()
 }
 
-type executor interface {
-	Exec(string, ...any) (sql.Result, error)
-}
-
-func issueCode(db executor, space, host, issuer string, now time.Time) (string, error) {
+func issueCode(db *sql.Tx, space, host, issuer string, now time.Time) (string, error) {
 	if !discovery.ValidIdentifier(space) || !discovery.ValidIdentifier(host) {
 		return "", invalid
 	}

@@ -127,17 +127,7 @@ func (db *Store) Backup(ctx context.Context, dst string) error {
 			return e
 		}
 	}
-	// Separate read connection keeps requests off the maintenance connection.
-	source, e := sql.Open("sqlite", db.dsn+"&mode=ro")
-	if e != nil {
-		return e
-	}
-	defer source.Close()
-	dest := filepath.Join(stage, "intake.sqlite")
-	if _, e = source.ExecContext(ctx, "VACUUM INTO ?", dest); e != nil {
-		return e
-	}
-	if e = os.Chmod(dest, 0600); e != nil {
+	if e = db.exportData(ctx, stage); e != nil {
 		return e
 	}
 	if e = verifyCopy(stage); e != nil {
@@ -205,8 +195,8 @@ func (db *Store) daily(ctx context.Context) error {
 	dst := filepath.Join(dir, "daily-"+now.Format(dayLayout))
 	if !privatePath(dst, true) {
 		if free, ok := availableBytes(db.dir); ok {
-			info, e := os.Stat(filepath.Join(db.dir, "intake.sqlite"))
-			if e != nil || free < info.Size()*2+(256<<20) {
+			size, e := db.storageBytes()
+			if e != nil || free < size*2+(256<<20) {
 				return invalid
 			}
 		}

@@ -16,13 +16,13 @@ import (
 func probeStore(t *testing.T) *Store {
 	t.Helper()
 	db := fleetStore(t)
-	_, err := db.Exec(`INSERT INTO devices VALUES('a','west',NULL,1,1);
- INSERT INTO scans VALUES('a','west',1,1,1,x'00',x'00');
- INSERT INTO resources VALUES('a','site','west',1,x'00'),('a','dns','west',1,x'00'),('a','tls','west',1,x'00'),('a','private','west',1,x'00'),('a','host','west',1,x'00');
+	_, err := db.Exec(db.fixtureSQL(`INSERT INTO devices VALUES('a','west',NULL,1,1);
+ INSERT INTO scans VALUES('a','west',1,1,1,'{}','{}');
+ INSERT INTO resources VALUES('a','site','west',1,'{}'),('a','dns','west',1,'{}'),('a','tls','west',1,'{}'),('a','private','west',1,'{}'),('a','host','west',1,'{}');
  UPDATE resources SET node=json_object('key',key,'kind',CASE key WHEN 'dns' THEN 'domain' WHEN 'tls' THEN 'certificate' WHEN 'host' THEN 'host' ELSE 'site' END,'name',CASE key WHEN 'private' THEN 'metadata.internal' ELSE 'app.example' END);
  INSERT INTO projects VALUES('a','shop','Shop');
  INSERT INTO project_resources SELECT 'a','shop',key FROM resources;
- INSERT INTO checks VALUES('a','site','http',60,0),('a','dns','dns',300,0),('a','tls','tls',86400,0),('a','private','http',60,0),('a','host','host',30,0);`)
+ INSERT INTO checks VALUES('a','site','http',60,0),('a','dns','dns',300,0),('a','tls','tls',86400,0),('a','private','http',60,0),('a','host','host',30,0);`))
 	if err != nil {
 		t.Fatal(err)
 	}

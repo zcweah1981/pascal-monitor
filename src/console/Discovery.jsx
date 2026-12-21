@@ -231,7 +231,7 @@ function Comparison({ review, query, project }) {
       .join(' ').toLowerCase().includes(query.toLowerCase().trim()))
   const config = (r) => r.prior
     ? (r.prior.checks.length ? '监控中' : '仅登记') + ' · ' + r.prior.projects.join('、')
-    : r.mode === 'ignore' ? '已跳过' : '未入库'
+    : r.lifecycle ? r.change : r.mode === 'ignore' ? '已跳过' : '未入库'
   return (
     <>
       <p>对照当前已确认配置。新增项需选择后再预览，实例替换沿用原服务历史。本次未见或未授权的资源不会自动移除。</p>
@@ -375,7 +375,8 @@ export function Discovery({ data, initial, request, query, states, add, initiali
   const host = device?.Host
   const latest = device?.Revision || 0
   const current = rev || latest
-  const key = JSON.stringify([data.Space, host, current])
+  // A successful rescan can renew the timestamp without creating a revision.
+  const key = JSON.stringify([data.Space, host, current, current === latest ? device?.Received : 0])
   useEffect(() => {
     if (!latest) return
     let canceled = false
@@ -390,7 +391,7 @@ export function Discovery({ data, initial, request, query, states, add, initiali
     return () => {
       canceled = true
     }
-  }, [data, host, current])
+  }, [data, host, current, key])
   if (!device)
     return (
       <div className="empty">

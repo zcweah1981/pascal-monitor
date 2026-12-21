@@ -178,6 +178,9 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if e := tx.QueryRow("SELECT since,seconds FROM checks WHERE space=? AND resource=?", space, key).Scan(&since, &seconds); e != nil {
 		return e
 	}
+	if p.At < since {
+		return nil
+	}
 	prev, err := lastPoint(tx, space, key, since)
 	if err != nil {
 		return err
@@ -280,7 +283,7 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 	if err = readObservers(tx, space, c, index, now); err != nil {
 		return err
 	}
-	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 1000`, func(row *sql.Rows) error {
+	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents WHERE space=? AND resource IN (SELECT key FROM active_resources WHERE space=incidents.space) AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 1000`, func(row *sql.Rows) error {
 		var i incident
 		if err := row.Scan(&i.ID, &i.Key, &i.Rule, &i.Message, &i.Opened, &i.Ended, &i.Phase, &i.Actor, &i.Muted, &i.Cluster); err != nil {
 			return err

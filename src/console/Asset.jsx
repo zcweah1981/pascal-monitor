@@ -243,8 +243,10 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
               {p.title}
             </button>
           ))}
-        <button onClick={locate}>定位拓扑</button>
+        {!n.lifecycle && <button onClick={locate}>定位拓扑</button>}
+        {n.lifecycle && !n.projects.length && <span>已解除归属</span>}
       </div>
+      {children}
       {failed && (
         <p className="red" role="alert">
           资源证据读取失败，请刷新重试。
@@ -317,7 +319,6 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
               </div>
             ))}
           </div>
-          {children}
           {!!n.vantages?.length && <ProbeReadings node={n} request={request} space={data.Space} />}
           {policy && (
             <small>
@@ -328,9 +329,18 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
           <Trend resource={n} request={request} space={data.Space} />
         </>
       ) : (
-        <p>此资源仅登记，未启用监控。</p>
+        n.lifecycle ? (
+          <>
+            <p>
+              {describe(n)} · {when(n.lifecycle.At)}{n.lifecycle.Actor && ' · ' + n.lifecycle.Actor}
+              {n.lifecycle.Status === 'archived' && (n.lifecycle.Monitored ? ' · 归档前已监控' : ' · 归档前仅登记')}。
+              已停用检查，历史按保留策略展示。
+            </p>
+            <Trend resource={n} request={request} space={data.Space} />
+          </>
+        ) : <p>此资源仅登记，未启用监控。</p>
       )}
-      <Related n={n} catalog={catalog} go={go} />
+      {!n.lifecycle && <Related n={n} catalog={catalog} go={go} />}
       {info && <History events={info.Events || []} />}
     </section>
   )

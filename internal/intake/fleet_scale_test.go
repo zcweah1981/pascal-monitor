@@ -17,7 +17,7 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/operations"
 )
 
-// Run the same real transport and SQLite contract at a larger scale on
+// Run the same real transport and storage contract at a larger scale on
 // demand. The clients generate isolated inputs, never read the host Docker API.
 func TestFleetScale(t *testing.T) {
 	sizes := []int{4}
@@ -218,8 +218,8 @@ func runScale(t *testing.T, n int) {
 			t.Fatal("mismatched sample", r.Key)
 		}
 	}
-	var size int64
-	if e := db.QueryRow("SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&size); e != nil {
+	size, e := db.storageBytes()
+	if e != nil {
 		t.Fatal(e)
 	}
 	t.Logf("catalog %d resources=%s database=%d KiB", count, time.Since(before).Round(time.Millisecond), size/1024)

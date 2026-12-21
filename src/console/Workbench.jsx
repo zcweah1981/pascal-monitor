@@ -266,7 +266,7 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
             {versions.map((v) => (
               <option key={v.ID} value={v.ID}>
                 第 {v.ID} 版 · {v.Title} · {when(v.At)}
-                {{ link: ' · 添加跨主机依赖', unlink: ' · 移除跨主机依赖' }[v.Reason]}
+                {{ 'resource-archive': ' · 归档资源', link: ' · 添加跨主机依赖', unlink: ' · 移除跨主机依赖' }[v.Reason]}
                 {v.Archived ? ' · 已合并' : ''}
               </option>
             ))}

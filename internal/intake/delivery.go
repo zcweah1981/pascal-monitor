@@ -190,7 +190,7 @@ func (db *Store) deliver(ctx context.Context) {
 		} else {
 			accepted = db.now().Unix()
 		}
-		if _, err := db.Exec("UPDATE deliveries SET status=?,due=?,accepted=?,receipt=? WHERE id=? AND status='sending'", status, now+30*attempt, accepted, receipt, id); err != nil {
+		if _, err := db.Exec("UPDATE deliveries SET status=?,due=?,accepted=?,receipt=CASE WHEN ? THEN 1 ELSE 0 END WHERE id=? AND status='sending'", status, now+30*attempt, accepted, receipt, id); err != nil {
 			return
 		}
 	}
