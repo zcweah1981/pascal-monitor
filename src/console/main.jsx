@@ -28,6 +28,7 @@ import {
   Newspaper,
   Bell,
   Gear,
+  Globe,
 } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import light from '../prototype/pascal-light.svg?inline'
@@ -37,6 +38,7 @@ import '../prototype/shell.css'
 import './console.css'
 import { CatalogPage } from './Catalog.jsx'
 import { Install } from './Install.jsx'
+import { BatchInstall, HostBatch } from './Fleet.jsx'
 import { Device } from './Device.jsx'
 
 const roles = { owner: '所有者', admin: '管理员', viewer: '只读成员' }
@@ -47,6 +49,7 @@ const pages = {
   resources: ['资源', Database],
   events: ['事件', Bell],
   devices: ['设备管理', HardDrives],
+  probes: ['外部探针', Globe],
   discovery: ['资源发现', Graph],
   policy: ['监控策略', Pulse],
   notifications: ['通知中心', Gear],
@@ -87,6 +90,12 @@ const actions = {
   remove: '移除成员',
   role: '修改角色',
   pair: '添加设备',
+  'pair-hosts': '批量添加设备',
+  'profile-hosts': '设置分组和标签',
+  'probe-invite': '添加外部探针',
+  'probe-revoke': '撤销外部探针',
+  link: '添加跨主机依赖',
+  unlink: '移除跨主机依赖',
   rotate: '重新配对',
   revoke: '撤销设备',
   'cancel-pair': '取消配对',
@@ -258,6 +267,10 @@ function Modal({ close, children }) {
 function Form({ item, data, close, run, busy, error, discover }) {
   const { action, name, host, role, code } = item
   const [copied, set] = useState('')
+  if (item.pairs)
+    return <Modal close={close}><BatchInstall pairs={item.pairs} {...{ data, close, error }} /></Modal>
+  if (action === 'pair-hosts' || action === 'profile-hosts')
+    return <Modal close={close}><HostBatch {...{ item, data, close, busy, error, run }} /></Modal>
   if (action === 'device')
     return (
       <Modal close={close}>
@@ -374,8 +387,12 @@ function Form({ item, data, close, run, busy, error, discover }) {
   )
 }
 
-function Records({ data, page, query, open, switchTo, mark, discover }) {
+function Records({ data, page, query, open, switchTo, mark, discover, go }) {
   const [filter, set] = useState('')
+  const [group, setGroup] = useState('')
+  const [tag, setTag] = useState('')
+  const [checked, check] = useState([])
+  const fleet = page === 'devices'
   const owner = data.Role === 'owner',
     edit = owner || data.Role === 'admin'
   const act = (action, item, text = actions[action]) => (
@@ -383,9 +400,10 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
   )
   const list = {
     devices: {
-      columns: ['设备', '状态', '最后心跳', '最近快照', '快照版本'],
+      columns: ['设备', '状态', '分组与标签', '监控 / 资源', '最后心跳', '最近快照'],
       rows: data.Devices,
-      values: (d) => [d.Host, states[d.State], date(d.Heartbeat), date(d.Received), d.Revision || '—'],
+      values: (d) => [d.Host, states[d.State], [d.Group || '未分组', ...d.Tags].join(' · '),
+        d.Monitored + ' / ' + d.Resources, date(d.Heartbeat), date(d.Received)],
       buttons: (d) =>
         edit && (
           <>
@@ -440,10 +458,13 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
   const choices = [...new Set(rows.map((x) => list.values(x)[1]))]
   const shown = rows.filter(
     (x) =>
+      (!group || (x.Group || '-') === group) &&
+      (!tag || x.Tags.includes(tag)) &&
       (!filter || list.values(x)[1] === filter) &&
       list.values(x).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
-  const table = useTable(shown, list.columns, list.values, filter + '|' + query)
+  const table = useTable(shown, list.columns, list.values, [filter, group, tag, query].join('|'))
+  const selected = shown.filter((d) => checked.includes(d.Host))
   const ops = list.buttons && (edit || page === 'spaces' || page === 'devices')
   return (
     <>
@@ -475,13 +496,32 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
               <option key={x}>{x}</option>
             ))}
           </select>
+          {fleet && (
+            <>
+              <select aria-label="筛选分组" value={group} onChange={(e) => setGroup(e.target.value)}>
+                <option value="">全部分组</option>
+                <option value="-">未分组</option>
+                {[...new Set(rows.map((d) => d.Group).concat(group))].filter((g) => g && g !== '-').sort().map((g) => <option key={g}>{g}</option>)}
+              </select>
+              <select aria-label="筛选标签" value={tag} onChange={(e) => setTag(e.target.value)}>
+                <option value="">全部标签</option>
+                {[...new Set(rows.flatMap((d) => d.Tags).concat(tag))].filter(Boolean).sort().map((v) => <option key={v}>{v}</option>)}
+              </select>
+              {edit && selected.length > 0 && (
+                <>
+                  <button className="border" onClick={() => open({ action: 'profile-hosts', selected })}>设置分组和标签 · {selected.length}</button>
+                  <button onClick={() => check([])}>清除选择</button>
+                </>
+              )}
+            </>
+          )}
           <small>{shown.length} 条记录</small>
         </div>
         {table.sortMenu}
       </div>
       {shown.length ? (
         <>
-          <div className="records">
+          <div className={'records' + (fleet ? ' fleetRecords' : '')}>
             <table>
               <thead>
                 <tr>
@@ -494,7 +534,18 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
                   <tr key={i}>
                     {list.values(x).map((v, j) => (
                       <td key={j} data-field={list.columns[j]}>
-                        {j === 1 && x.State ? (
+                        {fleet && j === 0 && edit ? (
+                          <label className="row">
+                            <input type="checkbox" aria-label={'选择 ' + x.Host} checked={checked.includes(x.Host)}
+                              disabled={selected.length >= 20 && !checked.includes(x.Host)}
+                              onChange={(e) => check(e.target.checked ? [...selected.map((d) => d.Host), x.Host] : checked.filter((h) => h !== x.Host))} />
+                            {v}
+                          </label>
+                        ) : fleet && j === 2 ? (
+                          <div>{x.Group || '未分组'}<small>{x.Tags.join(' · ')}</small></div>
+                        ) : fleet && j === 3 && x.Resources ? (
+                          <button aria-label={'查看 ' + x.Host + ' 的资源'} onClick={() => go('resources', x.Host)}>{v}</button>
+                        ) : j === 1 && x.State ? (
                           <span
                             className={
                               'tag ' + (x.State === 'online' ? 'good' : x.State === 'offline' ? 'red' : 'unknown')
@@ -506,6 +557,7 @@ function Records({ data, page, query, open, switchTo, mark, discover }) {
                           v
                         )}
                         {!j && x.Expires && x.Host ? <small>配对码有效至 {date(x.Expires)}</small> : null}
+                        {fleet && j === 5 && x.Revision > 0 && <small>第 {x.Revision} 版</small>}
                       </td>
                     ))}
                     {ops && (
@@ -582,6 +634,7 @@ function App() {
       if (o.Space) sessionStorage.setItem('pm-space', o.Space)
       set(o)
       warn('')
+      if (o.Role === 'viewer') open((m) => m?.pairs || m?.code || m?.action === 'pair-hosts' || m?.action === 'profile-hosts' ? null : m)
       if (o.Role === 'viewer' && ['audit', 'policy', 'notifications'].includes(page)) go('daily')
     } catch (e) {
       if (n !== epoch.current) return
@@ -601,7 +654,7 @@ function App() {
   }, [])
   useEffect(() => {
     const pairing = modal?.code && modal.host
-    if (!data || (modal && !pairing) || busy) return
+    if (!data || (modal && !pairing && !modal.pairs) || busy) return
     if (pairing) {
       const device = data.Devices?.find((d) => d.Host === pairing)
       if (device?.State === 'online' && !device.Expires && device.Received > modal.previous) {
@@ -609,7 +662,7 @@ function App() {
         return
       }
     }
-    const t = setInterval(() => refresh(data.Space, true), pairing ? 4000 : 15000)
+    const t = setInterval(() => refresh(data.Space, true), pairing || modal?.pairs ? 4000 : 15000)
     return () => clearInterval(t)
   }, [data, modal, busy, page])
   async function run(action, body) {
@@ -625,7 +678,7 @@ function App() {
       }
       if (action === 'login') go('daily')
       open(
-        o.Code
+        o.Pairs ? { pairs: o.Pairs } : o.Code
           ? {
               code: o.Code,
               host: body.host,
@@ -774,6 +827,7 @@ function App() {
                       resources: '仅显示已入库资源，首次检查前为待验证',
                       discovery: '按设备查看采集结果、候选项目与依赖关系',
                       devices: '每 15 秒刷新，连续 90 秒未收到心跳记为离线',
+                      probes: '独立网络探测与控制台检查对照',
                       members: '所有者管理空间和角色，管理员管理设备及只读成员',
                       spaces: '仅显示你已加入的工作空间',
                       audit: '最近 100 条工作空间管理操作',
@@ -785,6 +839,9 @@ function App() {
                 <button className="border" aria-label="刷新" onClick={() => refresh(data.Space)}>
                   <ArrowsClockwise />
                 </button>
+                {page === 'devices' && data.Role !== 'viewer' && (
+                  <button className="border" onClick={() => show({ action: 'pair-hosts' })}>批量添加设备</button>
+                )}
                 {add && data.Role !== 'viewer' && (page !== 'spaces' || data.Role === 'owner') && (
                   <button className="primary" onClick={() => show({ action: add })}>
                     <Plus />
@@ -798,7 +855,7 @@ function App() {
                 {error}
               </p>
             )}
-            {['daily', 'events', 'policy', 'notifications', 'discovery', 'projects', 'resources'].includes(
+            {['daily', 'events', 'policy', 'notifications', 'discovery', 'projects', 'resources', 'probes'].includes(
               page,
             ) ? (
               <CatalogPage
@@ -815,6 +872,7 @@ function App() {
               />
             ) : (
               <Records
+                go={go}
                 discover={discover}
                 key={data.Space + page}
                 data={data}

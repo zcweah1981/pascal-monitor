@@ -3,6 +3,30 @@ import assert from 'node:assert/strict'
 import { changes, projectNames, routes } from '../src/console/discovery.js'
 import { installCommand, quickCommand } from '../src/console/install.js'
 
+test('project topology separates hosts, keeps each confirmed hop and omits other projects', () => {
+  const node = (host, key, kind) => ({ key, host, kind, name: 'same', projects: ['shop'] })
+  const graph = {
+    candidates: [
+      node('A', 'A/host', 'host'), node('A', 'ingress', 'site'), node('A', 'proxy', 'container'),
+      node('A', 'api', 'container'), node('B', 'db', 'database'), node('C', 'worker', 'container'),
+      { ...node('D', 'other', 'container'), projects: ['other'] },
+    ],
+    edges: [
+      { from: 'ingress', to: 'proxy', evidence: 'route:edge/shop/api' },
+      { from: 'proxy', to: 'api', evidence: 'route:edge/shop/api' },
+      ...[['api', 'db'], ['api', 'worker'], ['worker', 'db'], ['api', 'other']].map(([from, to]) =>
+        ({ from, to, evidence: 'manual:cross-host' })),
+    ],
+  }
+  const model = routes(graph, 'shop')
+  assert.deepEqual(model.lanes.map((l) => l.name), ['A', 'B', 'C'])
+  assert.equal(model.lanes[0].host.key, 'A/host')
+  assert.equal(model.lanes[1].host, undefined)
+  assert.deepEqual(model.paths.map((p) => p.chain.map((n) => n.key)), [['ingress', 'proxy', 'api']])
+  assert.deepEqual(model.links.map((p) => p.chain.map((n) => n.key)), [['api', 'db'], ['api', 'worker'], ['worker', 'db']])
+  assert.equal(routes({ ...graph, candidates: graph.candidates.filter((n) => n.host === 'B') }, '').links.length, 0)
+})
+
 test('shared proxy paths stay bound to the exact ingress evidence', () => {
   const graph = { candidates: [{ kind: 'container', key: 'edge', projects: ['a', 'b'] }], edges: [] }
   for (const p of ['a', 'b']) {
@@ -94,4 +118,21 @@ test('managed lifecycle pins the installer without putting a code or a path in t
     { hashes: { installer: 'deadbeef' } },
   ])
     assert.equal(quickCommand({ ...options, ...bad }), '')
+})
+
+test('probe install pins domains and never enables a reader or host control', () => {
+  const options = {
+    origin: 'https://monitor.example', host: 'east-01', mode: 'probe',
+    domains: ['app.example', 'docs.example'], hashes: { amd64: 'a'.repeat(64), arm64: 'b'.repeat(64) },
+    code: 'not-in-command',
+  }
+  const cmd = installCommand(options)
+  assert.ok(cmd.includes('probe-pair') && cmd.includes('-domains app.example,docs.example'))
+  assert.ok(cmd.includes('exec ./pascal-agent probe -identity') && cmd.includes('sha256sum -c -'))
+  assert.ok(!cmd.includes(options.code) && !cmd.includes('sudo') && !cmd.includes('docker') && !cmd.includes(' connect '))
+  const unit = installCommand({ ...options, resident: true })
+  assert.ok(unit.includes('pascal-probe-east-01.service') && unit.includes('NoNewPrivileges=true'))
+  for (const domains of [[], ['127.0.0.1'], ['app.internal'], ['site.com;id'], ['a.example/path'], ['*.example'], ['x.localhost'], ['a.local']]) {
+    assert.equal(installCommand({ ...options, domains }), '')
+  }
 })

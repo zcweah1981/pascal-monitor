@@ -2,6 +2,7 @@ package intake
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -14,6 +15,9 @@ type member struct {
 	Expires    int64
 }
 type device struct {
+	Resources, Monitored                   int
+	Group                                  string
+	Tags                                   []string
 	Host, State                            string
 	Heartbeat, Received, Revision, Expires int64
 }
@@ -22,6 +26,8 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Asset                   *assetView        `json:",omitempty"`
+	Pairs                   []hostPair        `json:",omitempty"`
 	Reliability             *reliability      `json:",omitempty"`
 	Board                   *board            `json:",omitempty"`
 	Policy                  *policy           `json:",omitempty"`
@@ -80,14 +86,22 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 		return err
 	}
 	err = scanRows(tx, `WITH names AS (SELECT host FROM devices WHERE workspace=? UNION SELECT host FROM invitations WHERE workspace=? AND expires>?)
- SELECT n.host,d.paired IS NULL,d.credential IS NULL,coalesce(d.heartbeat,0),coalesce(s.received,0),coalesce(s.revision,0),coalesce(i.expires,0)
+ SELECT n.host,d.paired IS NULL,d.credential IS NULL,coalesce(d.heartbeat,0),coalesce(s.received,0),coalesce(s.revision,0),coalesce(i.expires,0),
+ coalesce(p.group_name,''),coalesce(p.tags,'[]'),coalesce(a.assets,0),coalesce(a.watches,0)
  FROM names n LEFT JOIN devices d ON d.workspace=? AND d.host=n.host
+ LEFT JOIN host_profiles p ON p.space=? AND p.host=n.host
+ LEFT JOIN (SELECT r.host,count(*) assets,sum(EXISTS(SELECT 1 FROM checks c WHERE c.space=r.space AND c.resource=r.key)) watches
+ FROM resources r WHERE r.space=? GROUP BY r.host) a ON a.host=n.host
  LEFT JOIN invitations i ON i.workspace=? AND i.host=n.host AND i.expires>?
  LEFT JOIN scans s ON s.workspace=d.workspace AND s.host=d.host AND s.revision=(SELECT max(revision) FROM scans WHERE workspace=d.workspace AND host=d.host)
  ORDER BY n.host`, func(r *sql.Rows) error {
 		var d device
 		var missing, revoked bool
-		if e := r.Scan(&d.Host, &missing, &revoked, &d.Heartbeat, &d.Received, &d.Revision, &d.Expires); e != nil {
+		var tags string
+		if e := r.Scan(&d.Host, &missing, &revoked, &d.Heartbeat, &d.Received, &d.Revision, &d.Expires, &d.Group, &tags, &d.Resources, &d.Monitored); e != nil {
+			return e
+		}
+		if e := json.Unmarshal([]byte(tags), &d.Tags); e != nil {
 			return e
 		}
 		d.State = deviceState(revoked, d.Heartbeat, now)
@@ -96,7 +110,7 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 		}
 		o.Devices = append(o.Devices, d)
 		return nil
-	}, o.Space, o.Space, now, o.Space, o.Space, now)
+	}, o.Space, o.Space, now, o.Space, o.Space, o.Space, o.Space, now)
 	if err != nil || o.Role == "viewer" {
 		return err
 	}
@@ -168,6 +182,14 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		}
 		return o, tx.Commit()
 	}
+	if op == "resource" && in.Space != "" {
+		o.Asset, err = readAsset(tx, o.Space, in.Target, now)
+		return o, err
+	}
+	if op == "probe-history" && in.Space != "" {
+		err = o.probeHistory(tx, in, now)
+		return o, err
+	}
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
 		if err == nil {
@@ -196,7 +218,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	if in.Space == "" || o.Role == "viewer" {
 		return o, invalid
 	}
-	if op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" {
+	if op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "link" || op == "unlink" {
 		err = o.catalogAction(tx, op, in, now)
 		if err == nil && (op == "project-merge" || op == "confirm") {
 			var p policy
@@ -212,6 +234,14 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	target := in.Name
 	switch op {
+	case "probe-invite", "probe-revoke":
+		target = in.Host
+		err = o.manageProbe(tx, op, in, now)
+	case "pair-hosts", "profile-hosts":
+		if err = o.hostBatch(tx, op, in, at); err != nil {
+			return overview{}, err
+		}
+		return o, tx.Commit()
 	case "create", "rename":
 		if o.Role != "owner" {
 			return o, invalid
@@ -284,6 +314,9 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 			if err == nil && (op == "remove" || in.Role == "viewer") {
 				if _, err = tx.Exec("DELETE FROM joins WHERE space=? AND issuer=?", o.Space, in.Name); err == nil {
 					_, err = tx.Exec("DELETE FROM invitations WHERE workspace=? AND issuer=?", o.Space, in.Name)
+					if err == nil {
+						_, err = tx.Exec("DELETE FROM probes WHERE space=? AND issuer=? AND code IS NOT NULL", o.Space, in.Name)
+					}
 				}
 			}
 		}

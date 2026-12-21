@@ -1,0 +1,158 @@
+// Package webprobe contains the bounded checks used by both vantage points.
+// It has no access to device discovery, host operations or the control database.
+package webprobe
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+)
+
+type Target struct {
+	Kind, Scheme, Domain string
+}
+
+func (q Target) Valid() bool {
+	if !discovery.ValidDomain(q.Domain) || strings.Trim(q.Domain[strings.LastIndexByte(q.Domain, '.')+1:], "0123456789") == "" {
+		return false
+	}
+	for _, suffix := range []string{".local", ".internal", ".localhost", ".onion", ".home.arpa"} {
+		if strings.HasSuffix(q.Domain, suffix) {
+			return false
+		}
+	}
+	return q.Kind == "http" && (q.Scheme == "https" || q.Scheme == "http") || (q.Kind == "tls" || q.Kind == "dns") && q.Scheme == "https"
+}
+
+// A reporter cannot supply a URL, an event text, a status verdict or a timestamp.
+type Result struct {
+	Outcome  string
+	Code     int
+	MS, Days *int
+}
+
+func (r Result) Valid(q Target) bool {
+	if r.Outcome == "http" {
+		if q.Kind == "dns" || r.Code < 100 || r.Code > 599 || r.MS == nil || *r.MS < 0 || *r.MS > 10000 {
+			return false
+		}
+		if q.Scheme == "https" {
+			return r.Days != nil && *r.Days >= 0 && *r.Days <= 365000
+		}
+		return r.Days == nil
+	}
+	if r.Code != 0 || r.MS != nil || r.Days != nil {
+		return false
+	}
+	return r.Outcome == "dns" || r.Outcome == "blocked" || r.Outcome == "dns-ok" && q.Kind == "dns" || r.Outcome == "connect" && q.Kind != "dns"
+}
+
+func (r Result) Describe(q Target) (string, string) {
+	switch r.Outcome {
+	case "dns":
+		return "bad", "DNS 解析失败"
+	case "dns-ok":
+		return "ok", "DNS 正常"
+	case "blocked":
+		return "unknown", "已阻止非公网地址"
+	case "connect":
+		return "bad", "连接或证书校验失败"
+	case "http":
+		if q.Kind == "tls" && r.Days != nil {
+			return "ok", fmt.Sprintf("剩余 %d 天", *r.Days)
+		}
+		if r.MS != nil {
+			state := "bad"
+			if r.Code >= 200 && r.Code < 400 {
+				state = "ok"
+			}
+			return state, fmt.Sprintf("%d · %d ms", r.Code, *r.MS)
+		}
+	}
+	return "unknown", "目标不受支持"
+}
+
+var reserved = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001::/23"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("3fff::/20"),
+}
+
+func PublicIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
+		return false
+	}
+	if ip.Is6() && ip.As16()[0]&0xe0 != 0x20 {
+		return false
+	}
+	for _, r := range reserved {
+		if r.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func Measure(ctx context.Context, q Target) Result {
+	if !q.Valid() {
+		return Result{Outcome: "unsupported"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", q.Domain+".")
+	if err != nil || len(ips) == 0 {
+		return Result{Outcome: "dns"}
+	}
+	ip := ips[0].Unmap()
+	for _, a := range ips {
+		if !PublicIP(a) {
+			return Result{Outcome: "blocked"}
+		}
+		if a.Unmap().Is4() {
+			ip = a.Unmap()
+		}
+	}
+	if q.Kind == "dns" {
+		return Result{Outcome: "dns-ok"}
+	}
+	// Pin the checked address. No proxy, redirects, custom ports or second lookup.
+	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: q.Domain},
+		DialContext: func(c context.Context, network, address string) (net.Conn, error) {
+			_, port, e := net.SplitHostPort(address)
+			if e != nil {
+				return nil, e
+			}
+			return (&net.Dialer{}).DialContext(c, "tcp", net.JoinHostPort(ip.String(), port))
+		}}
+	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return webCheck(ctx, q, client)
+}
+func webCheck(ctx context.Context, q Target, client *http.Client) Result {
+	p := Result{Outcome: "connect"}
+	req, e := http.NewRequestWithContext(ctx, "GET", q.Scheme+"://"+q.Domain+"/", nil)
+	if e != nil {
+		return p
+	}
+	req.Header.Set("User-Agent", "PascalMonitor/1")
+	start := time.Now()
+	resp, e := client.Do(req)
+	if e != nil {
+		return p
+	}
+	defer resp.Body.Close()
+	ms := int(time.Since(start).Milliseconds())
+	p.MS = &ms
+	p.Code = resp.StatusCode
+	p.Outcome = "http"
+	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		days := int(time.Until(resp.TLS.PeerCertificates[0].NotAfter).Hours() / 24)
+		p.Days = &days
+	}
+	return p
+}

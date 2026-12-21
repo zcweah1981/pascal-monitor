@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+	"github.com/zcweah1981/pascal-monitor/internal/webprobe"
 	"net"
 	"net/http"
 	"net/mail"
@@ -162,7 +163,7 @@ func publicDial(ctx context.Context, network, addr string) (net.Conn, error) {
 		return nil, invalid
 	}
 	for _, ip := range ips {
-		if !publicIP(ip) {
+		if !webprobe.PublicIP(ip) {
 			return nil, invalid
 		}
 	}

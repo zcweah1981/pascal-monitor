@@ -39,6 +39,10 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
+	Resources   []string
+	Hosts       []string
+	Group       string
+	Tags        []string
 	Version     int64 `json:"version,omitempty"`
 	Overrides   overrides
 	Cursor      int64
@@ -47,6 +51,7 @@ type input struct {
 	JobID       string   `json:"jobId"`
 	Operation   string   `json:"operation"`
 	Target      string   `json:"target"`
+	Source      string   `json:"source"`
 	Digest      string   `json:"digest"`
 	Space       string   `json:"space"`
 	Name        string   `json:"name"`

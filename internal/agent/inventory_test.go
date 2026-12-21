@@ -23,6 +23,29 @@ func TestInventoryScope(t *testing.T) {
 		t.Fatal("unsupported scope")
 	}
 }
+
+func TestNginxCertificateEvidenceIsScopedAndRedacted(t *testing.T) {
+	config := `http {
+ server { listen 443 ssl; server_name a.example;
+ ssl_certificate /private/leaf.pem; ssl_certificate_key /private/key.pem;
+ location / { proxy_pass http://web:8000; } }
+ server { listen 443 ssl; server_name b.example; location / { proxy_pass http://web:8000; } }
+ }`
+	routes, err := nginxSites("edge", []byte(config))
+	if err != nil || len(routes) != 2 || !routes[0].Certificate || routes[1].Certificate {
+		t.Fatalf("certificate evidence is not scoped to server: %v %v", routes, err)
+	}
+	b, _ := json.Marshal(routes)
+	if strings.Contains(string(b), "private") || strings.Contains(string(b), "pem") {
+		t.Fatal("certificate paths exposed")
+	}
+	dynamic, _ := nginxSites("edge", []byte(strings.ReplaceAll(config, "/private/leaf.pem", "/private/$host.pem")))
+	for _, r := range dynamic {
+		if r.Certificate {
+			t.Fatal("dynamic certificate accepted")
+		}
+	}
+}
 func TestInventoryReadOnlyBindings(t *testing.T) {
 	list := func(path string) ([]byte, error) {
 		if path != "/run/docker.sock" {

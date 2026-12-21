@@ -26,10 +26,11 @@ import (
 const DefaultServer = "https://www.biztint.com"
 
 type Identity struct {
-	Host   string `json:"host"`
-	Server string `json:"server"`
-	CA     []byte `json:"ca,omitempty"`
-	Token  string `json:"token"`
+	Domains []string `json:"domains,omitempty"`
+	Host    string   `json:"host"`
+	Server  string   `json:"server"`
+	CA      []byte   `json:"ca,omitempty"`
+	Token   string   `json:"token"`
 }
 
 type Client struct {
@@ -69,6 +70,10 @@ func private(path string, dir bool) bool {
 // Pair consumes a short-lived code via stdin. Reserve the identity path before
 // contacting the server so a second attempt cannot overwrite a working device.
 func Pair(ctx context.Context, path, server, host, ca string, in io.Reader) error {
+	return pair(ctx, path, server, host, ca, nil, in)
+}
+
+func pair(ctx context.Context, path, server, host, ca string, domains []string, in io.Reader) error {
 	if !private(filepath.Dir(path), true) {
 		return invalid
 	}
@@ -76,7 +81,7 @@ func Pair(ctx context.Context, path, server, host, ca string, in io.Reader) erro
 	if err != nil || len(b) >= 128 {
 		return invalid
 	}
-	id := Identity{Host: host, Server: strings.TrimSuffix(server, "/"), Token: strings.TrimSpace(string(b))}
+	id := Identity{Host: host, Server: strings.TrimSuffix(server, "/"), Token: strings.TrimSpace(string(b)), Domains: domains}
 	if ca != "" {
 		id.CA, err = os.ReadFile(ca)
 		if err != nil || len(id.CA) == 0 || len(id.CA) > 256<<10 || bytes.Contains(id.CA, []byte("PRIVATE KEY")) {
@@ -100,7 +105,11 @@ func Pair(ctx context.Context, path, server, host, ca string, in io.Reader) erro
 		}
 	}()
 	var res struct{ Token string }
-	if err = c.post(ctx, "pair", map[string]string{"host": host}, &res); err != nil {
+	op := "pair"
+	if len(domains) > 0 {
+		op = "probe-pair"
+	}
+	if err = c.post(ctx, op, map[string]string{"host": host}, &res); err != nil {
 		return err
 	}
 	id.Token = res.Token
@@ -175,6 +184,9 @@ func (c *Client) Package(ctx context.Context, dst io.Writer) error {
 }
 
 func (c *Client) post(ctx context.Context, op string, data, result any) error {
+	if strings.HasPrefix(op, "probe-") != (len(c.id.Domains) > 0) {
+		return invalid
+	}
 	raw, err := json.Marshal(data)
 	if err != nil || len(raw) > 4<<20 {
 		return rejected

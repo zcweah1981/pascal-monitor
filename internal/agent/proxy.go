@@ -32,7 +32,7 @@ func proxyFile(path string) ([]byte, error) {
 // Only recognize complete, literal HTTPS root blocks. Never load includes,
 // expand placeholders, query a proxy admin API, or read referenced TLS files.
 var caddyBlock = regexp.MustCompile(`^\s*(?:https://)?([A-Za-z0-9.-]+)\s*\{\s*(?:reverse_proxy)\s+(?:https?://)?([A-Za-z0-9_-]+):([0-9]+)\s*\}`)
-var nginxBlock = regexp.MustCompile(`^\s*server\s*\{\s*listen\s+443\s+ssl\s*;\s*server_name\s+([A-Za-z0-9.-]+)\s*;\s*location\s+/\s*\{\s*proxy_pass\s+https?://([A-Za-z0-9_-]+):([0-9]+)/?\s*;\s*\}\s*\}`)
+var nginxBlock = regexp.MustCompile(`^\s*server\s*\{\s*listen\s+443\s+ssl\s*;\s*server_name\s+([A-Za-z0-9.-]+)\s*;\s*(ssl_certificate\s+/[A-Za-z0-9_./-]+\s*;\s*ssl_certificate_key\s+/[A-Za-z0-9_./-]+\s*;\s*)?location\s+/\s*\{\s*proxy_pass\s+https?://([A-Za-z0-9_-]+):([0-9]+)/?\s*;\s*\}\s*\}`)
 var comment = regexp.MustCompile(`(?m)#[^\n]*`)
 
 func parseRoutes(cfg Config, data []byte) ([]discovery.Route, error) {
@@ -52,11 +52,11 @@ func parseRoutes(cfg Config, data []byte) ([]discovery.Route, error) {
 		if match == nil {
 			return nil, invalid
 		}
-		port, err := strconv.ParseUint(match[3], 10, 16)
+		port, err := strconv.ParseUint(match[len(match)-1], 10, 16)
 		if err != nil || port == 0 {
 			return nil, invalid
 		}
-		rows = append(rows, discovery.Route{Domain: strings.ToLower(match[1]), Proxy: cfg.Proxy, Upstream: match[2], Network: cfg.Network})
+		rows = append(rows, discovery.Route{Domain: strings.ToLower(match[1]), Proxy: cfg.Proxy, Upstream: match[len(match)-2], Network: cfg.Network, Certificate: cfg.Format == "nginx" && match[2] != ""})
 		rest = strings.TrimSpace(rest[len(match[0]):])
 	}
 	return rows, nil

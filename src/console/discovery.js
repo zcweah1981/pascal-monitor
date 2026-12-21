@@ -60,8 +60,13 @@ export function routes(graph, project) {
   const index = new Map(nodes.map((n) => [n.key, n]))
   const incoming = new Map(),
     outgoing = new Map()
+  const links = []
   for (const edge of graph.edges) {
     if (!index.has(edge.from) || !index.has(edge.to)) continue
+    if (edge.evidence === 'manual:cross-host') {
+      links.push({ chain: [index.get(edge.from), index.get(edge.to)], proof: edge.evidence })
+      continue
+    }
     if (!incoming.has(edge.to)) incoming.set(edge.to, [])
     incoming.get(edge.to).push(edge)
     if (!outgoing.has(edge.from)) outgoing.set(edge.from, new Map())
@@ -86,12 +91,17 @@ export function routes(graph, project) {
     }
     if (!matched) append(prefix, '')
   }
-  return {
-    nodes,
-    paths,
-    other: nodes.filter((n) => n.kind !== 'host' && !used.has(n.key)),
-    host: graph.candidates.find((n) => n.kind === 'host'),
+  const other = nodes.filter((n) => n.kind !== 'host' && !used.has(n.key))
+  const host = graph.candidates.find((n) => n.kind === 'host')
+  const lanes = new Map()
+  for (const n of nodes) {
+    const name = n.host || graph.host
+    if (!lanes.has(name)) lanes.set(name, { name, paths: [], other: [], host: n.host ? undefined : host })
+    if (n.kind === 'host') lanes.get(name).host = n
   }
+  for (const p of paths) lanes.get(p.chain[0].host || graph.host).paths.push(p)
+  for (const n of other) lanes.get(n.host || graph.host).other.push(n)
+  return { nodes, paths, other, host, links, lanes: [...lanes.values()] }
 }
 
 export function changes(current, prior) {

@@ -33,7 +33,7 @@ const tabs = [
   ['版本变化', ClockCounterClockwise],
 ]
 function matches(n, text) {
-  return [n.name, kinds[n.kind], ...n.projects, evidence(n)]
+  return [n.name, n.host, kinds[n.kind], ...n.projects, evidence(n)]
     .join(' ')
     .toLowerCase()
     .includes(text.toLowerCase().trim())
@@ -96,16 +96,18 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
     set(key)
     if (getComputedStyle(panel.current).position === 'static') panel.current.scrollIntoView({ block: 'nearest' })
   }
-  const { paths, other, host } = model
-  const shown = paths.filter((p) => p.chain.some((n) => matches(n, query)))
-  const loose = other.filter((n) => matches(n, query))
+  const hasMatch = (p) => p.chain.some((n) => matches(n, query))
+  const links = model.links.filter(hasMatch)
+  const lanes = model.lanes.map((lane) => ({
+    ...lane, paths: lane.paths.filter(hasMatch), other: lane.other.filter((n) => matches(n, query)),
+  })).filter((lane) => lane.paths.length || lane.other.length || (lane.host && matches(lane.host, query)))
   const related = scan.graph.edges.filter((e) => e.from === node.key || e.to === node.key)
   const peers = new Map(model.nodes.map((n) => [n.key, n]))
   const connections = [...new Set(related.map((e) => (e.from === node.key ? e.to : e.from)))]
     .map((k) => peers.get(k))
     .filter(Boolean)
   const Icon = icons[node.kind]
-  function card(n) {
+  function card(n, cross = false) {
     const Glyph = icons[n.kind]
     return (
       <button
@@ -116,7 +118,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         onClick={() => inspect(n.key)}
       >
         <Glyph />
-        <small>{kinds[n.kind]}</small>
+        <small>{cross && n.host + ' · '}{kinds[n.kind]}</small>
         <b>{n.name}</b>
         <small className={n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {describe(n, scan)}
@@ -124,39 +126,49 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
       </button>
     )
   }
+  function path({ chain, proof }, i) {
+    const cross = proof === 'manual:cross-host'
+    return (
+      <div className="scanRoute" key={i}>
+        <div className="chain">
+          {chain.map((n, j) => (
+            <React.Fragment key={n.key}>
+              {j > 0 && <ArrowRight />}
+              {card(n, cross)}
+            </React.Fragment>
+          ))}
+        </div>
+        <small>
+          {cross ? '跨主机依赖 · 管理员已确认' : proof
+            ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + ' · 共享网络 ' + proof.split('/')[1]
+            : '上游待确认'}
+        </small>
+      </div>
+    )
+  }
   return (
     <div className="scanGrid">
       <div className="scanCanvas">
-        {host && (
-          <div className="scanHost">
-            <small>宿主机 · 关联 {host.projects.length} 个项目</small>
-            {card(host)}
-          </div>
-        )}
-        {shown.map(({ chain, proof }, i) => (
-          <div className="scanRoute" key={i}>
-            <div className="chain">
-              {chain.map((n, j) => (
-                <React.Fragment key={n.key}>
-                  {j > 0 && <ArrowRight />}
-                  {card(n)}
-                </React.Fragment>
-              ))}
-            </div>
-            <small>
-              {proof
-                ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + ' · 共享网络 ' + proof.split('/')[1]
-                : '上游待确认'}
-            </small>
-          </div>
+        {links.map(path)}
+        {lanes.map(({ name, host, paths, other }) => (
+          <section className="hostLane" key={name || 'scan'}>
+            {model.lanes.length > 1 && <h3>{name}</h3>}
+            {host && (
+              <div className="scanHost">
+                <small>宿主机 · 关联 {host.projects.length} 个项目</small>
+                {card(host)}
+              </div>
+            )}
+            {paths.map(path)}
+            {other.length > 0 && (
+              <>
+                <small>其他本机资源 · {other.length}</small>
+                <div className="scanLoose">{other.map((n) => card(n))}</div>
+              </>
+            )}
+          </section>
         ))}
-        {loose.length > 0 && (
-          <>
-            <small>未连接到上述路径的资源 · {loose.length}</small>
-            <div className="scanLoose">{loose.map(card)}</div>
-          </>
-        )}
-        {!shown.length && !loose.length && (
+        {!links.length && !lanes.length && (
           <small>{query ? '没有匹配的路径' : '暂未发现可连接的服务，请核对采集范围。'}</small>
         )}
       </div>
@@ -193,7 +205,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
             <small>相邻资源</small>
             {connections.map((n) => (
               <button key={n.key} onClick={() => set(n.key)}>
-                {kinds[n.kind]} · {n.name}
+                {n.host && n.host + ' · '}{kinds[n.kind]} · {n.name}
               </button>
             ))}
           </div>

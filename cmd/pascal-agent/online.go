@@ -16,14 +16,31 @@ func online(ctx context.Context, args []string, in io.Reader, diag io.Writer) er
 	flags.SetOutput(io.Discard)
 	file := flags.String("identity", "", "device file")
 	bad := errors.New("invalid agent arguments")
-	if args[0] == "pair" {
+	if args[0] == "pair" || args[0] == "probe-pair" {
 		server := flags.String("server", uplink.DefaultServer, "HTTPS origin")
 		ca := flags.String("ca", "", "private CA certificate")
 		host := flags.String("host", "", "host")
+		var domains string
+		if args[0] == "probe-pair" {
+			flags.StringVar(&domains, "domains", "", "allowed domain names")
+		}
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *file == "" {
 			return bad
 		}
+		if args[0] == "probe-pair" {
+			return uplink.PairProbe(ctx, *file, *server, *host, *ca, domains, in)
+		}
 		return uplink.Pair(ctx, *file, *server, *host, *ca, in)
+	}
+	if args[0] == "probe" {
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *file == "" {
+			return bad
+		}
+		c, err := uplink.Load(*file)
+		if err != nil {
+			return err
+		}
+		return c.RunProbe(ctx, diag)
 	}
 	var cfg agent.Config
 	discoveryFlags(flags, &cfg)

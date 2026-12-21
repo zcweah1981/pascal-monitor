@@ -144,6 +144,34 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 	return watch, nil
 }
 
+func applyThresholds(p *point, pol policy) {
+	if p.Days != nil && *p.Days < pol.TLS {
+		text := fmt.Sprintf("证书剩余 %d 天", *p.Days)
+		if p.State == "bad" {
+			text = p.Text + " · " + text
+		}
+		p.State = "bad"
+		p.Text = text
+	}
+	if p.State == "ok" && p.MS != nil && pol.Latency > 0 && *p.MS >= pol.Latency {
+		p.State = "warn"
+		p.Text = fmt.Sprintf("响应时间 ≥ %d ms", pol.Latency)
+	}
+	if p.State == "ok" {
+		for _, v := range []struct {
+			value *float64
+			name  string
+			limit int
+		}{{p.CPU, "CPU", pol.CPU}, {p.Memory, "内存", pol.Memory}, {p.Disk, "根分区", pol.Disk}} {
+			if v.value != nil && *v.value >= float64(v.limit) {
+				p.State = "warn"
+				p.Text = fmt.Sprintf("%s 使用率 ≥ %d%%", v.name, v.limit)
+				break
+			}
+		}
+	}
+}
+
 func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error {
 	var since, seconds int64
 	if e := tx.QueryRow("SELECT since,seconds FROM checks WHERE space=? AND resource=?", space, key).Scan(&since, &seconds); e != nil {
@@ -165,27 +193,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if e != nil {
 		return e
 	}
-	if p.Days != nil && *p.Days < pol.TLS {
-		p.State = "bad"
-		p.Text = fmt.Sprintf("证书剩余 %d 天", *p.Days)
-	}
-	if p.State == "ok" && p.MS != nil && pol.Latency > 0 && *p.MS >= pol.Latency {
-		p.State = "warn"
-		p.Text = fmt.Sprintf("响应时间 ≥ %d ms", pol.Latency)
-	}
-	if p.State == "ok" {
-		for _, v := range []struct {
-			value *float64
-			name  string
-			limit int
-		}{{p.CPU, "CPU", pol.CPU}, {p.Memory, "内存", pol.Memory}, {p.Disk, "根分区", pol.Disk}} {
-			if v.value != nil && *v.value >= float64(v.limit) {
-				p.State = "warn"
-				p.Text = fmt.Sprintf("%s 使用率 ≥ %d%%", v.name, v.limit)
-				break
-			}
-		}
-	}
+	applyThresholds(&p, pol)
 	p.Seconds = seconds
 	raw, e := json.Marshal(p)
 	if e != nil {
@@ -255,6 +263,10 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 		}
 		if v.State != "" {
 			n.Latest = &v
+			if kind == "dns" {
+				dns := v
+				n.DNS = &dns
+			}
 		}
 		return nil
 	}, space)
@@ -262,6 +274,9 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 		return err
 	}
 	if err = readRegistrations(tx, space, index, now); err != nil {
+		return err
+	}
+	if err = readObservers(tx, space, c, index, now); err != nil {
 		return err
 	}
 	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 1000`, func(row *sql.Rows) error {

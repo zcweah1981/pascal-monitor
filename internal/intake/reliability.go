@@ -9,6 +9,7 @@ type reliability struct {
 	At, Checked, Backup                               int64
 	BackupFailed, DiskKnown, DiskLow                  bool
 	Checks, Overdue, Pending, Late, Failed, Uncertain int64
+	ProbeChecks, ProbeOverdue                         int64
 	DailyRows, Estimate, Uncapped                     int64
 }
 
@@ -17,31 +18,44 @@ func (db *Store) reliability(tx *sql.Tx, space string, now int64, p policy) (*re
 	free, ok := availableBytes(db.dir)
 	h.DiskKnown = ok
 	h.DiskLow = ok && free < 1<<30
-	var raw, minute, hour, day int64
+	var raw, minute, hour, day, external int64
 	// A missing reading has a grace period of two intervals plus transport slack.
-	e := scanRows(tx, `SELECT c.seconds,count(*),sum(CASE WHEN
+	e := scanRows(tx, `SELECT 0,c.seconds,count(*),sum(CASE WHEN
  max(c.since,coalesce((SELECT s.received FROM samples s WHERE s.space=c.space AND s.resource=c.resource ORDER BY at DESC LIMIT 1),0)) < ?-2*c.seconds-30
  THEN 1 ELSE 0 END)
- FROM checks c WHERE c.space=? AND c.since<=? GROUP BY c.seconds`, func(r *sql.Rows) error {
+ FROM checks c WHERE c.space=? AND c.since<=? GROUP BY c.seconds
+ UNION ALL SELECT 1,c.seconds,count(*),sum(CASE WHEN
+ max(c.since,p.paired,coalesce((SELECT max(at) FROM probe_samples s WHERE s.space=c.space AND s.resource=c.resource AND s.serial=p.serial),0)) < ?-2*c.seconds-30
+ THEN 1 ELSE 0 END)
+ FROM probes p JOIN probe_targets t ON t.space=p.space AND t.name=p.name
+ JOIN checks c ON c.space=t.space AND c.resource=t.resource AND c.kind IN ('http','tls','dns')
+ WHERE p.space=? AND p.credential IS NOT NULL AND c.since<=? GROUP BY c.seconds`, func(r *sql.Rows) error {
+		var probe bool
 		var seconds, n, late int64
-		if e := r.Scan(&seconds, &n, &late); e != nil {
+		if e := r.Scan(&probe, &seconds, &n, &late); e != nil {
 			return e
+		}
+		rows := func(step int64) int64 { return n * ((86400 + step - 1) / step) }
+		h.DailyRows += rows(seconds)
+		if probe {
+			h.ProbeChecks += n
+			h.ProbeOverdue += late
+			external += rows(seconds) * int64(p.RawDays)
+			return nil
 		}
 		h.Checks += n
 		h.Overdue += late
-		rows := func(step int64) int64 { return n * ((86400 + step - 1) / step) }
-		h.DailyRows += rows(seconds)
 		raw += rows(seconds) * int64(p.RawDays)
 		minute += rows(max(60, seconds)) * int64(p.RawDays)
 		hour += rows(max(3600, seconds)) * int64(p.HourDays)
 		day += n * int64(p.DayDays)
 		return nil
-	}, now, space, now)
+	}, now, space, now, now, space, now)
 	if e != nil {
 		return nil, e
 	}
 	// Rounded SQLite page costs from TestCapacityPages, including time indexes.
-	for _, rows := range []int64{raw, minute, hour, day} {
+	for _, rows := range []int64{raw, minute, hour, day, external} {
 		h.Estimate += min(rows, int64(p.MaxRows)) * 640
 		h.Uncapped += rows * 640
 	}

@@ -252,7 +252,7 @@ func nginxSites(proxy string, data []byte) ([]discovery.Route, error) {
 			continue
 		}
 		for _, row := range rows {
-			routes = append(routes, discovery.Route{Domain: row.Domain, Proxy: proxy, Bindings: []discovery.Binding{{Upstream: row.Upstream}}})
+			routes = append(routes, discovery.Route{Domain: row.Domain, Proxy: proxy, Certificate: row.Certificate, Bindings: []discovery.Binding{{Upstream: row.Upstream}}})
 		}
 	}
 	return routes, nil

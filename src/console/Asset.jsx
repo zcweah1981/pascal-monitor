@@ -1,0 +1,305 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { describe, evidence, impactPaths, kinds } from './discovery.js'
+import { Table } from './Discovery.jsx'
+import { Trend, when } from './Monitor.jsx'
+import { compareChecks, localCheck } from './vantage.js'
+
+const percent = (n) => (n == null ? '暂无读数' : Number(n.toFixed(2)) + '%')
+const memory = (n) => (n == null ? '暂无读数' : Number((n / 1048576).toFixed(2)) + ' MiB')
+const unit = (n, suffix) => (n == null ? '暂无读数' : n + suffix)
+const phases = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
+
+function readings(n, device) {
+  const v = n.latest || {}
+  switch (n.kind) {
+    case 'host':
+      return [
+        ['CPU', percent(v.CPU)],
+        ['内存', percent(v.Memory)],
+        ['根分区', percent(v.Disk)],
+        ['累计接收', memory(v.RX)],
+        ['累计发送', memory(v.TX)],
+        ['最后心跳', when(device?.Heartbeat)],
+      ]
+    case 'database':
+    case 'container':
+      return [
+        ['当前实例', v.Instance?.slice(0, 12) || '暂无读数'],
+        ['重启次数', unit(v.Restarts, ' 次')],
+        ['CPU', percent(v.CPU)],
+        ['内存占用', memory(v.Bytes)],
+        ['内存使用率', percent(v.Memory)],
+      ]
+    case 'site':
+      return [
+        ['检查地址', n.protocol ? n.protocol + '://' + n.name + '/' : '未启用'],
+        ['HTTP 状态码', v.Code || '暂无响应'],
+        ['响应时间', unit(v.MS, ' ms')],
+        ...(n.protocol === 'https' ? [['证书剩余', unit(v.Days, ' 天')]] : []),
+      ]
+    case 'certificate':
+      return [
+        ['验证域名', n.name],
+        ['证书剩余', unit(v.Days, ' 天')],
+        ['握手与请求耗时', unit(v.MS, ' ms')],
+      ]
+    case 'domain':
+      return [
+        ['DNS 检查', n.dns?.Text || '待验证'],
+        ['注册域名', n.registration?.Domain || '等待查询'],
+        ['注册到期', when(n.registration?.Expires)],
+        ['上次注册查询', when(n.registration?.Checked)],
+      ]
+    default:
+      return []
+  }
+}
+
+function Related({ n, catalog, go }) {
+  const index = new Map(catalog.resources.map((r) => [r.key, r]))
+  const [filter, search] = useState('')
+  const rows = [false, true].flatMap((reverse) =>
+    [...impactPaths(catalog.edges, n.key, reverse)].map(([key, path]) => ({
+      node: index.get(key),
+      type: reverse ? '依赖此资源' : '此资源依赖',
+      path: (reverse ? [...path].reverse() : path)
+        .map((k) => index.get(k))
+        .map((r) => r.host + ' / ' + r.name)
+        .join(' → '),
+    })),
+  )
+  const values = ({ node, type, path }) => [node.name, type, path, describe(node)]
+  return (
+    <details>
+      <summary>上下游与影响路径 · {rows.length}</summary>
+      {rows.length ? (
+        <>
+          <input
+            aria-label="搜索关联资源"
+            placeholder="搜索主机或资源"
+            value={filter}
+            onChange={(e) => search(e.target.value)}
+          />
+          <Table
+            key={filter}
+            items={rows.filter((r) =>
+              values(r).join(' ').toLowerCase().includes(filter.trim().toLowerCase()),
+            )}
+            columns={['关联资源', '依赖方向', '已确认路径', '监控状态']}
+            values={values}
+            select={(r) => go('resources', r.node.key)}
+          />
+        </>
+      ) : (
+        <p>暂无已确认的服务调用关系。</p>
+      )}
+    </details>
+  )
+}
+
+function History({ events }) {
+  const [query, search] = useState('')
+  const values = (e) => [e.Message, phases[e.Phase], when(e.Opened), when(e.Ended), e.Actor || '—']
+  return (
+    <details>
+      <summary>资源事件 · {events.length}</summary>
+      <small>活动告警及近 30 天结束的事件，最多 100 条，受工作空间保留期限制。</small>
+      {events.length > 0 && (
+        <>
+          <input
+            aria-label="搜索资源事件"
+            placeholder="搜索事件或确认人"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+          <Table
+            key={query}
+            items={events.filter((e) =>
+              values(e).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+            )}
+            columns={['事件', '处理状态', '触发时间', '结束时间', '确认人']}
+            values={values}
+          />
+        </>
+      )}
+    </details>
+  )
+}
+
+function ProbeReadings({ node, request, space }) {
+  const [name, pick] = useState('')
+  const [history, set] = useState(null)
+  const active = node.vantages.filter((v) => v.State !== 'pending')
+  const host = active.find((v) => v.Host === name)?.Host || active[0]?.Host
+  useEffect(() => {
+    if (!host) return
+    let current = true
+    request('probe-history', { space, target: node.key, host })
+      .then((r) => {
+        if (current) set({ host, rows: (r.History || []).reverse() })
+      })
+      .catch(() => {
+        if (current) set({ host, failed: true })
+      })
+    return () => {
+      current = false
+    }
+  }, [host, node, request, space])
+  return (
+    <section className="taskSummary">
+      <h3>多点对照 · {compareChecks(node)}</h3>
+      <span>
+        控制台 · {localCheck(node)?.Text || '待验证'} · {when(localCheck(node)?.At)}
+      </span>
+      {node.vantages.map((v) => (
+        <span key={v.Host} className={'signal-' + v.Latest?.State}>
+          {v.Title} · {v.Host} · {v.Latest?.Text || '待验证'} · {when(v.Latest?.At)}
+        </span>
+      ))}
+      {host && (
+        <details>
+          <summary>外部探针历史 · 近 24 小时</summary>
+          <select aria-label="历史探针" value={host} onChange={(e) => pick(e.target.value)}>
+            {active.map((v) => (
+              <option key={v.Host} value={v.Host}>
+                {v.Title} · {v.Host}
+              </option>
+            ))}
+          </select>
+          {history?.host !== host ? (
+            <p>读取中…</p>
+          ) : history.failed ? (
+            <p role="alert">读取外部历史失败</p>
+          ) : (
+            <Table
+              key={host}
+              items={history.rows}
+              columns={['采样时间', '检查状态', '结果', 'HTTP 状态码', '响应时间', '证书剩余']}
+              values={(v) => [
+                when(v.At),
+                { ok: '正常', bad: '异常', warn: '超限', unknown: '未知' }[v.State],
+                v.Text,
+                v.Code || '—',
+                unit(v.MS, ' ms'),
+                unit(v.Days, ' 天'),
+              ]}
+            />
+          )}
+        </details>
+      )}
+    </section>
+  )
+}
+
+export function Asset({ node: n, data, catalog, go, request, close, locate, schedule, children }) {
+  const [info, set] = useState(null)
+  const [failed, warn] = useState(false)
+  const ref = useRef()
+  useEffect(() => {
+    ref.current.scrollIntoView({ block: 'start' })
+  }, [])
+  useEffect(() => {
+    let current = true
+    request('resource', { space: data.Space, target: n.key })
+      .then(({ Asset }) => {
+        if (!current) return
+        set(Asset)
+        warn(false)
+      })
+      .catch(() => {
+        if (current) warn(true)
+      })
+    return () => {
+      current = false
+    }
+  }, [data.Space, n, request])
+  const device = data.Devices?.find((d) => d.Host === n.host)
+  const service = info?.Revision === n.revision && info.Service
+  const monitored = n.checks.length > 0
+  const policy = info?.Policy
+  return (
+    <section className="event assetDetail" aria-label="资源详情" ref={ref}>
+      <div className="between">
+        <div>
+          <small>
+            {kinds[n.kind]} · {n.host} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
+          </small>
+          <h2>{n.name}</h2>
+        </div>
+        <div className="row">
+          <span className={'tag signal-' + (n.latest?.State || 'unknown')}>{describe(n)}</span>
+          <button className="border" onClick={close}>
+            收起详情
+          </button>
+        </div>
+      </div>
+      <div className="row">
+        <small>项目归属</small>
+        {catalog.projects
+          .filter((p) => n.projects.includes(p.title))
+          .map((p) => (
+            <button key={p.id} className="border" onClick={() => go('projects', p.id)}>
+              {p.title}
+            </button>
+          ))}
+        <button onClick={locate}>定位拓扑</button>
+      </div>
+      {failed && (
+        <p className="red" role="alert">
+          资源证据读取失败，请刷新重试。
+        </p>
+      )}
+      {!failed && !info && <small>读取资源详情…</small>}
+      <div className="taskSummary">
+        <b>
+          发现依据 · 第 {n.revision} 版 {info?.Revision === n.revision && ' · ' + when(info.Received)}
+        </b>
+        <span>{evidence(n)}</span>
+        {service && (
+          <>
+            {service.project && (
+              <span>
+                Compose 项目 {service.project} · 服务 {service.service} · 槽位 {service.slot}
+              </span>
+            )}
+            <span>
+              发现时实例 {service.instance.slice(0, 12)} · 网络 {service.networks?.join('、') || '未提供'}
+            </span>
+          </>
+        )}
+        {n.kind === 'database' && <small>监控数据库容器的运行状态和资源消耗，未登录数据库执行查询。</small>}
+      </div>
+      {monitored ? (
+        <>
+          <div className="between">
+            <h3>{['host', 'database', 'container'].includes(n.kind) ? 'Agent 采样' : '控制台探测'}</h3>
+            <small>
+              {schedule} · 最近采样 {when(n.latest?.At)}
+            </small>
+          </div>
+          <div className="deviceStats">
+            {readings(n, device).map(([label, value]) => (
+              <div key={label}>
+                <small>{label}</small>
+                <b>{value}</b>
+              </div>
+            ))}
+          </div>
+          {children}
+          {!!n.vantages?.length && <ProbeReadings node={n} request={request} space={data.Space} />}
+          {policy && (
+            <small>
+              生效策略 · 连续失败 {policy.Failures} 次 · 连续超限 {policy.Pressure} 次 · 连续恢复{' '}
+              {policy.Recoveries} 次
+            </small>
+          )}
+          <Trend resource={n} request={request} space={data.Space} />
+        </>
+      ) : (
+        <p>此资源仅登记，未启用监控。</p>
+      )}
+      <Related n={n} catalog={catalog} go={go} />
+      {info && <History events={info.Events || []} />}
+    </section>
+  )
+}

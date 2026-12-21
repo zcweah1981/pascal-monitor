@@ -158,7 +158,10 @@ function Strategy({ board, project, list, data, request, reload }) {
 
 function Timeline({ board, list, query, jump }) {
   const names = new Map(list.map((n) => [n.key, n.name]))
-  const values = (t) => [when(t.At), t.Action, t.Name || names.get(t.Key), rules[t.Rule], t.Message || '—']
+  const values = (t) => [
+    when(t.At), t.Action, t.Name || names.get(t.Key),
+    t.Rule.startsWith('probe:') ? '外部探针 · ' + t.Rule.slice(6) : rules[t.Rule], t.Message || '—',
+  ]
   const rows = (board.Timeline || []).filter((t) =>
     values(t).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
@@ -236,9 +239,7 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
   const points = current?.board.Frame
   const events = current?.board.Active || []
   const graph = {
-    candidates: historical
-      .filter((n) => n.host === node?.host)
-      .map((n) => ({ ...n, instance: '', latest: points?.[n.key] })),
+    candidates: historical.map((n) => ({ ...n, instance: '', latest: points?.[n.key] })),
     edges: snapshot?.Edges || [],
   }
   const event =
@@ -265,6 +266,7 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
             {versions.map((v) => (
               <option key={v.ID} value={v.ID}>
                 第 {v.ID} 版 · {v.Title} · {when(v.At)}
+                {{ link: ' · 添加跨主机依赖', unlink: ' · 移除跨主机依赖' }[v.Reason]}
                 {v.Archived ? ' · 已合并' : ''}
               </option>
             ))}
@@ -478,7 +480,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                         <span>
                           <b>{n.name}</b>
                           <small>
-                            {kinds[n.kind]} · {when(n.latest?.At)}
+                            {n.host} · {kinds[n.kind]} · {when(n.latest?.At)}
                           </small>
                         </span>
                         <span className={'signal-' + n.latest?.State}>{describe(n)}</span>

@@ -214,7 +214,7 @@ export function Install({ host, code, discovery }) {
           <strong>在终端提示时输入配对码</strong>
           <code>{code}</code>
           <div className="between">
-            <small>5 分钟内有效，收到首份快照后自动进入发现页</small>
+            <small>{discovery ? '5 分钟内有效，收到首份快照后自动进入发现页' : '签发后 5 分钟内有效，仅限本机使用'}</small>
             <button onClick={() => copy(code, '已复制配对码')}>
               <Copy />
               复制配对码
@@ -227,7 +227,7 @@ export function Install({ host, code, discovery }) {
           {info}
         </small>
       )}
-      {action === 'install' && (
+      {action === 'install' && discovery && (
         <button className="primary" onClick={() => discovery(host)}>
           查看发现结果
           <ArrowRight />

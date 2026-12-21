@@ -81,6 +81,8 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 		limitBytes := int64(4096)
 		if r.PathValue("action") == "preview" {
 			limitBytes = 4 << 20
+		} else if r.PathValue("action") == "probe-invite" {
+			limitBytes = 16 << 10
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limitBytes))
 		dec.DisallowUnknownFields()

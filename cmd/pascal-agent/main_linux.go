@@ -18,11 +18,17 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "pair", "connect", "check", "inventory", "resident", "disconnect", "task-once", "task-check":
+		case "pair", "connect", "probe-pair", "probe", "check", "inventory", "resident", "disconnect", "task-once", "task-check":
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			var err error
 			if (os.Args[1] == "task-once" || os.Args[1] == "task-check") && len(os.Args) == 2 {
 				err = taskOnce(ctx, os.Args[1] == "task-check")
+			} else if os.Args[1] == "probe" || os.Args[1] == "probe-pair" {
+				if os.Geteuid() == 0 {
+					fmt.Fprintln(os.Stderr, "请用普通用户运行外部探针")
+					os.Exit(1)
+				}
+				err = online(ctx, os.Args[1:], os.Stdin, os.Stderr)
 			} else if os.Args[1] == "pair" || os.Args[1] == "connect" {
 				err = online(ctx, os.Args[1:], os.Stdin, os.Stderr)
 			} else {

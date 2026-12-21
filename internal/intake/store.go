@@ -139,7 +139,12 @@ func migrate(db *sql.DB) error {
 		if err = seedVersions(tx); err != nil {
 			return err
 		}
+		fallthrough
 	case 8:
+		if _, err = tx.Exec(fleetSchema + probeSchema); err != nil {
+			return err
+		}
+	case 9:
 	default:
 		return invalid
 	}
@@ -172,6 +177,12 @@ func issueCode(db executor, space, host, issuer string, now time.Time) (string, 
 	code := secret()
 	_, err := db.Exec("DELETE FROM invitations WHERE expires<=?", now.Unix())
 	if err != nil {
+		return "", err
+	}
+	// A cancelled or expired invitation must not label a later, unrelated host.
+	if _, err = db.Exec(`DELETE FROM host_profiles WHERE space=? AND host=?
+ AND NOT EXISTS(SELECT 1 FROM devices WHERE workspace=space AND host=host_profiles.host)
+ AND NOT EXISTS(SELECT 1 FROM invitations WHERE workspace=space AND host=host_profiles.host)`, space, host); err != nil {
 		return "", err
 	}
 	_, err = db.Exec(`INSERT INTO invitations(workspace,host,code,expires,issuer) VALUES(?,?,?,?,?)

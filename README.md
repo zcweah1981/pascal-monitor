@@ -10,6 +10,8 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 [打开控制台](https://www.biztint.com/) · [首次登录与权限](docs/console.md) · [部署和回退](docs/intake.md)
 
+[多主机监控与独立探针](docs/multi-host.md)支持按分组或标签管理设备，批量签发每台主机独立的配对码。确认入库后，可在同一项目按主机查看拓扑，标明跨主机调用关系，在资源详情核对生效策略、读数和影响路径。使用不同网络的普通 Linux 用户接入外部探针，可将 DNS、HTTP 和 TLS 结果与控制台对照。
+
 在仓库根目录执行 `npm ci`、`npm run build:agents`、`npm run build:console`，然后执行 `go build ./cmd/pascal-server`。正式界面随服务端二进制交付。每次前端改动后重新构建，使用 HTTPS 访问。
 
 ## 交互原型

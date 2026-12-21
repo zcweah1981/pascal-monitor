@@ -4,16 +4,20 @@ function safePath(path) {
 }
 
 // The pairing secret never forms part of the copied command.
-export function installCommand({ origin, host, hashes, mode, socket, proxy, file, network, resident = false }) {
+export function installCommand({ origin, host, hashes, mode, socket, proxy, file, network, resident = false, domains }) {
   if (
     !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||
     !identifier.test(host) ||
-    !['host', 'docker', 'caddy', 'nginx'].includes(mode)
+    !['host', 'docker', 'caddy', 'nginx', 'probe'].includes(mode)
   )
     return ''
   if (!['amd64', 'arm64'].every((arch) => /^[a-f0-9]{64}$/.test(hashes?.[arch]))) return ''
+  const probe = mode === 'probe'
+  if (probe && (!Array.isArray(domains) || !domains.length || domains.length > 16 || !domains.every(publicDomain))) return ''
+  const connect = probe ? 'probe' : 'connect'
+  const baseDir = (probe ? 'pascal-probe-' : 'pascal-') + host
   let flags = ''
-  if (mode !== 'host') {
+  if (mode !== 'host' && !probe) {
     if (!safePath(socket) || socket.endsWith('/docker.sock')) return ''
     flags += ' -docker-socket ' + socket
   }
@@ -25,7 +29,7 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
       flags += ' -network ' + network
     }
   }
-  const service = 'pascal-agent-' + host + '.service'
+  const service = (probe ? 'pascal-probe-' : 'pascal-agent-') + host + '.service'
   const base = resident
     ? [
         'case "$HOME" in /*) ;; *) exit 1 ;; esac',
@@ -36,19 +40,19 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
         '[ ! -e "$unit" ] && [ ! -L "$unit" ] && [ "$(systemctl --user show ' +
           service +
           ' -p LoadState --value)" = not-found ] || { echo "服务已存在"; exit 1; }',
-        'dir="$HOME/pascal-' + host + '"',
+        'dir="$HOME/' + baseDir + '"',
         'mkdir "$dir"',
         'trap \'if [ ! -e "$dir/device.json" ]; then rm -f "$dir/pascal-agent"; rmdir "$dir"; fi\' EXIT',
       ]
-    : ['dir=$(mktemp -d "$HOME/pascal-' + host + '.XXXXXXXX")']
+    : ['dir=$(mktemp -d "$HOME/' + baseDir + '.XXXXXXXX")']
   const start = resident
     ? [
         'set -C',
         'cat > "$unit" <<UNIT',
         '[Unit]',
-        'Description=Pascal Monitor Agent ' + host,
+        'Description=Pascal Monitor ' + (probe ? 'Probe ' : 'Agent ') + host,
         '[Service]',
-        'ExecStart=$dir/pascal-agent connect -identity $dir/device.json' + flags,
+        'ExecStart=$dir/pascal-agent ' + connect + ' -identity $dir/device.json' + flags,
         'NoNewPrivileges=true',
         'UMask=0077',
         'Restart=on-failure',
@@ -62,7 +66,7 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
         'systemctl --user is-active ' + service,
         '[ "$(loginctl show-user "$(id -u)" -p Linger --value)" = yes ] || echo "尚未确认开机自启，请让管理员为此账号启用 linger"',
       ]
-    : ['exec ./pascal-agent connect -identity "$dir/device.json"' + flags]
+    : ['exec ./pascal-agent ' + connect + ' -identity "$dir/device.json"' + flags]
   return [
     '(',
     'set -eu',
@@ -77,14 +81,14 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
     ...base,
     'cd "$dir"',
     'echo "安装目录 $dir"',
-    'curl --proto "=https" -fsS --max-time 120 -o pascal-agent "' +
+    'curl -q --proto "=https" -fsS --max-time 120 -o pascal-agent "' +
       origin +
       '/downloads/pascal-agent-linux-$arch"',
     'printf "%s  pascal-agent\\n" "$sha" | sha256sum -c -',
     'chmod 700 pascal-agent',
     'read -r -s -p "请输入一次性配对码 " code',
     'echo',
-    'printf "%s" "$code" | ./pascal-agent pair -server ' +
+    'printf "%s" "$code" | ./pascal-agent ' + (probe ? 'probe-pair -domains ' + domains.join(',') : 'pair') + ' -server ' +
       origin +
       ' -host ' +
       host +
@@ -93,6 +97,12 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
     ...start,
     ')',
   ].join('\n')
+}
+
+export function publicDomain(domain) {
+  return typeof domain === 'string' && domain.length <= 253 &&
+    /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(domain) &&
+    !/\.(?:\d+|internal|local|localhost|onion|home\.arpa)$/.test(domain)
 }
 
 // The terminal reads the pairing code separately. Authenticate the complete

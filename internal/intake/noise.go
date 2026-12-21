@@ -7,12 +7,16 @@ import (
 )
 
 func consecutive(tx *sql.Tx, space, key string, since, seconds int64, cur point, want int) (bool, error) {
+	return consecutiveSeries(tx, "SELECT payload FROM samples WHERE space=? AND resource=? AND received>=? ORDER BY at DESC LIMIT ?", seconds, cur, want, space, key, since, want)
+}
+
+func consecutiveSeries(tx *sql.Tx, query string, seconds int64, cur point, want int, args ...any) (bool, error) {
 	if want <= 1 {
 		return true, nil
 	}
 	last := cur.At
 	n := 0
-	err := scanRows(tx, "SELECT payload FROM samples WHERE space=? AND resource=? AND received>=? ORDER BY at DESC LIMIT ?", func(row *sql.Rows) error {
+	err := scanRows(tx, query, func(row *sql.Rows) error {
 		var raw []byte
 		var p point
 		if e := row.Scan(&raw); e != nil {
@@ -27,7 +31,7 @@ func consecutive(tx *sql.Tx, space, key string, since, seconds int64, cur point,
 		n++
 		last = p.At
 		return nil
-	}, space, key, since, want)
+	}, args...)
 	return n == want, err
 }
 

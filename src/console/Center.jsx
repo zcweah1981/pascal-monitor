@@ -45,7 +45,7 @@ const local = (t) =>
   t ? new Date(t * 1000 - new Date(t * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
 function Health({ h, refresh }) {
   const at = (value) => value ? new Date(value * 1000).toLocaleString('zh-CN', {hour12:false}) : '等待首次检查'
-  const issue = h.Overdue || h.Late || h.Failed || h.Uncertain || h.BackupFailed || h.DiskLow ||
+  const issue = h.Overdue || h.ProbeOverdue || h.Late || h.Failed || h.Uncertain || h.BackupFailed || h.DiskLow ||
     (h.Checked && h.At - h.Checked > 90) || (h.Backup && h.At - h.Backup > 90000)
   const mib = (bytes) => (bytes / 1048576).toFixed(1)
   return (
@@ -67,6 +67,7 @@ function Health({ h, refresh }) {
         <div>
           <h3>当前工作空间</h3>
           <p>{h.Checks} 项检查 · {h.Overdue} 项采样超时</p>
+          {h.ProbeChecks > 0 && <p>外部探针另有 {h.ProbeChecks} 项检查 · {h.ProbeOverdue} 项采样超时</p>}
           <p>投递中或排队 {h.Pending} · 超期 {h.Late} · 近 24 小时失败 {h.Failed} · 待核对 {h.Uncertain}</p>
           <p>预计每日 {h.DailyRows.toLocaleString()} 条原始样本 · 保留期内约 {mib(h.Estimate)} MiB</p>
           {h.Estimate < h.Uncapped && <p className="red">条数上限会缩短保留期，完整保留约需 {mib(h.Uncapped)} MiB。</p>}
@@ -355,7 +356,7 @@ export function Candidates({ event, catalog, choose }) {
         rows.map(({ node, score, reasons }, i) => (
           <div key={node.key}>
             <button type="button" onClick={() => choose(node.key)}>
-              {i + 1}. {node.name} · {score} 分
+              {i + 1}. {node.host} / {node.name} · {score} 分
             </button>
             <small>{reasons.join(' · ')}</small>
           </div>
@@ -399,7 +400,9 @@ export function Impact({ event, catalog, go }) {
       <small>
         {event.Rule === 'offline'
           ? '设备离线仅表示内部读数中断，公网结果独立判断。'
-          : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
+          : event.Rule.startsWith('probe:')
+            ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
+            : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
       {event.Ended ? (
         <small>事件已结束，请在项目回放中查看当时的根因候选。</small>
@@ -417,7 +420,7 @@ export function Impact({ event, catalog, go }) {
             {incoming.has(n.key)
               ? [...incoming.get(n.key)]
                   .reverse()
-                  .map((k) => nodes.get(k)?.name)
+                  .map((k) => nodes.get(k)?.host + ' / ' + nodes.get(k)?.name)
                   .join(' → ')
               : n.name}{' '}
             · {n.name} {n.latest?.Text || '无读数'}

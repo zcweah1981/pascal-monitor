@@ -1,4 +1,8 @@
+import { Asset } from './Asset.jsx'
+import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
+import { Links } from './Links.jsx'
+import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
@@ -240,21 +244,22 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   )
 }
 
-function Library({ catalog, data, query, page, request, go, reload, initial }) {
+function Library({ catalog, data, query, page, request, go, reload, initial, Modal }) {
   const { resources, projects, edges, generation } = catalog
   const focus = resources.find((r) => r.key === initial)
   const start =
     page === 'projects' ? projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
   const [id, pick] = useState(start?.id || '')
-  const [host, filter] = useState(focus?.host || '')
+  const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
   const [key, select] = useState(focus?.key || '')
   const [view, switchView] = useState(start && focus ? '拓扑图' : page === 'projects' ? '概览' : '明细表')
   const graph = view === '拓扑图'
   function openView(next, n) {
     if (n) {
       select(n.key)
-      filter(n.host)
+      if (next === '明细表') filter(n.host)
     }
+    if (next === '拓扑图') filter('')
     switchView(next)
   }
   const [op, action] = useState('')
@@ -265,7 +270,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
   const list = project ? members(project) : resources
   const hosts = [...new Set(list.map((n) => n.host))]
-  const current = hosts.includes(host) ? host : graph ? hosts[0] : ''
+  const current = hosts.includes(host) ? host : ''
   const scan = { graph: { candidates: list.filter((n) => !current || n.host === current), edges } }
   const model = routes(scan.graph, '')
   const selected = model.nodes.find((n) => n.key === key)
@@ -305,6 +310,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
       return [
         p.title,
         all.some((n) => n.kind === 'site') ? '含网站入口' : '无网站入口',
+        new Set(all.map((n) => n.host)).size,
         all.length,
         all.filter((n) => n.projects.length > 1).length,
         summary(all),
@@ -315,7 +321,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
         <Table
           key={query}
           items={projects.filter((p) => matches(projectRow(p), query))}
-          columns={['项目名称', '入口类型', '资源', '共享资源', '监控状态']}
+          columns={['项目名称', '入口类型', '主机', '资源', '共享资源', '监控状态']}
           values={projectRow}
           select={choose}
         />
@@ -338,7 +344,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
           <div className="row">
             <button onClick={() => choose()}>全部项目</button>
             <h2>{project.title}</h2>
-            <small>{list.length} 项资源</small>
+            <small>{hosts.length} 台主机 · {list.length} 项资源</small>
           </div>
           {data.Role !== 'viewer' && (
             <div className="row">
@@ -403,12 +409,18 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
       {(graph || view === '明细表') && (
         <>
           {hosts.length > 1 && (
-            <select aria-label="筛选设备" value={current} onChange={(e) => filter(e.target.value)}>
-              {!graph && <option value="">全部设备</option>}
+            <div className="between scanGroups">
+            <select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
+              <option value="">全部设备</option>
               {hosts.map((h) => (
                 <option key={h}>{h}</option>
               ))}
             </select>
+            {graph && project && data.Role !== 'viewer' && (
+              <Links {...{ list, catalog, project, request, reload, Modal }} space={data.Space} focus={node?.key}
+                showAll={(k) => { filter(''); select(k) }} />
+            )}
+            </div>
           )}
           {graph && node ? (
             <Topology
@@ -422,6 +434,9 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
                 switchView('明细表')
               }}
             >
+              {!!node.vantages?.length && node.checks.length > 0 && (
+                <button className="border" onClick={() => openView('明细表', node)}>{compareChecks(node)}</button>
+              )}
               {node.checks.length > 0 && (
                 <button className="border" onClick={() => openView('性能', node)}>
                   查看性能
@@ -434,15 +449,8 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
           ) : (
             <>
               {selected && (
-                <aside className="scanDetail">
-                  <strong>
-                    {selected.name} · {describe(selected)}
-                  </strong>
-                  <div>
-                    {selected.host} · 第 {selected.revision} 版 · {evidence(selected)}
-                  </div>
-                  <div>归属 · {selected.projects.join('、')}</div>
-                  <div>检查计划 · {schedule(selected.checks)}</div>
+                <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
+                  locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
                   {selected.protocol && (
                     <div className="row">
                       检查协议 · {selected.protocol.toUpperCase()}
@@ -473,11 +481,7 @@ function Library({ catalog, data, query, page, request, go, reload, initial }) {
                       {error && <small role="alert">{error}</small>}
                     </div>
                   )}
-                  {selected.checks.length > 0 && (
-                    <Trend key={selected.key} resource={selected} request={request} space={data.Space} />
-                  )}
-                  <button onClick={() => select('')}>收起详情</button>
-                </aside>
+                </Asset>
               )}
               <Table
                 key={query + current}
@@ -523,6 +527,7 @@ export function CatalogPage(props) {
     return <Discovery {...props} initialize={data.Role === 'viewer' ? null : start} />
   if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>
   if (!catalog) return <p>正在读取项目…</p>
+  if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
   if (['daily', 'events'].includes(page))
     return <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />
   return scan ? (

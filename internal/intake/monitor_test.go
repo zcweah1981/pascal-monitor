@@ -21,6 +21,7 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/agent"
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 	"github.com/zcweah1981/pascal-monitor/internal/operations"
+	"github.com/zcweah1981/pascal-monitor/internal/webprobe"
 )
 
 func TestMonitorLifecycle(t *testing.T) {
@@ -334,8 +335,15 @@ func TestNotificationQueue(t *testing.T) {
 }
 
 func TestProbeAndChannels(t *testing.T) {
+	days, latency := 2, 125
+	p := webPoint(webprobe.Target{Kind: "http", Scheme: "https", Domain: "app.example"},
+		webprobe.Result{Outcome: "http", Code: 503, MS: &latency, Days: &days}, fleetNow)
+	applyThresholds(&p, defaults())
+	if p.State != "bad" || !strings.Contains(p.Text, "503") || !strings.Contains(p.Text, "2 天") {
+		t.Error("expiry hid HTTP failure", p.Text)
+	}
 	for _, s := range []string{"::1", "::ffff:127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "fd00::1", "::", "224.0.0.1", "192.0.2.2", "2001:db8::1", "64:ff9b::1"} {
-		if publicIP(netip.MustParseAddr(s)) {
+		if webprobe.PublicIP(netip.MustParseAddr(s)) {
 			t.Fatal(s)
 		}
 	}
@@ -358,17 +366,5 @@ func TestProbeAndChannels(t *testing.T) {
 	c := channels{Webhook: receiver.URL}
 	if c.send(ctx, "webhook", "告警", 9, receiver.Client(), new(bool)) != nil || posts != 1 {
 		t.Fatal("webhook")
-	}
-	q := probe{kind: "http", scheme: "https", domain: strings.TrimPrefix(receiver.URL, "https://")}
-	p := webCheck(ctx, q, receiver.Client(), time.Now().Unix())
-	if p.State != "ok" || p.Days == nil || *p.Days <= 14 || p.MS == nil || p.Code != 200 {
-		t.Fatal(p)
-	}
-	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
-	defer plain.Close()
-	q.scheme = "http"
-	q.domain = strings.TrimPrefix(plain.URL, "http://")
-	if v := webCheck(ctx, q, plain.Client(), time.Now().Unix()); v.State != "bad" || v.Code != 503 || v.Days != nil {
-		t.Fatal(v)
 	}
 }

@@ -1,6 +1,7 @@
 import { Destination, Impact } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
+import { probeOverview } from './vantage.js'
 
 const phase = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
 const channels = { wecom: '企业微信', feishu: '飞书', email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
@@ -246,12 +247,13 @@ export function summary(nodes) {
   const active = nodes.filter((n) => n.checks.length)
   if (!active.length) return '仅登记'
   if (active.some((n) => n.latest?.State === 'bad')) return '异常'
+  if (active.some((n) => n.vantages?.some((v) => v.State === 'online' && v.Latest?.State === 'bad'))) return '外部异常'
   if (active.some((n) => n.latest?.State === 'warn')) return '有风险'
   if (active.some((n) => n.latest?.State === 'unknown')) return '状态未知'
   return active.every((n) => n.latest) ? '正常' : '待验证'
 }
 const tone = (text) =>
-  text === '正常' ? 'good' : text === '异常' ? 'red' : text === '有风险' ? 'warn' : 'unknown'
+  text === '正常' ? 'good' : text === '异常' || text === '外部异常' ? 'red' : text === '有风险' ? 'warn' : 'unknown'
 
 export function Monitor({ catalog, data, query, request, page, go, Table, reload }) {
   const { projects, resources } = catalog,
@@ -340,6 +342,7 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
   const lead = active.find((e) => e.Phase === 'open') || active[0]
   const target = index.get(lead?.Key)
   const count = resources.filter((n) => n.latest?.At).length
+  const external = probeOverview(catalog.probes)
   return (
     <div className="dailyMonitor">
       <section className="briefing">
@@ -374,6 +377,12 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
           {lead ? '查看影响路径' : projects.length ? '全部项目' : '设备管理'} <ArrowRight />
         </button>
       </section>
+      {external && (
+        <button className="item between" onClick={() => go('probes')}>
+          <span><b>外部探针</b><small>{external}</small></span>
+          <span className="row">多点对照 <ArrowRight /></span>
+        </button>
+      )}
       <div className="split">
         <section>
           <h2>项目状态</h2>

@@ -173,9 +173,19 @@ func prune(tx *sql.Tx, now int64) error {
 	if _, e := tx.Exec("DELETE FROM agent_cost WHERE at<=?", now-86400); e != nil {
 		return e
 	}
+	if _, e := tx.Exec("DELETE FROM probes WHERE code IS NOT NULL AND expires<=?", now); e != nil {
+		return e
+	}
 	for _, space := range spaces {
 		p, e := getPolicy(tx, space)
 		if e != nil {
+			return e
+		}
+		if _, e = tx.Exec("DELETE FROM probe_samples WHERE space=? AND at<?", space, now-int64(p.RawDays)*86400); e != nil {
+			return e
+		}
+		if _, e = tx.Exec(`DELETE FROM probe_samples WHERE space=? AND (serial,resource,at) IN (
+ SELECT serial,resource,at FROM probe_samples WHERE space=? ORDER BY at DESC LIMIT -1 OFFSET ?)`, space, space, p.MaxRows); e != nil {
 			return e
 		}
 		for _, q := range []struct {

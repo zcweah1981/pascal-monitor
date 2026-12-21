@@ -51,8 +51,13 @@ func TestCapacityPages(t *testing.T) {
 	after := size()
 	run(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<200)
  INSERT INTO aggregates SELECT space,key,60,1797775800+i*60,? FROM seq CROSS JOIN resources`, bucket)
-	t.Logf("bytes/row raw %.2f aggregate %.2f", float64(after-before)/20000, float64(size()-after)/20000)
-	if after <= before || size() <= after {
+	agg := size()
+	ms, days := 1234, 90
+	external, _ := json.Marshal(point{At: 1797775800, State: "ok", Text: "200 · 1234 ms", Code: 200, MS: &ms, Days: &days, Seconds: 60})
+	run(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<200)
+ INSERT INTO probe_samples SELECT space,'observer1234567890123456',key,1797775800+i*60,? FROM seq CROSS JOIN resources`, external)
+	t.Logf("bytes/row raw %.2f aggregate %.2f probe %.2f", float64(after-before)/20000, float64(agg-after)/20000, float64(size()-agg)/20000)
+	if after <= before || agg <= after || size() <= agg {
 		t.Fatal("missing rows")
 	}
 }
