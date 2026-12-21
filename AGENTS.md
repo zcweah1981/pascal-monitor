@@ -225,6 +225,9 @@ refactor: extract report summary formatter
 
 ### 6. 本地验证与验收边界
 
+- 在 SERVERHOST-TEST 测试或构建前后检查磁盘可用空间和 Docker 占用。优先在本地构建，仅上传所需产物。为每次测试记录独立目录、镜像、容器、网络和临时服务的归属，长测设置容量保护与到期退出。
+- 成功、失败或中断后，及时清理本次不再使用的文件、构建产物和临时资源，核对路径、挂载、引用和运行状态后再删除。保留运行中依赖、必要回退副本及用户数据。复查剩余空间和原服务状态。共享缓存按当次授权范围清理，不执行全局镜像、容器或卷清理。
+
 - 前端使用 Node.js 22 或 24，首次检出运行 `npm ci`。先检查本地 5206 端口，已有本项目服务可复用，否则运行 `npm run dev`。按改动在浏览器走受影响的场景，发现向导入口为 `/?view=install`。
 - 静态托管改动先运行 `npm run build` 再运行 `npm run test:sites`。产物必须包含 `dist/client/index.html`、`dist/server/index.js` 和 `dist/.openai/hosting.json`。离线交付运行 `npm run offline` 并检查生成文件。`npm test` 包含托管和工作空间测试，依赖先前构建。
 - Go 1.24+，改动运行 `gofmt`、`go test ./...`、`go vet ./...` 和 [样本预览](README.md#发现预览)。设备链路验证见[接入文档](docs/intake.md)。修改身份或归类规则时复验乱序、跨主机、容器替换、权限不足、歧义和敏感字段拒绝。
