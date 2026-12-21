@@ -24,7 +24,7 @@ function readings(n, device) {
     case 'database':
     case 'container':
       return [
-        ['当前实例', v.Instance?.slice(0, 12) || '暂无读数'],
+        ['最近采样实例', v.Instance?.slice(0, 12) || '暂无读数'],
         ['重启次数', unit(v.Restarts, ' 次')],
         ['CPU', percent(v.CPU)],
         ['内存占用', memory(v.Bytes)],
@@ -193,6 +193,7 @@ function ProbeReadings({ node, request, space }) {
 
 export function Asset({ node: n, data, catalog, go, request, close, locate, schedule, children }) {
   const [info, set] = useState(null)
+  const [history, expand] = useState(false)
   const [failed, warn] = useState(false)
   const ref = useRef()
   useEffect(() => {
@@ -200,7 +201,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
   }, [])
   useEffect(() => {
     let current = true
-    request('resource', { space: data.Space, target: n.key })
+    request('resource', { space: data.Space, target: n.key, operation: history ? 'instances' : '' })
       .then(({ Asset }) => {
         if (!current) return
         set(Asset)
@@ -212,7 +213,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
     return () => {
       current = false
     }
-  }, [data.Space, n, request])
+  }, [data.Space, n, request, history])
   const device = data.Devices?.find((d) => d.Host === n.host)
   const service = info?.Revision === n.revision && info.Service
   const monitored = n.checks.length > 0
@@ -269,6 +270,37 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
         )}
         {n.kind === 'database' && <small>监控数据库容器的运行状态和资源消耗，未登录数据库执行查询。</small>}
       </div>
+      {n.instance && n.latest?.Instance && n.latest.Instance !== n.instance && (
+        <div className="between">
+          <span className="warn">采样实例与已确认的发现记录不同。请核对复扫结果，历史仍按同一服务保留。</span>
+          <button className="border" onClick={() => go('discovery', n.host)}>查看发现</button>
+        </div>
+      )}
+      {n.instance && (
+        <details onToggle={(e) => expand(e.currentTarget.open)}>
+          <summary>实例历史{history && info?.Instances?.length > 0 && ' · ' + info.Instances.length + ' 个采样阶段'}</summary>
+          {history && info?.Revision === n.revision && info.Instances?.length > 0 ? (
+            <>
+              <small>
+                根据保留的原始采样区分实例，时间表示首次和最后一次观测。{info.MoreInstances && '仅展示最近 100 个阶段。'}
+              </small>
+              <Table
+                columns={['容器实例', '阶段', '首次采样', '末次采样', '采样数']}
+                items={info.Instances}
+                values={(v) => [
+                  v.Instance.slice(0, 12), v === info.Instances[0] ? '最近' : '历史',
+                  when(v.First), when(v.Last), v.Count,
+                ]}
+              />
+            </>
+          ) : (
+            <small>
+              {failed ? '读取失败，请刷新重试。' : info?.Revision === n.revision && info?.Instances
+                ? '尚无可识别实例的采样。' : '正在读取实例历史…'}
+            </small>
+          )}
+        </details>
+      )}
       {monitored ? (
         <>
           <div className="between">

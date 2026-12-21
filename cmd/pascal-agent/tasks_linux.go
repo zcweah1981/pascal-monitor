@@ -124,6 +124,14 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string) {
 				}
 				conn.Close()
 			}
+			if h.Containers == nil {
+				h.Containers = make(map[string]agent.Reading, len(watch))
+			}
+			for _, key := range watch {
+				if _, ok := h.Containers[key]; !ok {
+					h.Containers[key] = agent.Reading{State: "unknown"}
+				}
+			}
 		}
 		cost := meter.read()
 		h.Process = nil

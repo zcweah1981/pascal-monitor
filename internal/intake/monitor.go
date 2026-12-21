@@ -35,6 +35,7 @@ type point struct {
 	CPU, Memory, Disk                *float64
 	RX, TX, Bytes, Restarts, Counter *uint64
 	Instance                         string `json:",omitempty"`
+	ServiceOnly                      bool   `json:",omitempty"`
 	MS, Days                         *int
 	Code                             int `json:",omitempty"`
 }

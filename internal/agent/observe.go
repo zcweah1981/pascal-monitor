@@ -34,6 +34,9 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 	out := map[string]Reading{}
 	graph, err := discovery.Classify(s)
 	if err != nil || s.Docker != "ok" {
+		for _, key := range watch {
+			out[key] = Reading{State: "unknown"}
+		}
 		return out
 	}
 	states := map[string]string{}
@@ -42,7 +45,7 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 	}
 	instances := map[string]string{}
 	for _, n := range graph.Candidates {
-		if instanceID.MatchString(n.Instance) {
+		if n.Instance != "" {
 			instances[n.Key] = n.Instance
 		}
 	}
@@ -62,9 +65,11 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 			for key := range jobs {
 				id := instances[key]
 				r := Reading{State: "missing"}
-				if id != "" {
+				if instanceID.MatchString(id) {
 					r = Reading{State: states[id], Instance: id}
 					r.measure(ctx)
+				} else if id != "" {
+					r.State = "unknown"
 				}
 				mu.Lock()
 				out[key] = r

@@ -7,6 +7,15 @@ export const kinds = {
   database: '数据库',
 }
 export const moduleLabel = { ok: '已采集', denied: '权限不足', unchecked: '未检查' }
+export function scanStatus(d) {
+  if (d.Rescan === 'pending') return '等待复扫结果'
+  if (d.Rescan === 'expired') return '复扫超时'
+  if (d.AwaitingScan && d.State !== 'revoked') return '等待新身份上报'
+  if (d.ResultRevision !== d.Revision) return ''
+  if (d.Rescan === 'updated') return '复扫有变化'
+  if (d.Rescan === 'unchanged') return '复扫无变化'
+  return ''
+}
 const reasons = {
   running: '运行中',
   stopped: '已停止',
@@ -36,6 +45,8 @@ export function evidence(node) {
 }
 
 export function describe(node, scan) {
+  if (node.instance && node.latest?.Instance && node.instance !== node.latest.Instance)
+    return '采样实例 · ' + node.latest.Text
   if (node.checks) return node.checks.length ? node.latest?.Text || '待验证' : '仅登记'
   if (node.excluded) return reasons[node.excluded] || '不推荐'
   if (node.instance && scan.states[node.instance]) return reasons[scan.states[node.instance]]
@@ -104,6 +115,64 @@ export function routes(graph, project) {
   return { nodes, paths, other, host, links, lanes: [...lanes.values()] }
 }
 
+function missingReason(node, graph) {
+  const source = ['container', 'database'].includes(node.kind)
+    ? 'docker'
+    : ['site', 'domain', 'certificate'].includes(node.kind) ? 'proxy' : ''
+  const state = graph[source]
+  if (!source || !state || state === 'ok') return '本次未见'
+  return (source === 'docker' ? 'Docker ' : '代理') + moduleLabel[state]
+}
+
+// Review against the confirmed inventory, not just the immediately preceding
+// scan. Manual projects, ignored keys and check selection are independent.
+export function reviewScan({ graph }, catalog) {
+  const { host, candidates } = graph
+  const known = new Map(catalog.resources.filter((n) => n.host === host).map((n) => [n.key, n]))
+  const ignored = new Set(catalog.ignored)
+  const seen = new Set(candidates.map((n) => n.key))
+  const initial = !known.size
+  const links = (edges) => {
+    const bySource = new Map()
+    for (const { from, to, evidence } of edges) {
+      if (!known.has(from) || !known.has(to) || !seen.has(to) || evidence === 'manual:cross-host') continue
+      if (!bySource.has(from)) bySource.set(from, [])
+      bySource.get(from).push([to, evidence])
+    }
+    for (const pairs of bySource.values()) pairs.sort()
+    return bySource
+  }
+  const before = links(catalog.edges)
+  const after = links(graph.edges)
+  const rows = candidates.map((node) => {
+    const { key, projects, kind } = node
+    const prior = known.get(key)
+    const row = {
+      key, node, prior,
+      projects: prior?.projects || (projects.length ? projects : kind === 'host' ? [host] : []),
+    }
+    if (!prior) {
+      if (ignored.has(key)) return { ...row, mode: 'ignore', change: '已跳过' }
+      if (!initial) return { ...row, mode: 'defer', change: '新增待确认' }
+      return { ...row, mode: node.recommended && !node.excluded ? 'monitor' : 'ignore', change: '首次发现' }
+    }
+    const partial = (graph.docker !== 'ok' && ['site', 'certificate', 'domain'].includes(kind)) ||
+      (graph.proxy !== 'ok' && prior.evidence === 'proxy-routes')
+    if (partial) return { ...row, mode: 'defer', change: '证据不完整' }
+    const mode = prior.checks.length ? 'monitor' : 'record'
+    let change = '未变化'
+    if (prior.instance !== node.instance) change = '实例替换'
+    else if (prior.kind !== kind || prior.name !== node.name || prior.evidence !== node.evidence) change = '识别变化'
+    else if (prior.excluded !== node.excluded) change = '状态变化'
+    else if (graph.docker === 'ok' && graph.proxy === 'ok' &&
+      JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key))) change = '依赖变化'
+    return { ...row, mode, change }
+  })
+  const absent = [...known.values()].filter((n) => !seen.has(n.key))
+    .map((prior) => ({ key: prior.key, prior, projects: prior.projects, change: missingReason(prior, graph) }))
+  return { rows, absent, initial }
+}
+
 export function changes(current, prior) {
   function links(graph) {
     const map = new Map()
@@ -139,7 +208,7 @@ export function changes(current, prior) {
       tags.push('识别变化')
     if (tags.length) result.push([node, tags.join('、')])
   }
-  for (const node of before.values()) result.push([node, '本次未见'])
+  for (const node of before.values()) result.push([node, missingReason(node, current.graph)])
   return result
 }
 

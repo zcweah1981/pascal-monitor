@@ -103,14 +103,7 @@ func (db *Store) handle(action, token string, body io.Reader) (any, error) {
 		}
 		return map[string]bool{"ok": true}, tx.Commit()
 	case "heartbeat":
-		res, err := db.Exec("UPDATE devices SET heartbeat=? WHERE credential=?", db.now().Unix(), digest(token))
-		if err != nil {
-			return nil, err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return nil, sql.ErrNoRows
-		}
-		return map[string]bool{"ok": true}, nil
+		return db.heartbeat(token)
 	default:
 		var host string
 		if err := db.QueryRow("SELECT host FROM devices WHERE credential=?", digest(token)).Scan(&host); err != nil {

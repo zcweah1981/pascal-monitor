@@ -158,11 +158,33 @@ type importRow struct {
 	Checks []check `json:"checks"`
 }
 type importPlan struct {
+	replayed  bool
 	ID        string           `json:"id"`
 	Expires   int64            `json:"expires"`
 	Confirmed bool             `json:"confirmed"`
 	Rows      []importRow      `json:"rows"`
 	Edges     []discovery.Edge `json:"edges"`
+}
+
+// A host can be initialized alongside other hosts. A gap in the sequence
+// represents a different catalog edit (policy, rename, link, etc.). Never
+// rebase over such a change, or over another decision for this same host.
+func importCurrent(tx *sql.Tx, space, host string, base, current int64) error {
+	if base == current {
+		return nil
+	}
+	if base < 0 || base > current {
+		return conflict
+	}
+	var count int64
+	if err := tx.QueryRow(`SELECT count(*) FROM imports
+ WHERE space=? AND applied>? AND applied<=? AND host<>?`, space, base, current, host).Scan(&count); err != nil {
+		return err
+	}
+	if count != current-base {
+		return conflict
+	}
+	return nil
 }
 
 func rules(kind string) []check {
@@ -181,18 +203,14 @@ func validProject(title string) bool {
 	return validTitle(title) && strings.TrimSpace(title) == title && title != "?" && title != "*" && strings.IndexFunc(title, unicode.IsControl) < 0
 }
 
-func prepare(scan *scanView, c *catalog, choices []choice, now int64) (*importPlan, error) {
+func prepare(scan *scanView, known map[string]bool, choices []choice, now int64) (*importPlan, error) {
 	if len(choices) != len(scan.Graph.Candidates) {
 		return nil, badBody
-	}
-	known := make(map[string]bool)
-	for _, r := range c.Resources {
-		known[r.Key] = true
 	}
 	selected := make(map[string]bool)
 	plan := &importPlan{ID: secret(), Expires: now + 600, Edges: []discovery.Edge{}}
 	seen := map[string]bool{}
-	count := 0
+	remember := false
 	kinds := map[string]string{}
 	for _, n := range scan.Graph.Candidates {
 		kinds[n.Key] = n.Kind
@@ -204,8 +222,11 @@ func prepare(scan *scanView, c *catalog, choices []choice, now int64) (*importPl
 		seen[v.Key] = true
 		row := importRow{choice: v, Reused: known[v.Key], Checks: []check{}}
 		switch v.Mode {
-		case "ignore":
+		case "defer", "ignore":
 			row.Projects = nil
+			if v.Mode == "ignore" && !row.Reused {
+				remember = true
+			}
 		case "monitor", "record":
 			if len(v.Projects) == 0 || len(v.Projects) > 1024 {
 				return nil, badBody
@@ -221,13 +242,12 @@ func prepare(scan *scanView, c *catalog, choices []choice, now int64) (*importPl
 				row.Checks = rules(kinds[v.Key])
 			}
 			selected[v.Key] = true
-			count++
 		default:
 			return nil, badBody
 		}
 		plan.Rows = append(plan.Rows, row)
 	}
-	if count == 0 {
+	if len(selected) == 0 && (len(known) == 0 || !remember) {
 		return nil, badBody
 	}
 	for _, edge := range scan.Graph.Edges {
@@ -240,7 +260,9 @@ func prepare(scan *scanView, c *catalog, choices []choice, now int64) (*importPl
 
 func freshScan(tx *sql.Tx, space, host string, revision, now int64) (*scanView, error) {
 	var active bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE workspace=? AND host=? AND credential IS NOT NULL)", space, host).Scan(&active); err != nil {
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM devices d LEFT JOIN scan_requests s ON s.space=d.workspace AND s.host=d.host
+ WHERE d.workspace=? AND d.host=? AND d.credential IS NOT NULL AND coalesce(s.awaiting,0)=0
+ AND (s.requested_ns IS NULL OR s.requested_ns/1000000000<=? OR s.completed>0))`, space, host, now-rescanTTL).Scan(&active); err != nil {
 		return nil, err
 	}
 	if !active {
@@ -292,18 +314,26 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		return badBody
 	}
 	if op == "preview" {
-		if generation != in.Generation {
-			return conflict
+		if err := importCurrent(tx, o.Space, in.Host, in.Generation, generation); err != nil {
+			return err
 		}
 		scan, err := freshScan(tx, o.Space, in.Host, in.Revision, now)
 		if err != nil {
 			return err
 		}
-		c, err := readCatalog(tx, o.Space)
+		known := make(map[string]bool)
+		err = scanRows(tx, "SELECT key FROM resources WHERE space=? AND host=?", func(r *sql.Rows) error {
+			var key string
+			if err := r.Scan(&key); err != nil {
+				return err
+			}
+			known[key] = true
+			return nil
+		}, o.Space, in.Host)
 		if err != nil {
 			return err
 		}
-		o.Plan, err = prepare(scan, c, in.Choices, now)
+		o.Plan, err = prepare(scan, known, in.Choices, now)
 		if err != nil {
 			return err
 		}
@@ -321,7 +351,7 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec("DELETE FROM imports WHERE confirmed IS NULL AND expires<=?", now); err != nil {
+		if _, err = tx.Exec("DELETE FROM imports WHERE space=? AND confirmed IS NULL AND expires<=?", o.Space, now); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO imports(space,id,actor,host,revision,generation,expires,plan) VALUES(?,?,?,?,?,?,?,?)`, o.Space, o.Plan.ID, o.User, in.Host, in.Revision, generation, o.Plan.Expires, body)
@@ -331,7 +361,7 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	var base int64
 	var done bool
 	err := tx.QueryRow(`SELECT generation,confirmed IS NOT NULL,plan FROM imports
- WHERE space=? AND id=? AND actor=? AND host=? AND revision=?`, o.Space, in.PreviewID, o.User, in.Host, in.Revision).Scan(&base, &done, &body)
+ WHERE space=? AND id=? AND actor=? AND host=? AND revision=? AND (confirmed IS NOT NULL OR expires>?)`, o.Space, in.PreviewID, o.User, in.Host, in.Revision, now).Scan(&base, &done, &body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict
 	}
@@ -348,12 +378,15 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	if err = json.Unmarshal(body, &o.Plan); err != nil {
 		return err
 	}
-	o.Plan.Confirmed = true
 	if done {
+		o.Plan.Confirmed, o.Plan.replayed = true, true
 		return nil
 	}
-	if base != generation || now >= o.Plan.Expires {
+	if now >= o.Plan.Expires {
 		return conflict
+	}
+	if err = importCurrent(tx, o.Space, in.Host, base, generation); err != nil {
+		return err
 	}
 	scan, err := freshScan(tx, o.Space, in.Host, in.Revision, now)
 	if err != nil {
@@ -362,9 +395,10 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	if err = applyPlan(tx, o.Space, scan, o.Plan, now); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("UPDATE imports SET confirmed=? WHERE space=? AND id=?", now, o.Space, o.Plan.ID); err != nil {
+	if _, err = tx.Exec("UPDATE imports SET confirmed=?,applied=? WHERE space=? AND id=?", now, generation+1, o.Space, o.Plan.ID); err != nil {
 		return err
 	}
+	o.Plan.Confirmed = true
 	return o.changed(tx, op, in.Host, now)
 }
 
@@ -426,7 +460,7 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 	if s.Graph.Docker == "ok" && s.Graph.Proxy == "ok" {
 		selected := []string{}
 		for _, row := range p.Rows {
-			if row.Mode != "ignore" {
+			if row.Mode == "monitor" || row.Mode == "record" {
 				selected = append(selected, row.Key)
 			}
 		}
@@ -440,6 +474,9 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		}
 	}
 	for _, r := range p.Rows {
+		if r.Mode == "defer" {
+			continue
+		}
 		if r.Mode == "ignore" {
 			if !r.Reused {
 				if _, err := tx.Exec("INSERT INTO ignored VALUES(?,?) ON CONFLICT DO NOTHING", space, r.Key); err != nil {
@@ -450,6 +487,9 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		}
 		n := nodes[r.Key]
 		if r.Mode == "record" {
+			if _, err := tx.Exec("DELETE FROM checks WHERE space=? AND resource=?", space, r.Key); err != nil {
+				return err
+			}
 			if _, err := tx.Exec("UPDATE incidents SET ended=?,phase='disabled' WHERE space=? AND resource=? AND ended=0", now, space, r.Key); err != nil {
 				return err
 			}
@@ -466,7 +506,6 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		for _, q := range []string{
 			"DELETE FROM ignored WHERE space=? AND key=?",
 			"DELETE FROM project_resources WHERE space=? AND resource=?",
-			"DELETE FROM checks WHERE space=? AND resource=?",
 		} {
 			if _, err = tx.Exec(q, space, r.Key); err != nil {
 				return err
@@ -481,7 +520,14 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 			}
 		}
 		for _, rule := range r.Checks {
-			if _, err = tx.Exec("INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,?,?,?)", space, r.Key, rule.Kind, rule.Seconds, now); err != nil {
+			// Keep the existing sample window and in-flight probe leases. The
+			// classification can switch between container and database.
+			if _, err = tx.Exec(`UPDATE checks SET kind=?,seconds=? WHERE space=? AND resource=?
+ AND (kind<>? OR seconds<>?)`, rule.Kind, rule.Seconds, space, r.Key, rule.Kind, rule.Seconds); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(`INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,?,?,?)
+ ON CONFLICT(space,resource,kind) DO NOTHING`, space, r.Key, rule.Kind, rule.Seconds, now); err != nil {
 				return err
 			}
 		}

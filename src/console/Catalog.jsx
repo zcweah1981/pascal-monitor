@@ -6,10 +6,11 @@ import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
-import { kinds, describe, evidence, routes, projectNames } from './discovery.js'
+import { kinds, describe, evidence, routes, projectNames, reviewScan } from './discovery.js'
 import { Monitor, Notifications, Trend, summary } from './Monitor.jsx'
 
-const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过' }
+const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过', defer: '稍后确认' }
+const included = (r) => r.mode === 'monitor' || r.mode === 'record'
 const matches = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
 function schedule(checks) {
   return (
@@ -71,32 +72,19 @@ function Assign({ row, names, save, close, Modal }) {
 
 function Initialize({ scan, catalog: initial, request, data, query, exit, go, Modal }) {
   const [catalog] = useState(initial)
-  const { host, candidates } = scan.graph
-  const [rows, update] = useState(() => {
-    const known = new Map(catalog.resources.map((n) => [n.key, n]))
-    return candidates.map((node) => {
-      const { key, recommended, excluded, projects } = node
-      const prior = known.get(key)
-      const mode = prior
-        ? prior.checks.length
-          ? 'monitor'
-          : 'record'
-        : recommended && !excluded && !catalog.ignored.includes(key)
-          ? 'monitor'
-          : 'ignore'
-      return {
-        key,
-        node,
-        mode,
-        projects: prior?.projects || (projects.length ? projects : node.kind === 'host' ? [host] : []),
-      }
-    })
-  })
+  const { host } = scan.graph
+  const [review] = useState(() => reviewScan(scan, catalog))
+  const [rows, update] = useState(review.rows)
   const [editing, edit] = useState(null)
   const [plan, preview] = useState(null)
   const [error, warn] = useState('')
+  const [conflict, stale] = useState(false)
   const [busy, lock] = useState(false)
-  const active = rows.filter((r) => r.mode !== 'ignore')
+  const active = rows.filter(included)
+  const remember = !review.initial && rows.some((r) => r.mode === 'ignore' && !r.prior && r.change !== '已跳过')
+  const device = data.Devices?.find((d) => d.Host === host)
+  const changed = conflict || device?.Revision !== scan.revision || device?.AwaitingScan || device?.State === 'revoked'
+  const waiting = device?.Rescan === 'pending'
   const missing = active.filter((r) => !r.projects.length || r.projects.some((p) => Array.from(p).length > 48))
   const names = [
     ...new Set([
@@ -123,10 +111,10 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
         else preview(null)
       }
     } catch (e) {
-      if (op === 'cancel-preview' && e.status === 409) preview(null)
+      if (e.status === 409) stale(true)
       warn(
         e.status === 409
-          ? '快照、归属或预览已变化，请退出后重新初始化。'
+          ? '快照、配置或预览已变化。请返回最新发现，重新核对后提交。'
           : e.status === 400
             ? '请核对归属，项目名限 48 字，不能单独使用 * 或 ?。'
             : e.message,
@@ -136,23 +124,23 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
     }
   }
   const index = new Map(rows.map((r) => [r.key, r.node]))
-  const planned = (plan?.rows || []).filter((r) => r.mode !== 'ignore')
+  const planned = (plan?.rows || []).filter(included)
   const titles = [...new Set(planned.flatMap((r) => r.projects))]
   const added = titles.filter((t) => !catalog.projects.some((p) => p.title === t))
   const values = (r) => [
     r.node.name,
     kinds[r.node.kind],
-    describe(r.node, scan),
+    review.initial ? describe(r.node, scan) : r.change + ' · ' + describe(r.node, scan),
     r.projects.join('、') || '待指定',
     modes[r.mode],
   ]
   const details = (r) => [
     index.get(r.key).name,
     kinds[index.get(r.key).kind],
-    r.mode === 'ignore'
+    !included(r)
       ? r.reused
         ? '保持原配置'
-        : '跳过'
+        : modes[r.mode]
       : (r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
     r.projects?.join('、') || '—',
     schedule(r.checks),
@@ -162,12 +150,12 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       <div className="between scanGroups">
         <h2>{plan ? '初始化预览' : '确认归属与监控范围'}</h2>
         <div className="row">
-          <button disabled={busy} onClick={() => (plan ? submit('cancel-preview') : exit())}>
-            {plan ? '返回修改' : '退出初始化'}
+          <button disabled={busy} onClick={() => (plan && !changed ? submit('cancel-preview') : exit())}>
+            {changed ? '重新核对最新发现' : plan ? '返回修改' : '退出初始化'}
           </button>
           <button
             className="primary"
-            disabled={busy || !active.length || !!missing.length}
+            disabled={busy || changed || waiting || (!active.length && !remember) || !!missing.length}
             onClick={() => submit(plan ? 'confirm' : 'preview')}
           >
             {plan ? '确认入库' : '初始化预览'}
@@ -176,8 +164,12 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       </div>
       <p>
         {host} · 第 {scan.revision} 版 · 纳入监控 {rows.filter((r) => r.mode === 'monitor').length} · 仅登记{' '}
-        {rows.filter((r) => r.mode === 'record').length} · 跳过 {rows.length - active.length}
+        {rows.filter((r) => r.mode === 'record').length} · 跳过 {rows.filter((r) => r.mode === 'ignore').length}
+        {rows.some((r) => r.mode === 'defer') && ' · 稍后确认 ' + rows.filter((r) => r.mode === 'defer').length}
       </p>
+      {review.absent.length > 0 && <p className="warn">本轮未采集到的 {review.absent.length} 项已登记资源保持原配置与历史。</p>}
+      {changed && !error && <p className="warn">设备或快照已变化，请重新核对最新发现。</p>}
+      {waiting && <p className="warn">正在复扫，结果返回后才能提交。</p>}
       {error && (
         <p role="alert" className="red">
           {error}
@@ -190,7 +182,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
             项资源 · {plan.edges.length} 条依赖 · {planned.flatMap((r) => r.checks).length} 项检查计划
           </p>
           <small>
-            确认后保存全部选择，检查状态为待验证。预览有效至 {new Date(plan.expires * 1000).toLocaleTimeString()}
+            新启用的检查等待首次采样，已有检查保留读数和告警。预览有效至 {new Date(plan.expires * 1000).toLocaleTimeString()}
             ，快照须在 15 分钟内。
           </small>
           <Table
@@ -203,13 +195,13 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       ) : (
         <>
           <small>
-            点击资源名称修改归属。仅登记会移除该资源的检查计划，跳过会保留已入库的配置。搜索和筛选只影响显示。
+            点击名称修改归属。仅登记会停用检查。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
           </small>
           {!!missing.length && <p className="warn">{missing.length} 项需要指定有效项目，请点击资源名称修改。</p>}
           <Table
             key={'choose' + query}
             items={rows.filter((r) => matches(values(r), query))}
-            columns={['资源名称', '类型', '采集时状态', '项目归属', '处理方式']}
+            columns={['资源名称', '类型', review.initial ? '采集时状态' : '复扫变化与状态', '项目归属', '处理方式']}
             values={values}
             select={edit}
             renderLast={(r) => (
@@ -505,9 +497,10 @@ export function CatalogPage(props) {
   const [error, warn] = useState(false)
   const [tick, refresh] = useState(0)
   useEffect(() => {
-    if ((page === 'discovery' && !scan) || page === 'policy' || page === 'notifications') return
+    if (scan && data.Role === 'viewer') start(null)
+    if ((page === 'discovery' && scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
-    request('catalog', { space: data.Space })
+    request('catalog', { space: data.Space, operation: page === 'discovery' ? 'baseline' : '' })
       .then((r) => {
         if (!canceled) {
           set(r.Catalog)
@@ -523,10 +516,10 @@ export function CatalogPage(props) {
   }, [data, scan, tick, page])
   if (page === 'policy') return data.Role === 'viewer' ? null : <Policy {...props} />
   if (page === 'notifications') return data.Role === 'viewer' ? null : <Notifications {...props} Table={Table} />
-  if (page === 'discovery' && (!scan || data.Role === 'viewer'))
-    return <Discovery {...props} initialize={data.Role === 'viewer' ? null : start} />
   if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>
   if (!catalog) return <p>正在读取项目…</p>
+  if (page === 'discovery' && (!scan || data.Role === 'viewer'))
+    return <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} />
   if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
   if (['daily', 'events'].includes(page))
     return <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />
@@ -536,6 +529,8 @@ export function CatalogPage(props) {
       scan={scan}
       catalog={catalog}
       exit={() => {
+        props.go('discovery', scan.graph.host)
+        props.reloadDevices()
         set(null)
         start(null)
       }}

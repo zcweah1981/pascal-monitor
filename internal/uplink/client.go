@@ -241,12 +241,12 @@ func (c *Client) RunReady(ctx context.Context, scan func() discovery.Snapshot, l
 	delay := time.Second
 	offline := false
 	for ctx.Err() == nil {
-		var ack struct{ OK bool }
+		var ack struct{ OK, Rescan bool }
 		err := c.post(ctx, "heartbeat", struct{}{}, &ack)
 		if err == nil && !ack.OK {
 			err = retry
 		}
-		if err == nil && (offline || !time.Now().Before(next)) {
+		if err == nil && (ack.Rescan || offline || !time.Now().Before(next)) {
 			s := scan()
 			if s.Host != c.id.Host || s.Validate() != nil {
 				return invalid

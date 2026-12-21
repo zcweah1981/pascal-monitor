@@ -63,7 +63,7 @@ function Spark({ points, metric, small }) {
         (a) =>
           a && (
             <g key={a.p.At}>
-              {a.previous &&
+              {a.previous && a.p.Instance === a.previous.p.Instance && a.p.ServiceOnly === a.previous.p.ServiceOnly &&
                 a.p.At - a.previous.p.At <=
                   Math.max(90, span / 60, metric === 'MS' || metric === 'Days' ? 600 : 0) && (
                   <line
@@ -84,6 +84,8 @@ function Spark({ points, metric, small }) {
               >
                 <title>
                   {when(a.p.At)} · {metric === 'State' ? a.p.Text : fixed(a.v) + fields[metric][1]}
+                  {a.p.Instance && ' · ' + a.p.Instance.slice(0, 12)}
+                  {a.p.ServiceOnly && ' · 逻辑服务汇总'}
                 </title>
               </circle>
             </g>

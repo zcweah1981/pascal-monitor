@@ -144,7 +144,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(fleetSchema + probeSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 9:
+		if _, err = tx.Exec(rescanSchema); err != nil {
+			return err
+		}
+	case 10:
 	default:
 		return invalid
 	}
@@ -296,12 +301,23 @@ func (db *Store) save(token string, s discovery.Snapshot) (int, error) {
 	}
 	collected := s.CollectedAt.UnixNano()
 	// Store capture time separately so identical periodic scans share one revision.
-	s.CollectedAt = time.Time{}
-	payload, err := json.Marshal(s)
+	payload, err := scanPayload(s)
 	if err != nil {
 		return 0, err
 	}
 	same := bytes.Equal(previous, payload)
+	// Older releases stored Docker enumeration order verbatim.
+	if !same && rev > 0 {
+		var prior discovery.Snapshot
+		if err = json.Unmarshal(previous, &prior); err != nil {
+			return 0, err
+		}
+		canonical, err := scanPayload(prior)
+		if err != nil {
+			return 0, err
+		}
+		same = bytes.Equal(canonical, payload)
+	}
 	if collected < last || collected == last && !same {
 		return 0, stale
 	}
@@ -319,6 +335,14 @@ func (db *Store) save(token string, s discovery.Snapshot) (int, error) {
 		_, err = tx.Exec("INSERT INTO scans VALUES(?,?,?,?,?,?,?)", space, host, rev, collected, now.Unix(), payload, topology)
 	}
 	if err != nil {
+		return 0, err
+	}
+	// An old or replayed snapshot must not satisfy a later request. A fresh
+	// observation with unchanged content does, without creating a revision.
+	if _, err = tx.Exec(`UPDATE scan_requests SET awaiting=0,
+ completed=CASE WHEN requested_ns/1000000000>? AND requested_ns<=? THEN ? ELSE 0 END,revision=?
+ WHERE space=? AND host=? AND completed=0 AND (awaiting=1 OR requested_ns/1000000000>?)`,
+		now.Unix()-rescanTTL, collected, now.Unix(), rev, space, host, now.Unix()-rescanTTL); err != nil {
 		return 0, err
 	}
 	return rev, tx.Commit()

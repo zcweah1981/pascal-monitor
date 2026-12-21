@@ -8,15 +8,56 @@ import (
 )
 
 type assetView struct {
+	Instances          []instancePeriod
+	MoreInstances      bool `json:",omitempty"`
 	Revision, Received int64
 	Service            *discovery.Service `json:",omitempty"`
 	Policy             overrides
 	Events             []incident
 }
 
+type instancePeriod struct {
+	Instance           string
+	First, Last, Count int64
+}
+
+// Build observed runs from retained raw points, never from discovery guesses.
+// A -> B -> A is three periods. An unknown reading is not an instance.
+func (d *assetView) readInstances(tx *sql.Tx, space, key string) error {
+	d.Instances = []instancePeriod{}
+	rows, err := tx.Query(`SELECT at,json_extract(CAST(payload AS TEXT),'$.Instance') FROM samples
+ WHERE space=? AND resource=? ORDER BY at DESC`, space, key)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var at int64
+		var id sql.NullString
+		if err = rows.Scan(&at, &id); err != nil {
+			return err
+		}
+		if id.String == "" {
+			continue
+		}
+		n := len(d.Instances)
+		if n > 0 && d.Instances[n-1].Instance == id.String {
+			d.Instances[n-1].First = at
+			d.Instances[n-1].Count++
+			continue
+		}
+		if n == 100 {
+			d.MoreInstances = true
+			break
+		}
+		d.Instances = append(d.Instances, instancePeriod{id.String, at, at, 1})
+	}
+	return rows.Err()
+}
+
 // Only expose evidence for this confirmed revision, never the host's entire
 // inventory or a newer discovery proposal that has not been accepted.
-func readAsset(tx *sql.Tx, space, key string, now int64) (*assetView, error) {
+func readAsset(tx *sql.Tx, space, key string, now int64, history bool) (*assetView, error) {
 	var d assetView
 	var instance string
 	var raw []byte
@@ -39,6 +80,11 @@ func readAsset(tx *sql.Tx, space, key string, now int64) (*assetView, error) {
 			if service.Instance == instance {
 				d.Service = &service
 				break
+			}
+		}
+		if history {
+			if e = d.readInstances(tx, space, key); e != nil {
+				return nil, e
 			}
 		}
 	}

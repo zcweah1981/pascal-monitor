@@ -15,6 +15,9 @@ type member struct {
 	Expires    int64
 }
 type device struct {
+	Rescan                                 string
+	Requested, Completed, ResultRevision   int64
+	AwaitingScan                           bool
 	Resources, Monitored                   int
 	Group                                  string
 	Tags                                   []string
@@ -87,8 +90,10 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 	}
 	err = scanRows(tx, `WITH names AS (SELECT host FROM devices WHERE workspace=? UNION SELECT host FROM invitations WHERE workspace=? AND expires>?)
  SELECT n.host,d.paired IS NULL,d.credential IS NULL,coalesce(d.heartbeat,0),coalesce(s.received,0),coalesce(s.revision,0),coalesce(i.expires,0),
- coalesce(p.group_name,''),coalesce(p.tags,'[]'),coalesce(a.assets,0),coalesce(a.watches,0)
+ coalesce(p.group_name,''),coalesce(p.tags,'[]'),coalesce(a.assets,0),coalesce(a.watches,0),
+ coalesce(q.requested_ns/1000000000,0),coalesce(q.completed,0),coalesce(q.revision,0),coalesce(q.previous,0),coalesce(q.awaiting,0)
  FROM names n LEFT JOIN devices d ON d.workspace=? AND d.host=n.host
+ LEFT JOIN scan_requests q ON q.space=d.workspace AND q.host=n.host
  LEFT JOIN host_profiles p ON p.space=? AND p.host=n.host
  LEFT JOIN (SELECT r.host,count(*) assets,sum(EXISTS(SELECT 1 FROM checks c WHERE c.space=r.space AND c.resource=r.key)) watches
  FROM resources r WHERE r.space=? GROUP BY r.host) a ON a.host=n.host
@@ -98,8 +103,21 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 		var d device
 		var missing, revoked bool
 		var tags string
-		if e := r.Scan(&d.Host, &missing, &revoked, &d.Heartbeat, &d.Received, &d.Revision, &d.Expires, &d.Group, &tags, &d.Resources, &d.Monitored); e != nil {
+		var previous int64
+		if e := r.Scan(&d.Host, &missing, &revoked, &d.Heartbeat, &d.Received, &d.Revision, &d.Expires, &d.Group, &tags, &d.Resources, &d.Monitored, &d.Requested, &d.Completed, &d.ResultRevision, &previous, &d.AwaitingScan); e != nil {
 			return e
+		}
+		if d.Requested > 0 {
+			switch {
+			case d.Completed > 0 && d.ResultRevision == previous:
+				d.Rescan = "unchanged"
+			case d.Completed > 0:
+				d.Rescan = "updated"
+			case now-d.Requested >= rescanTTL:
+				d.Rescan = "expired"
+			default:
+				d.Rescan = "pending"
+			}
 		}
 		if e := json.Unmarshal([]byte(tags), &d.Tags); e != nil {
 			return e
@@ -183,7 +201,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		return o, tx.Commit()
 	}
 	if op == "resource" && in.Space != "" {
-		o.Asset, err = readAsset(tx, o.Space, in.Target, now)
+		o.Asset, err = readAsset(tx, o.Space, in.Target, now, in.Operation == "instances")
 		return o, err
 	}
 	if op == "probe-history" && in.Space != "" {
@@ -192,7 +210,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
-		if err == nil {
+		if err == nil && in.Operation != "baseline" {
 			err = readStatus(tx, o.Space, o.Catalog, now)
 		}
 		return o, err
@@ -220,7 +238,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "link" || op == "unlink" {
 		err = o.catalogAction(tx, op, in, now)
-		if err == nil && (op == "project-merge" || op == "confirm") {
+		if err == nil && (op == "project-merge" || op == "confirm" && !o.Plan.replayed) {
 			var p policy
 			p, err = getPolicy(tx, o.Space)
 			if err == nil {
@@ -234,6 +252,11 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	target := in.Name
 	switch op {
+	case "rescan":
+		if err = o.requestScans(tx, in.Hosts, at); err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
 	case "probe-invite", "probe-revoke":
 		target = in.Host
 		err = o.manageProbe(tx, op, in, now)

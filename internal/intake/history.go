@@ -9,14 +9,18 @@ import (
 // Each bucket keeps the last observed state and counters, plus sums/counts
 // of valid gauges. Missing measurements never contribute a zero.
 type aggregate struct {
-	Last    point
-	Sum     [5]float64
-	Count   [5]int
-	Samples int
-	Worst   string
+	Last           point
+	Sum            [5]float64
+	Count          [5]int
+	Samples        int
+	Worst          string
+	SingleInstance bool `json:",omitempty"`
 }
 
 func (a *aggregate) add(p point) {
+	// Legacy multi-sample buckets have no proof of a single instance.
+	a.SingleInstance = p.Instance != "" && (a.Samples == 0 ||
+		(a.Samples == 1 || a.SingleInstance) && a.Last.Instance == p.Instance)
 	a.Last = p
 	a.Samples++
 	if a.Worst == "" || p.State == "bad" || p.State == "warn" && a.Worst != "bad" || a.Worst == "ok" {
@@ -39,6 +43,9 @@ func (a *aggregate) add(p point) {
 }
 func (a aggregate) point() point {
 	p := a.Last
+	if p.Instance != "" && a.Samples > 1 && !a.SingleInstance {
+		p.Instance, p.Counter, p.Restarts, p.ServiceOnly = "", nil, nil, true
+	}
 	for i, d := range []**float64{&p.CPU, &p.Memory, &p.Disk} {
 		if a.Count[i] > 0 {
 			v := a.Sum[i] / float64(a.Count[i])

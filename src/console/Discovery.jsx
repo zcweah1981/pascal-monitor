@@ -13,9 +13,10 @@ import {
   Stack,
   WarningCircle,
   ArrowLeft,
+  ArrowsClockwise,
 } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
-import { kinds, moduleLabel, evidence, describe, routes, projectNames, changes, inGroup } from './discovery.js'
+import { kinds, moduleLabel, evidence, describe, routes, projectNames, changes, inGroup, reviewScan, scanStatus } from './discovery.js'
 import './discovery.css'
 
 const icons = {
@@ -196,9 +197,12 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         )}
         {node.instance && (
           <div>
-            {node.latest?.Instance ? '当前实例' : '发现时实例'} ·{' '}
+            {node.latest?.Instance ? '采样实例' : '发现时实例'} ·{' '}
             {(node.latest?.Instance || node.instance).slice(0, 12)}
           </div>
+        )}
+        {node.instance && node.latest?.Instance && node.instance !== node.latest.Instance && (
+          <small className="warn">登记实例 · {node.instance.slice(0, 12)}，与采样不同</small>
         )}
         {!!connections.length && (
           <div>
@@ -220,7 +224,31 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
   )
 }
 
-function Result({ scan, prior, query }) {
+function Comparison({ review, query, project }) {
+  const items = [...review.rows, ...review.absent].filter((r) =>
+    (inGroup(r.node || r.prior, project) || (r.prior && inGroup(r.prior, project))) &&
+    [r.node?.name, r.prior?.name, r.node?.instance, r.prior?.instance, r.change, ...r.projects, kinds[(r.node || r.prior).kind]]
+      .join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+  const config = (r) => r.prior
+    ? (r.prior.checks.length ? '监控中' : '仅登记') + ' · ' + r.prior.projects.join('、')
+    : r.mode === 'ignore' ? '已跳过' : '未入库'
+  return (
+    <>
+      <p>对照当前已确认配置。新增项需选择后再预览，实例替换沿用原服务历史。本次未见或未授权的资源不会自动移除。</p>
+      <Table
+        key={project + query}
+        columns={['资源名称', '复扫变化', '类型', '已确认配置', '登记实例', '本次实例']}
+        items={items}
+        values={(r) => [
+          (r.node || r.prior).name, r.change, kinds[(r.node || r.prior).kind], config(r),
+          r.prior?.instance?.slice(0, 12) || '—', r.node?.instance?.slice(0, 12) || '—',
+        ]}
+      />
+    </>
+  )
+}
+
+function Result({ scan, prior, query, review }) {
   const g = scan.graph
   const [project, pick] = useState('')
   const [tab, view] = useState(0)
@@ -243,6 +271,7 @@ function Result({ scan, prior, query }) {
     view(0)
   }
   const delta = prior ? changes(scan, prior).filter(([n]) => inGroup(n, project) && matches(n, query)) : []
+  const changed = review && review.rows.filter((r) => !['未变化', '已跳过'].includes(r.change)).length + review.absent.length
   const groups = [...projects, ...(g.candidates.some((n) => !n.projects.length) ? ['?'] : [])].map((p) => {
     const members = g.candidates.filter((n) => inGroup(n, p))
     return { p, members, title: p === '?' ? '待确认' : p }
@@ -280,7 +309,13 @@ function Result({ scan, prior, query }) {
             {label}
           </button>
         ))}
+        {review && !review.initial && (
+          <button aria-pressed={tab === 4} onClick={() => view(4)}>
+            <ArrowsClockwise />复扫对比 · {changed}
+          </button>
+        )}
       </div>
+      {tab === 4 && review && <Comparison review={review} project={project} query={query} />}
       {tab === 0 && (
         <Topology scan={scan} model={model} query={query} node={node} set={set} detail={() => view(1)} />
       )}
@@ -331,7 +366,7 @@ function Result({ scan, prior, query }) {
   )
 }
 
-export function Discovery({ data, initial, request, query, states, add, initialize }) {
+export function Discovery({ data, initial, request, query, states, add, initialize, catalog, rescan, busy }) {
   const devices = data.Devices || []
   const [choice, choose] = useState(initial)
   const device = devices.find((d) => d.Host === choice) || devices.find((d) => d.Revision) || devices[0]
@@ -371,6 +406,8 @@ export function Discovery({ data, initial, request, query, states, add, initiali
   const loaded = result?.key === key
   const scan = loaded && result.scan
   const g = scan?.graph
+  const review = scan && current === latest ? reviewScan(scan, catalog) : null
+  const waiting = device.Rescan === 'pending'
   return (
     <section className="scanPage">
       <div className="between">
@@ -388,6 +425,11 @@ export function Discovery({ data, initial, request, query, states, add, initiali
             ))}
           </select>
           <span className={'tag ' + (device.State === 'online' ? 'good' : 'unknown')}>{states[device.State]}</span>
+          {initialize && device.State === 'online' && (
+            <button className="border" disabled={busy || waiting} onClick={() => { version(0); rescan([host]) }}>
+              <ArrowsClockwise />{waiting ? '复扫中' : '立即复扫'}
+            </button>
+          )}
           {g &&
             ['docker', 'proxy'].map((k) => (
               <small key={k} className={g[k] === 'ok' ? 'good' : 'warn'}>
@@ -408,15 +450,23 @@ export function Discovery({ data, initial, request, query, states, add, initiali
               下一版
               <ArrowRight />
             </button>
-            {initialize && scan && current === latest && device.State !== 'revoked' && (
-              <button className="primary" onClick={() => initialize(scan)}>
-                选择资源并初始化
+            {initialize && scan && current === latest && device.State !== 'revoked' && !device.AwaitingScan && (
+              <button className="primary" disabled={busy || waiting} onClick={() => initialize(scan)}>
+                {review.initial ? '选择资源并初始化' : '核对并更新资源'}
               </button>
             )}
             {!!rev && <button onClick={() => version(0)}>最新</button>}
           </div>
         )}
       </div>
+      {scanStatus(device) && (
+        <p role="status" className={device.Rescan === 'expired' ? 'warn' : ''}>
+          {scanStatus(device)}
+          {waiting ? ' · 由 Agent 在下次心跳按原授权范围采集，等待最多 2 分钟。'
+            : device.Rescan === 'expired' ? ' · 请核对 Agent 版本、时钟和连接。旧版仍按原周期上报。'
+              : device.Completed ? ' · ' + new Date(device.Completed * 1000).toLocaleString('zh-CN', { hour12: false }) : ''}
+        </p>
+      )}
       {!latest ? (
         <div className="empty">
           {device.State === 'pending' ? '等待配对，配对后将自动刷新。' : '尚未收到快照，请检查 Agent 连接。'}
@@ -434,7 +484,7 @@ export function Discovery({ data, initial, request, query, states, add, initiali
               {g.docker !== 'ok' || g.proxy !== 'ok' ? '部分模块未采集，不能据此判断资源缺失。' : ''}
             </p>
           )}
-          <Result key={key} scan={scan} prior={result.prior} query={query} />
+          <Result key={key + (current === latest)} scan={scan} prior={result.prior} query={query} review={review} />
         </>
       )}
     </section>

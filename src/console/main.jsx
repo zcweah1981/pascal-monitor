@@ -37,6 +37,7 @@ import '../prototype/monitor.css'
 import '../prototype/shell.css'
 import './console.css'
 import { CatalogPage } from './Catalog.jsx'
+import { scanStatus } from './discovery.js'
 import { Install } from './Install.jsx'
 import { BatchInstall, HostBatch } from './Fleet.jsx'
 import { Device } from './Device.jsx'
@@ -81,6 +82,7 @@ const actions = {
   'task-rejected': '主机拒绝',
   disconnect: 'Agent 卸载',
   confirm: '确认入库',
+  rescan: '请求只读复扫',
   'project-rename': '项目改名',
   'project-merge': '合并项目',
   create: '创建工作空间',
@@ -387,10 +389,11 @@ function Form({ item, data, close, run, busy, error, discover }) {
   )
 }
 
-function Records({ data, page, query, open, switchTo, mark, discover, go }) {
+function Records({ data, page, query, open, switchTo, mark, discover, go, rescan, busy }) {
   const [filter, set] = useState('')
   const [group, setGroup] = useState('')
   const [tag, setTag] = useState('')
+  const [result, setResult] = useState('')
   const [checked, check] = useState([])
   const fleet = page === 'devices'
   const owner = data.Role === 'owner',
@@ -460,11 +463,13 @@ function Records({ data, page, query, open, switchTo, mark, discover, go }) {
     (x) =>
       (!group || (x.Group || '-') === group) &&
       (!tag || x.Tags.includes(tag)) &&
+      (!result || scanStatus(x) === result) &&
       (!filter || list.values(x)[1] === filter) &&
-      list.values(x).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+      [...list.values(x), fleet ? scanStatus(x) : ''].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
-  const table = useTable(shown, list.columns, list.values, [filter, group, tag, query].join('|'))
+  const table = useTable(shown, list.columns, list.values, [filter, group, tag, result, query].join('|'))
   const selected = shown.filter((d) => checked.includes(d.Host))
+  const online = selected.filter((d) => d.State === 'online' && d.Rescan !== 'pending')
   const ops = list.buttons && (edit || page === 'spaces' || page === 'devices')
   return (
     <>
@@ -507,9 +512,16 @@ function Records({ data, page, query, open, switchTo, mark, discover, go }) {
                 <option value="">全部标签</option>
                 {[...new Set(rows.flatMap((d) => d.Tags).concat(tag))].filter(Boolean).sort().map((v) => <option key={v}>{v}</option>)}
               </select>
+              <select aria-label="筛选复扫状态" value={result} onChange={(e) => setResult(e.target.value)}>
+                <option value="">全部复扫状态</option>
+                {[...new Set(rows.map(scanStatus).concat(result))].filter(Boolean).map((v) => <option key={v}>{v}</option>)}
+              </select>
               {edit && selected.length > 0 && (
                 <>
                   <button className="border" onClick={() => open({ action: 'profile-hosts', selected })}>设置分组和标签 · {selected.length}</button>
+                  <button className="border" disabled={busy || !online.length} onClick={() => rescan(online.map((d) => d.Host))}>
+                    复扫在线设备 · {online.length}
+                  </button>
                   <button onClick={() => check([])}>清除选择</button>
                 </>
               )}
@@ -558,6 +570,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go }) {
                         )}
                         {!j && x.Expires && x.Host ? <small>配对码有效至 {date(x.Expires)}</small> : null}
                         {fleet && j === 5 && x.Revision > 0 && <small>第 {x.Revision} 版</small>}
+                        {fleet && j === 5 && scanStatus(x) && <small>{scanStatus(x)}</small>}
                       </td>
                     ))}
                     {ops && (
@@ -690,11 +703,14 @@ function App() {
       await refresh(o.Space || data?.Space || '')
     } catch (e) {
       if (e.status === 401 && action !== 'login' && action !== 'password') reset()
-      warn(e.status ? e.message : '请求未完成，请核对最新状态。')
+      warn(action === 'rescan' && e.status === 409
+        ? '设备状态已变化，本批次未提交。请刷新后选择在线设备。'
+        : e.status ? e.message : '请求未完成，请核对最新状态。')
     } finally {
       lock(false)
     }
   }
+  const rescan = (hosts) => run('rescan', { space: data.Space, hosts })
   const theme = (
     <button
       aria-label={night ? '切换浅色' : '切换深色'}
@@ -859,6 +875,9 @@ function App() {
               page,
             ) ? (
               <CatalogPage
+                reloadDevices={() => refresh(data.Space)}
+                rescan={rescan}
+                busy={busy}
                 Modal={Modal}
                 page={page}
                 go={go}
@@ -872,6 +891,8 @@ function App() {
               />
             ) : (
               <Records
+                rescan={rescan}
+                busy={busy}
                 go={go}
                 discover={discover}
                 key={data.Space + page}
