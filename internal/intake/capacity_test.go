@@ -437,6 +437,22 @@ func TestCapacityTiedCutoff(t *testing.T) {
 	if err = db.policyAction(tx, view, "policy", input{}, 202); err != nil || view.Usage == nil || view.Usage.Raw != 10001 || view.Usage.Probes != 10001 || view.Usage.Hours != 100 || view.Usage.Minutes != 10001 {
 		t.Fatal("retention counters", view.Usage, err)
 	}
+	// The next expiry should drop the last tied minute at 101, retain all
+	// minutes exactly on the cutoff and respect the neighbour's longer TTL.
+	p.RawDays++
+	cfg, _ = json.Marshal(p)
+	if _, err = tx.Exec("INSERT INTO policies VALUES(?,?)", other, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err = prune(tx, 102+7*86400); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int64{space: 10000, other: 1} {
+		u, err := sampleUsage(tx, id)
+		if err != nil || u.Minutes != want || (id == space && u.Hours != 100) {
+			t.Fatal("expiry crossed a time, space or period boundary", id, u, err)
+		}
+	}
 }
 
 // Model occupied history in time-ordered batches, independently of ingest
@@ -473,6 +489,44 @@ func seedHistoryWindow(t *testing.T, db *Store, p point, now, interval, offset, 
 			if err != nil {
 				t.Fatal(tier.period, end, err)
 			}
+		}
+	}
+}
+
+// Run on a disposable PostgreSQL instance. The mixed time ranges in the
+// three tiers can cause even an empty expiry pass to scan the whole table.
+func TestCapacityExpiryScan(t *testing.T) {
+	if os.Getenv("PASCAL_TEST_PG") == "" || os.Getenv("PASCAL_CAPACITY_SCALE") != "1" {
+		t.Skip("set PASCAL_TEST_PG and PASCAL_CAPACITY_SCALE=1 for the PostgreSQL retention test")
+	}
+	const now = 1797897600
+	db, p := capacityFixture(t)
+	seedHistoryWindow(t, db, p, now, 30, 0, 100, 300000, 600000)
+	if _, err := db.Exec("ANALYZE aggregates"); err != nil {
+		t.Fatal(err)
+	}
+	// The second cutoff expires five minutes, two hours and one day per
+	// resource. Both passes see the same data because the first rolls back.
+	for _, test := range []struct{ delta, expired int64 }{{0, 0}, {4800, 800}} {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err = expireSamples(tx, "space12345678901234567890", defaults(), now+test.delta)
+		elapsed := time.Since(start)
+		var scanned, deleted int64
+		if err == nil {
+			err = tx.QueryRow(`SELECT seq_tup_read,n_tup_del FROM pg_stat_xact_user_tables
+ WHERE schemaname='pascal' AND relname='aggregates'`).Scan(&scanned, &deleted)
+		}
+		tx.Rollback()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("expiry offset=%ds sequential reads=%d deleted=%d elapsed=%v", test.delta, scanned, deleted, elapsed)
+		if deleted != test.expired || scanned >= 1000000 {
+			t.Errorf("expected %d expired buckets without a full scan", test.expired)
 		}
 	}
 }

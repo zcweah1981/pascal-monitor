@@ -395,7 +395,7 @@ func (db *Store) checkOffline(now int64) error {
 	var deferred []string
 	if pruning {
 		if db.postgres {
-			deferred, e = expireHistory(tx, now)
+			deferred, e = expireMetadata(tx, now)
 		} else {
 			e = prune(tx, now)
 		}
@@ -407,7 +407,7 @@ func (db *Store) checkOffline(now int64) error {
 		return e
 	}
 	for _, space := range deferred {
-		e = errors.Join(e, db.trimPostgresHistory(space))
+		e = errors.Join(e, db.trimPostgresHistory(space, now))
 	}
 	if e == nil {
 		db.lastPrune = now

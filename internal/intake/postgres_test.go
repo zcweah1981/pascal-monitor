@@ -84,6 +84,11 @@ func TestPostgresRetentionDuringReports(t *testing.T) {
 	if os.Getenv("PASCAL_TEST_PG") == "" {
 		t.Skip("requires disposable PostgreSQL")
 	}
+	t.Run("row cap", func(t *testing.T) { testPostgresRetentionDuringReports(t, 20000) })
+	t.Run("expiry", func(t *testing.T) { testPostgresRetentionDuringReports(t, 7*86400+2) })
+}
+
+func testPostgresRetentionDuringReports(t *testing.T, now int64) {
 	db, _ := capacityFixture(t)
 	const space = "space12345678901234567890"
 	p := defaults()
@@ -106,7 +111,7 @@ func TestPostgresRetentionDuringReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- db.checkOffline(20000) }()
+	go func() { done <- db.checkOffline(now) }()
 	defer func() {
 		hold.Rollback()
 		if done != nil {
@@ -122,7 +127,7 @@ func TestPostgresRetentionDuringReports(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("no cap deletion in progress")
+			t.Fatal("no history deletion in progress")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -135,7 +140,7 @@ func TestPostgresRetentionDuringReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer report.Rollback()
-	if _, err = report.Exec("UPDATE devices SET heartbeat=20001"); err != nil {
+	if _, err = report.Exec("UPDATE devices SET heartbeat=?", now+1); err != nil {
 		t.Fatal(err)
 	}
 	if err = report.Commit(); err != nil {
@@ -147,7 +152,8 @@ func TestPostgresRetentionDuringReports(t *testing.T) {
 	}
 	defer edit.Rollback()
 	p.MaxRows = 20000
-	if err = db.policyAction(edit, &overview{Space: space, User: "owner"}, "save-policy", input{Policy: &p}, 20001); err != nil {
+	p.RawDays++
+	if err = db.policyAction(edit, &overview{Space: space, User: "owner"}, "save-policy", input{Policy: &p}, now+1); err != nil {
 		t.Fatal(err)
 	}
 	if err = edit.Commit(); err != nil {
@@ -160,11 +166,11 @@ func TestPostgresRetentionDuringReports(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.Code != "40001" || db.lastPrune != 0 {
 		t.Fatal("stale retention should roll back", err)
 	}
-	if err = db.checkOffline(20005); err != nil || db.lastPrune != 20005 {
+	if err = db.checkOffline(now + 5); err != nil || db.lastPrune != now+5 {
 		t.Fatal("retry", err)
 	}
 	scanCount(t, db, 10001, "SELECT count(*) FROM samples")
-	scanCount(t, db, 20001, "SELECT heartbeat FROM devices")
+	scanCount(t, db, int(now+1), "SELECT heartbeat FROM devices")
 }
 
 func TestPostgresPortableBatchBoundary(t *testing.T) {

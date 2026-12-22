@@ -167,19 +167,19 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 }
 
 func prune(tx *sql.Tx, now int64) error {
-	spaces, e := expireHistory(tx, now)
+	spaces, e := expireMetadata(tx, now)
 	if e != nil {
 		return e
 	}
 	for _, space := range spaces {
-		if _, e = trimHistory(tx, space); e != nil {
+		if _, e = trimHistory(tx, space, now); e != nil {
 			return e
 		}
 	}
 	return nil
 }
 
-func expireHistory(tx *sql.Tx, now int64) ([]string, error) {
+func expireMetadata(tx *sql.Tx, now int64) ([]string, error) {
 	var spaces []string
 	if e := scanRows(tx, "SELECT id FROM spaces", func(r *sql.Rows) error {
 		var id string
@@ -202,20 +202,12 @@ func expireHistory(tx *sql.Tx, now int64) ([]string, error) {
 		if e != nil {
 			return nil, e
 		}
-		for _, q := range []struct {
-			table, stamp, condition string
-			days                    int
-		}{
-			{"probe_samples", "at", "", p.RawDays},
-			{"samples", "received", "", p.RawDays},
-			{"aggregates", "at", " AND period=60", p.RawDays},
-			{"aggregates", "at", " AND period=3600", p.HourDays},
-			{"aggregates", "at", " AND period=86400", p.DayDays},
-			{"topology_versions", "until", " AND until IS NOT NULL", p.EventDays},
-			{"incidents", "ended", " AND ended>0", p.EventDays},
-			{"deliveries", "created", " AND status NOT IN ('pending','sending','uncertain')", p.EventDays},
+		for _, stmt := range []string{
+			"DELETE FROM topology_versions WHERE space=? AND until<? AND until IS NOT NULL",
+			"DELETE FROM incidents WHERE space=? AND ended<? AND ended>0",
+			"DELETE FROM deliveries WHERE space=? AND created<? AND status NOT IN ('pending','sending','uncertain')",
 		} {
-			if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND "+q.stamp+"<?"+q.condition, space, now-int64(q.days)*86400); e != nil {
+			if _, e = tx.Exec(stmt, space, now-int64(p.EventDays)*86400); e != nil {
 				return nil, e
 			}
 		}
@@ -223,15 +215,48 @@ func expireHistory(tx *sql.Tx, now int64) ([]string, error) {
 	return spaces, nil
 }
 
+func expireSamples(tx *sql.Tx, space string, p policy, now int64) (bool, error) {
+	changed := false
+	remove := func(query string, args ...any) error {
+		res, err := tx.Exec(query, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		changed = changed || n > 0
+		return err
+	}
+	cutoff := now - int64(p.RawDays)*86400
+	if err := remove("DELETE FROM probe_samples WHERE space=? AND at<?", space, cutoff); err != nil {
+		return false, err
+	}
+	if err := remove("DELETE FROM samples WHERE space=? AND received<?", space, cutoff); err != nil {
+		return false, err
+	}
+	// Periods share a timestamp histogram. The first bucket of each tier
+	// bounds the index range even when older tiers span a full year.
+	for _, tier := range []struct{ period, days int }{{60, p.RawDays}, {3600, p.HourDays}, {86400, p.DayDays}} {
+		if err := remove(`DELETE FROM aggregates WHERE space=? AND period=? AND at<?
+ AND at>=(SELECT min(at) FROM aggregates WHERE space=? AND period=?)`,
+			space, tier.period, now-int64(tier.days)*86400, space, tier.period); err != nil {
+			return false, err
+		}
+	}
+	return changed, nil
+}
+
 // Count and delete against one snapshot. OFFSET would visit up to MaxRows
 // full records even when only a few old rows needed to be removed.
-func trimHistory(tx *sql.Tx, space string) (bool, error) {
+func trimHistory(tx *sql.Tx, space string, now int64) (bool, error) {
 	p, e := getPolicy(tx, space)
 	if e != nil {
 		return false, e
 	}
 	limit := int64(p.MaxRows)
-	trimmed := false
+	trimmed, e := expireSamples(tx, space, p, now)
+	if e != nil {
+		return false, e
+	}
 	u, e := sampleUsage(tx, space)
 	if e != nil {
 		return false, e
