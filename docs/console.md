@@ -2,6 +2,8 @@
 
 [默认入口](https://www.biztint.com/) · [接入服务与部署](intake.md) · [控制台源码](../src/console/main.jsx) · [权限测试](../internal/intake/console_test.go)
 
+新工作空间从[接入中心](entry.md)创建项目，可直接接入网址或安装 VPS Agent。
+
 ## 首次登录
 
 1. 实例管理员在本机签发一次性所有者激活码。已有账号的实例不能再次初始化。下列命令的输出是秘密，直接用受保护的管道交给所有者，不要在日志或共享终端显示。
