@@ -327,6 +327,10 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	if _, e = db.manage("web-confirm", session, web); e != nil {
 		t.Fatal(e)
 	}
+	rule := input{Space: ov.Space, Target: "@web/site/https/service.example/ready", Generation: web.Generation + 1, Assertion: &httpAssertion{Status: 200, Contains: "ready"}}
+	if _, e = db.manage("assertion", session, rule); e != nil {
+		t.Fatal("save website rule", e)
+	}
 	if e := db.daily(context.Background()); e != nil {
 		t.Fatal("automatic backup", e)
 	}
@@ -349,6 +353,7 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 			t.Fatal("catalog after restore", e)
 		}
 		scanCount(t, store, 1, "SELECT count(*) FROM incidents WHERE initial='original' AND message='later' AND phase='disabled'")
+		scanCount(t, store, 1, "SELECT count(*) FROM http_assertions WHERE status=200 AND expected='ready'")
 		scanCount(t, store, 1, "SELECT count(*) FROM samples")
 		scanCount(t, store, 3, "SELECT count(*) FROM aggregates")
 		scanCount(t, store, 3, "SELECT count(*) FROM topology_versions")
@@ -472,7 +477,7 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	if _, e = db.Exec("DROP VIEW active_resources;DROP TABLE resource_lifecycle;UPDATE pascal_meta SET version=10;CREATE TABLE active_resources(guard INT)"); e != nil {
+	if _, e = db.Exec("DROP TABLE http_assertions;DROP VIEW active_resources;DROP TABLE resource_lifecycle;UPDATE pascal_meta SET version=10;CREATE TABLE active_resources(guard INT)"); e != nil {
 		t.Fatal(e)
 	}
 	if next, e := OpenPostgres(dir, path); e == nil {
@@ -489,15 +494,15 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer next.Close()
-	scanCount(t, next, 12, "SELECT version FROM pascal_meta")
-	if _, e = db.Exec("UPDATE pascal_meta SET version=13"); e != nil {
+	scanCount(t, next, 13, "SELECT version FROM pascal_meta")
+	if _, e = db.Exec("UPDATE pascal_meta SET version=14"); e != nil {
 		t.Fatal(e)
 	}
 	if future, e := OpenPostgres(dir, path); e == nil {
 		future.Close()
 		t.Fatal("future schema accepted")
 	}
-	if _, e = db.Exec("UPDATE pascal_meta SET version=12"); e != nil {
+	if _, e = db.Exec("UPDATE pascal_meta SET version=13"); e != nil {
 		t.Fatal(e)
 	}
 	a, e := db.beginWrite(true)

@@ -22,7 +22,7 @@ var portableTables = strings.Fields(`
  telemetry tasks protocols samples incidents subscriptions deliveries policies
  destinations registrations aggregates scoped_policies incident_actions
  topology_versions agent_cost host_profiles probes probe_targets probe_samples
- scan_requests resource_lifecycle`)
+ scan_requests resource_lifecycle http_assertions`)
 
 func (db *Store) storageBytes() (int64, error) {
 	if db.postgres {

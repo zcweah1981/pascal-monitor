@@ -1,4 +1,4 @@
-import { impactPaths, rankCauses } from './discovery.js'
+import { impactPaths, rankCauses, websiteSignals } from './discovery.js'
 import React, { useState, useEffect } from 'react'
 
 export const groups = [
@@ -399,6 +399,8 @@ export function Impact({ event, catalog, go }) {
   const edges = catalog.edges || []
   const incoming = impactPaths(edges, event.Key, true)
   const target = nodes.get(event.Key)
+  const { context, affected } = websiteSignals(edges, event.Key)
+  const signals = [...context, event.Key].map(k => nodes.get(k)).filter(Boolean)
   const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
   const impacted =
     event.Rule === 'offline' || target?.kind === 'host'
@@ -408,7 +410,7 @@ export function Impact({ event, catalog, go }) {
             n.key !== event.Key &&
             (event.Rule !== 'offline' || ['host', 'container', 'database'].includes(n.kind)),
         )
-      : [...incoming.keys()].map((k) => nodes.get(k)).filter(Boolean)
+      : (['site', 'domain', 'certificate'].includes(target?.kind) ? [...affected] : [...incoming.keys()]).map((k) => nodes.get(k)).filter(Boolean)
   const projects = [...new Set([target, ...impacted].flatMap((n) => n?.projects || []))]
   return (
     <section className="event impactPanel">
@@ -429,6 +431,17 @@ export function Impact({ event, catalog, go }) {
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
             : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
+      {['site', 'domain', 'certificate'].includes(target?.kind) && (
+        <div className="row">
+          <b>当前检测</b>
+          {signals.map(n => (
+            <button className="border" key={n.key} onClick={() => go('resources', n.key)}>
+              {n.kind === 'domain' ? 'DNS' : n.kind === 'certificate' ? 'TLS' : 'HTTP'} · {(n.dns || n.latest)?.Text || '待验证'}
+            </button>
+          ))}
+          {signals.find(n => n.registration)?.registration.Text}
+        </div>
+      )}
       {event.Ended ? (
         <small>事件已结束，请在项目回放中查看当时的根因候选。</small>
       ) : (
@@ -447,7 +460,7 @@ export function Impact({ event, catalog, go }) {
                   .reverse()
                   .map((k) => nodes.get(k)?.host + ' / ' + nodes.get(k)?.name)
                   .join(' → ')
-              : n.name}{' '}
+              : target?.name}{' '}
             · {n.name} {n.latest?.Text || '无读数'}
           </button>
         ))}

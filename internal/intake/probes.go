@@ -2,6 +2,7 @@ package intake
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -11,7 +12,43 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/webprobe"
 )
 
+type httpAssertion = webprobe.Assertion
+
+const assertionSchema = `CREATE TABLE http_assertions(space TEXT NOT NULL,resource TEXT NOT NULL,status INTEGER NOT NULL,expected TEXT NOT NULL,
+ PRIMARY KEY(space,resource),FOREIGN KEY(space,resource) REFERENCES resources(space,key));`
+
+func saveAssertion(tx *sql.Tx, o *overview, in input, now int64) error {
+	a := in.Assertion
+	if a == nil || !a.Valid() {
+		return badBody
+	}
+	r, e := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=? AND generation=?", o.Space, in.Generation)
+	if e != nil {
+		return e
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return conflict
+	}
+	r, e = tx.Exec("UPDATE checks SET since=? WHERE space=? AND resource=? AND kind='http'", now+1, o.Space, in.Target)
+	if e != nil {
+		return e
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return conflict
+	}
+	if *a == (httpAssertion{}) {
+		_, e = tx.Exec("DELETE FROM http_assertions WHERE space=? AND resource=?", o.Space, in.Target)
+	} else {
+		_, e = tx.Exec("INSERT INTO http_assertions VALUES(?,?,?,?) ON CONFLICT(space,resource) DO UPDATE SET status=excluded.status,expected=excluded.expected", o.Space, in.Target, a.Status, a.Contains)
+	}
+	if e != nil {
+		return e
+	}
+	return audit(tx, now, o.User, o.Space, "assertion", in.Target)
+}
+
 type probe struct {
+	rule                             httpAssertion
 	space, key, kind, scheme, domain string
 	since                            int64
 }
@@ -23,8 +60,9 @@ func webPoint(q webprobe.Target, r webprobe.Result, at int64) point {
 
 func (db *Store) runProbes(ctx context.Context) error {
 	now := db.now().Unix()
-	rows, e := db.Query(`SELECT c.space,c.resource,c.kind,coalesce(p.scheme,'https'),r.node,c.since
+	rows, e := db.Query(`SELECT c.space,c.resource,c.kind,coalesce(p.scheme,'https'),r.node,c.since,coalesce(a.status,0),coalesce(a.expected,'')
  FROM checks c JOIN resources r ON r.space=c.space AND r.key=c.resource LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
+ LEFT JOIN http_assertions a ON a.space=c.space AND a.resource=c.resource
  WHERE c.kind IN ('http','tls','dns') AND c.since<=? AND NOT EXISTS(SELECT 1 FROM samples s WHERE s.space=c.space AND s.resource=c.resource AND s.received>=c.since AND s.at>?-c.seconds)
  ORDER BY coalesce((SELECT max(at) FROM samples s WHERE s.space=c.space AND s.resource=c.resource),0) LIMIT 16`, now, now)
 	if e != nil {
@@ -36,7 +74,7 @@ func (db *Store) runProbes(ctx context.Context) error {
 		var q probe
 		var raw []byte
 		var n discovery.Candidate
-		if e = rows.Scan(&q.space, &q.key, &q.kind, &q.scheme, &raw, &q.since); e != nil {
+		if e = rows.Scan(&q.space, &q.key, &q.kind, &q.scheme, &raw, &q.since, &q.rule.Status, &q.rule.Contains); e != nil {
 			return e
 		}
 		if e = json.Unmarshal(raw, &n); e != nil {
@@ -63,7 +101,7 @@ func (db *Store) runProbes(ctx context.Context) error {
 			domain, path, _ := strings.Cut(q.domain, "/")
 			target := webprobe.Target{Kind: q.kind, Scheme: q.scheme, Domain: domain}
 			at := db.now().Unix()
-			p := webPoint(target, webprobe.MeasurePath(ctx, target, "/"+path), at)
+			p := webPoint(target, webprobe.MeasureWith(ctx, target, "/"+path, q.rule), at)
 			if ctx.Err() != nil {
 				return
 			}

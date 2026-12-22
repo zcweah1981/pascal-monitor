@@ -221,6 +221,18 @@ export function changes(current, prior) {
 }
 
 // Traverse each direction independently. Crossing a proxy must retain route proof.
+// Public entry edges follow browsing order. A page failure alone does not break DNS.
+export function websiteSignals(edges, target) {
+  const publicEdges = edges.filter(e => ['route-domain', 'tls-domain', 'tls-site'].includes(e.evidence))
+  const context = new Set()
+  const affected = new Set()
+  for (const { from, to } of publicEdges) {
+    if (to === target) context.add(from)
+    if (from === target) affected.add(to)
+  }
+  return { context, affected }
+}
+
 export function impactPaths(edges, start, reverse = false) {
   const adjacent = new Map()
   for (const { from, to, evidence } of edges) {

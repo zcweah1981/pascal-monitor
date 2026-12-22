@@ -3,17 +3,31 @@
 package webprobe
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
+
+// Assertion is evaluated only by the console, never sent to external probes.
+type Assertion struct {
+	Status   int
+	Contains string
+}
+
+func (a Assertion) Valid() bool {
+	return (a.Status == 0 || a.Status >= 200 && a.Status <= 599 && (a.Status < 300 || a.Status == 304 || a.Status >= 400)) && utf8.RuneCountInString(a.Contains) <= 128 && !strings.ContainsAny(a.Contains, "\x00\r\n") && (a.Contains == "" || strings.TrimSpace(a.Contains) != "")
+}
 
 type Target struct {
 	Kind, Scheme, Domain string
@@ -51,7 +65,7 @@ func (r Result) Valid(q Target) bool {
 	if r.Code != 0 || r.MS != nil || r.Days != nil {
 		return false
 	}
-	return r.Outcome == "dns" || r.Outcome == "blocked" || r.Outcome == "dns-ok" && q.Kind == "dns" || r.Outcome == "connect" && q.Kind != "dns"
+	return r.Outcome == "timeout" && q.Kind != "dns" || r.Outcome == "tls" && q.Kind != "dns" && q.Scheme == "https" || r.Outcome == "dns" || r.Outcome == "blocked" || r.Outcome == "dns-ok" && q.Kind == "dns" || r.Outcome == "connect" && q.Kind != "dns"
 }
 
 func (r Result) Describe(q Target) (string, string) {
@@ -63,7 +77,19 @@ func (r Result) Describe(q Target) (string, string) {
 	case "blocked":
 		return "unknown", "已阻止非公网地址或跳转"
 	case "connect":
-		return "bad", "连接或证书校验失败"
+		return "bad", "连接失败"
+	case "tls":
+		return "bad", "TLS 证书校验失败"
+	case "timeout":
+		return "bad", "请求超时"
+	case "read":
+		return "bad", fmt.Sprintf("HTTP %d · 读取响应失败", r.Code)
+	case "content":
+		return "bad", fmt.Sprintf("HTTP %d · 内容断言失败", r.Code)
+	case "status":
+		return "bad", fmt.Sprintf("HTTP %d · 状态码不符", r.Code)
+	case "matched":
+		return "ok", fmt.Sprintf("HTTP %d · 断言通过 · %d ms", r.Code, *r.MS)
 	case "http":
 		if q.Kind == "tls" && r.Days != nil {
 			return "ok", fmt.Sprintf("剩余 %d 天", *r.Days)
@@ -104,6 +130,9 @@ func Measure(ctx context.Context, q Target) Result {
 }
 
 func MeasurePath(ctx context.Context, q Target, path string) Result {
+	return MeasureWith(ctx, q, path, Assertion{})
+}
+func MeasureWith(ctx context.Context, q Target, path string, a Assertion) Result {
 	if !q.Valid() || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\") {
 		return Result{Outcome: "unsupported"}
 	}
@@ -135,9 +164,12 @@ func MeasurePath(ctx context.Context, q Target, path string) Result {
 			return (&net.Dialer{}).DialContext(c, "tcp", net.JoinHostPort(ip.String(), port))
 		}}
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return webCheck(ctx, q, client, path)
+	return checkResponse(ctx, q, client, path, a)
 }
 func webCheck(ctx context.Context, q Target, client *http.Client, path string) Result {
+	return checkResponse(ctx, q, client, path, Assertion{})
+}
+func checkResponse(ctx context.Context, q Target, client *http.Client, path string, a Assertion) Result {
 	p := Result{Outcome: "connect"}
 	req, e := http.NewRequestWithContext(ctx, "GET", q.Scheme+"://"+q.Domain+path, nil)
 	if e != nil {
@@ -147,6 +179,12 @@ func webCheck(ctx context.Context, q Target, client *http.Client, path string) R
 	start := time.Now()
 	resp, e := client.Do(req)
 	if e != nil {
+		var cert *tls.CertificateVerificationError
+		if errors.As(e, &cert) {
+			p.Outcome = "tls"
+		} else if errors.Is(e, context.DeadlineExceeded) {
+			p.Outcome = "timeout"
+		}
 		return p
 	}
 	defer resp.Body.Close()
@@ -160,6 +198,23 @@ func webCheck(ctx context.Context, q Target, client *http.Client, path string) R
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
 		days := int(time.Until(resp.TLS.PeerCertificates[0].NotAfter).Hours() / 24)
 		p.Days = &days
+	}
+	if q.Kind == "http" && a != (Assertion{}) {
+		p.Outcome = "matched"
+		if a.Status != 0 && p.Code != a.Status || a.Status == 0 && (p.Code < 200 || p.Code >= 400) {
+			p.Outcome = "status"
+		} else if a.Contains != "" {
+			body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+			ms = int(time.Since(start).Milliseconds())
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				p.Outcome = "timeout"
+			case err != nil:
+				p.Outcome = "read"
+			case !bytes.Contains(body, []byte(a.Contains)):
+				p.Outcome = "content"
+			}
+		}
 	}
 	return p
 }

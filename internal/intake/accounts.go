@@ -39,6 +39,7 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
+	Assertion   *httpAssertion
 	Resources   []string
 	Hosts       []string
 	Group       string

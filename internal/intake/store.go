@@ -190,7 +190,12 @@ func migrate(db *sql.DB) (err error) {
 		if broken != 0 {
 			return invalid
 		}
+		fallthrough
 	case 12:
+		if _, err = tx.Exec(assertionSchema + "PRAGMA user_version=13;"); err != nil {
+			return err
+		}
+	case 13:
 	default:
 		return invalid
 	}

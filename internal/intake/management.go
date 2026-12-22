@@ -223,7 +223,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		}
 		return o, err
 	}
-	if in.Space != "" && (op == "policy" || op == "save-policy" || op == "save-destination" || op == "remove-destination" || op == "mute" || op == "history" || op == "ack" || op == "protocol" || op == "notifications" || op == "channel" || op == "test-channel") {
+	if in.Space != "" && (op == "policy" || op == "save-policy" || op == "save-destination" || op == "remove-destination" || op == "mute" || op == "history" || op == "ack" || op == "assertion" || op == "protocol" || op == "notifications" || op == "channel" || op == "test-channel") {
 		if op != "history" && o.Role == "viewer" {
 			return o, invalid
 		}

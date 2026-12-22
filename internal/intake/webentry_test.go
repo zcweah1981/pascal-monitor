@@ -115,4 +115,48 @@ func TestWebEntry(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO resources VALUES('a','bad','device',1,'{}')"); err == nil {
 		t.Fatal("fake scan")
 	}
+	c = call("catalog", project).Catalog
+	rule := input{Space: "a", Generation: c.Generation, Assertion: &httpAssertion{Status: 200, Contains: "healthy"}}
+	for _, r := range c.Resources {
+		rule.Target = r.Key
+		if r.Protocol == "" {
+			if _, err := db.manage("assertion", "admin", rule); err != conflict {
+				t.Fatal("non-site", err)
+			}
+		} else {
+			in.Target = r.Key
+		}
+	}
+	rule.Target = in.Target
+	if _, err := db.manage("assertion", "viewer", rule); err == nil {
+		t.Fatal("viewer write")
+	}
+	other := rule
+	other.Space = "b"
+	other.Generation = 0
+	if _, err := db.manage("assertion", "admin", other); err != conflict {
+		t.Fatal("cross-space", err)
+	}
+	for _, bad := range []httpAssertion{{Status: 302}, {Status: 600}, {Contains: "\n"}, {Contains: " "}} {
+		invalid := rule
+		invalid.Assertion = &bad
+		if _, err := db.manage("assertion", "admin", invalid); err != badBody {
+			t.Fatal("invalid", err)
+		}
+	}
+	call("assertion", rule)
+	if _, err := db.manage("assertion", "admin", rule); err != conflict {
+		t.Fatal("stale", err)
+	}
+	c = call("catalog", project).Catalog
+	if !slices.ContainsFunc(c.Resources, func(r *resource) bool {
+		return r.Key == rule.Target && r.Assertion != nil && *r.Assertion == *rule.Assertion && r.Latest == nil
+	}) {
+		t.Fatal("assertion missing")
+	}
+	scanCount(t, db, 0, "SELECT count(*) FROM audit WHERE target LIKE '%healthy%'")
+	rule.Generation = c.Generation
+	rule.Assertion = &httpAssertion{}
+	call("assertion", rule)
+	scanCount(t, db, 0, "SELECT count(*) FROM http_assertions")
 }

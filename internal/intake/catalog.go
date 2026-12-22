@@ -47,12 +47,13 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
-	Lifecycle    *lifecycle    `json:"lifecycle,omitempty"`
-	Vantages     []vantage     `json:"vantages,omitempty"`
-	DNS          *point        `json:"dns,omitempty"`
-	Registration *registration `json:"registration,omitempty"`
-	Latest       *point        `json:"latest,omitempty"`
-	Protocol     string        `json:"protocol,omitempty"`
+	Lifecycle    *lifecycle     `json:"lifecycle,omitempty"`
+	Vantages     []vantage      `json:"vantages,omitempty"`
+	DNS          *point         `json:"dns,omitempty"`
+	Registration *registration  `json:"registration,omitempty"`
+	Latest       *point         `json:"latest,omitempty"`
+	Assertion    *httpAssertion `json:"assertion,omitempty"`
+	Protocol     string         `json:"protocol,omitempty"`
 	discovery.Candidate
 	Host     string  `json:"host"`
 	Revision int64   `json:"revision"`

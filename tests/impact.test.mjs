@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { impactPaths, rankCauses } from '../src/console/discovery.js'
+import { impactPaths, rankCauses, websiteSignals } from '../src/console/discovery.js'
+
+test('内容失败不传播到域名和兄弟网址，证书异常可定位关联网址', () => {
+  const edges = [
+    { from: 'dns', to: 'site', evidence: 'route-domain' },
+    { from: 'tls', to: 'site', evidence: 'tls-site' },
+    { from: 'tls', to: 'api', evidence: 'tls-site' },
+    { from: 'site', to: 'proxy', evidence: 'route:web' },
+  ]
+  assert.deepEqual([...websiteSignals(edges, 'site').context], ['dns', 'tls'])
+  assert.equal(websiteSignals(edges, 'site').affected.size, 0)
+  assert.deepEqual([...websiteSignals(edges, 'tls').affected], ['site', 'api'])
+})
 
 test('共享代理只沿匹配的上游证据传播影响，离开入口后可追溯域名', () => {
   const edges = [

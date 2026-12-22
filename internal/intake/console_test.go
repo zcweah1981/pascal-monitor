@@ -230,7 +230,7 @@ func TestUpgradeAndConsole(t *testing.T) {
 	boardInput.Space = b
 	do(&viewer, "workbench", boardInput, 403)
 	do(&owner, "workbench", boardInput, 409)
-	for _, op := range []string{"ack", "policy", "save-policy", "mute", "save-destination", "remove-destination", "protocol", "notifications", "channel", "test-channel"} {
+	for _, op := range []string{"ack", "policy", "save-policy", "mute", "save-destination", "remove-destination", "assertion", "protocol", "notifications", "channel", "test-channel"} {
 		do(&viewer, op, query, 403)
 	}
 	query.Revision = 30

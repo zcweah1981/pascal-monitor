@@ -94,6 +94,7 @@ func (o *overview) lifecycleAction(tx *sql.Tx, op string, in input, now int64) e
 		for _, q := range []string{
 			"DELETE FROM project_resources WHERE space=? AND resource=?",
 			"DELETE FROM probe_targets WHERE space=? AND resource=?",
+			"DELETE FROM http_assertions WHERE space=? AND resource=?",
 			"DELETE FROM protocols WHERE space=? AND resource=?",
 			"DELETE FROM registrations WHERE space=? AND resource=?",
 			"DELETE FROM scoped_policies WHERE space=? AND scope='resource' AND target=?",

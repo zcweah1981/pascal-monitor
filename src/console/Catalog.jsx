@@ -1,6 +1,6 @@
 import { Entry } from './Entry.jsx'
 import { Lifecycle } from './Lifecycle.jsx'
-import { Asset } from './Asset.jsx'
+import { Asset, WebsiteRule } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
 import { Links } from './Links.jsx'
@@ -504,6 +504,9 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
                       reload()
                       reloadDevices()
                     }} />
+                  {!selected.lifecycle && selected.protocol && (
+                    <WebsiteRule key={generation} node={selected} {...{ data, generation, request, reload }} />
+                  )}
                   {!selected.lifecycle && selected.protocol && (
                     <div className="row">
                       检查协议 · {selected.protocol.toUpperCase()}

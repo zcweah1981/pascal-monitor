@@ -33,6 +33,7 @@ function readings(n, device) {
     case 'site':
       return [
         ['检查地址', n.protocol ? n.protocol + '://' + n.name + (n.name.includes('/') ? '' : '/') : '未启用'],
+        ['检测结果', v.Text || '待验证'],
         ['HTTP 状态码', v.Code || '暂无响应'],
         ['响应时间', unit(v.MS, ' ms')],
         ...(n.protocol === 'https' ? [['证书剩余', unit(v.Days, ' 天')]] : []),
@@ -188,6 +189,52 @@ function ProbeReadings({ node, request, space }) {
         </details>
       )}
     </section>
+  )
+}
+
+export function WebsiteRule({ node, data, generation, request, reload }) {
+  const current = node.assertion
+  const [status, setStatus] = useState(current?.Status || '')
+  const [content, setContent] = useState(current?.Contains || '')
+  const [busy, lock] = useState(false)
+  const [error, warn] = useState('')
+  const readOnly = data.Role === 'viewer'
+  async function save(e) {
+    e.preventDefault()
+    lock(true)
+    warn('')
+    try {
+      await request('assertion', {
+        space: data.Space, target: node.key, generation,
+        assertion: { Status: Number(status), Contains: content },
+      })
+      reload()
+    } catch (err) {
+      warn(err.status === 409 ? '资源已变更，请刷新后核对。' : err.status === 400 ? '请检查状态码和匹配内容，不支持跳转或纯空白。' : err.message)
+    } finally {
+      lock(false)
+    }
+  }
+  return (
+    <details>
+      <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && ' · 匹配内容'}</summary>
+      <form className="taskSummary" onSubmit={save}>
+        <label>期望状态码
+          <input type="number" min="200" max="599" placeholder="默认 2xx 或 304" value={status}
+            disabled={readOnly || busy} onChange={e => setStatus(e.target.value)} />
+        </label>
+        <label>响应包含
+          <input maxLength={128} placeholder="可选，例如 healthy" value={content}
+            disabled={readOnly || busy} onChange={e => setContent(e.target.value)} />
+        </label>
+        <small>控制台检查前 64 KiB，区分大小写，不跟随跳转。匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
+        {!readOnly && <>
+          <small>保存后对所有关联项目生效，重新累计连续次数。清空两项可恢复默认。</small>
+          <button className="primary" disabled={busy || (Number(status) === (current?.Status || 0) && content === (current?.Contains || ''))}>保存断言</button>
+        </>}
+        {error && <span role="alert">{error}</span>}
+      </form>
+    </details>
   )
 }
 

@@ -237,8 +237,9 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 	for _, n := range c.Resources {
 		index[n.Key] = n
 	}
-	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired,0),s.payload,coalesce(p.scheme,'https')
+	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired,0),s.payload,coalesce(p.scheme,'https'),coalesce(a.status,0),coalesce(a.expected,'')
  FROM checks c JOIN resources r ON r.key=c.resource AND r.space=c.space LEFT JOIN devices d ON d.workspace=r.space AND d.host=r.host
+ LEFT JOIN http_assertions a ON a.space=c.space AND a.resource=c.resource
  LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
  LEFT JOIN samples s ON s.space=c.space AND s.resource=c.resource AND s.at=(SELECT at FROM samples WHERE space=c.space AND resource=c.resource AND at>=c.since AND received>=c.since ORDER BY at DESC LIMIT 1)
  WHERE c.space=?`, func(row *sql.Rows) error {
@@ -246,12 +247,16 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 		var seconds, beat int64
 		var active bool
 		var b []byte
-		if e := row.Scan(&key, &kind, &seconds, &active, &beat, &b, &scheme); e != nil {
+		var rule httpAssertion
+		if e := row.Scan(&key, &kind, &seconds, &active, &beat, &b, &scheme, &rule.Status, &rule.Contains); e != nil {
 			return e
 		}
 		n := index[key]
 		if kind == "http" {
 			n.Protocol = scheme
+			if rule != (httpAssertion{}) {
+				n.Assertion = &rule
+			}
 		}
 		var v point
 		if len(b) > 0 {
@@ -337,6 +342,8 @@ func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now
 		if _, e = tx.Exec("INSERT INTO incident_actions(incident,at,action) VALUES(?,?,'确认')", in.Target, now); e != nil {
 			return e
 		}
+	case "assertion":
+		return saveAssertion(tx, o, in, now)
 	case "protocol":
 		if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
 			return err
