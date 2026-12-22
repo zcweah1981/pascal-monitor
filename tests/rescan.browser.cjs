@@ -16,7 +16,10 @@ async function nav(page, name) {
   await page.getByLabel('当前工作空间').waitFor({ state: 'attached' })
   const open = button(page, '打开菜单')
   if (await open.isVisible()) await open.click()
-  await button(page.locator('aside:visible'), name).click()
+  const aside = page.locator('aside:visible')
+  const parent = { '设备管理': '资源', '资源': '资源', '监控策略': '项目', '外部探针': '资源' }[name]
+  if (parent && await button(aside, parent).getAttribute('aria-expanded') !== 'true') await button(aside, parent).click()
+  await button(aside, name === '资源' ? '全部资源' : name).click()
 }
 async function layout(page) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 &&
@@ -48,6 +51,25 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
+  stage = 'navigation'
+  const main = page.locator('aside:visible nav')
+  assert.equal(await main.getByRole('button').count(), 5)
+  await click('资源')
+  await button(main, '外部探针').waitFor()
+  await click('项目')
+  assert.equal(await button(main, '外部探针').count(), 0)
+  await click('账户与工作空间')
+  await click('成员权限')
+  await page.getByRole('heading', { name: '成员权限', exact: true }).waitFor()
+  await page.setViewportSize({width:960,height:800})
+  await nav(page, '外部探针')
+  await layout(page)
+  await page.setViewportSize({width:390,height:844})
+  await nav(page, '资源')
+  await layout(page)
+  await nav(page, '安装与集成')
+  await page.locator('.entry').waitFor()
+  await page.setViewportSize({width:1440,height:900})
   stage = 'pair'
   const tokens = {}
   const upload = (host, services, docker = 'ok') =>
@@ -312,6 +334,10 @@ async function flow(browser) {
   assert.equal(confirmedWeb.projects.length,1)
   assert(confirmedWeb.resources.every(n=>!n.host && n.checks.length===1))
   assert(confirmedWeb.resources.every(n=>!n.latest))
+  await nav(page, '项目')
+  await click('打开项目 独立官网')
+  await page.getByRole('heading', { name: '独立官网', exact: true }).waitFor()
+  await layout(page)
   assert.deepEqual(errors, [])
   console.log('PASS concurrency, rescans, history, conflicts, archive, reactivation, removal, capacity and desktop/mobile themes')
 }

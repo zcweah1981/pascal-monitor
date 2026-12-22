@@ -11,7 +11,10 @@ import {
   Stack,
   Database,
   HardDrives,
-  Graph,
+  CaretRight,
+  Cube,
+  CaretDown,
+  Plugs,
   Key,
   List,
   ListChecks,
@@ -51,7 +54,7 @@ const pages = {
   events: ['事件', Bell],
   devices: ['设备管理', HardDrives],
   probes: ['外部探针', Globe],
-  discovery: ['资源发现', Graph],
+  discovery: ['安装与集成', Plugs],
   policy: ['监控策略', Pulse],
   notifications: ['通知中心', Gear],
   members: ['成员权限', UsersThree],
@@ -620,6 +623,17 @@ function App() {
   const [query, search] = useState('')
   const [modal, open] = useState(null)
   const [drawer, expand] = useState(false)
+  const [branch, unfold] = useState('')
+  const profile = useRef(null)
+  const [shortcuts, setShortcuts] = useState([])
+  useEffect(() => {
+    if (branch !== 'projects' || !data?.Space) return
+    let active = true
+    request('catalog', { space: data.Space, operation: 'baseline' })
+      .then(({ Catalog }) => { if (active) setShortcuts(Catalog.projects) })
+      .catch(() => { if (active) setShortcuts([]) })
+    return () => { active = false }
+  }, [branch, data?.Space])
   const [error, warn] = useState('')
   const [busy, lock] = useState(false)
   const epoch = useRef(0)
@@ -631,6 +645,9 @@ function App() {
     refresh(data.Space)
   }
   function go(p, focus = '') {
+    profile.current?.hidePopover()
+    setShortcuts([])
+    unfold('')
     focusHost(focus)
     navigate(p)
     search('')
@@ -738,29 +755,50 @@ function App() {
     expand(false)
   }
   const ready = !!data?.Role
+  const manage = data?.Role !== 'viewer'
+  function link(id, label = pages[id][0]) {
+    const Icon = pages[id][1]
+    return (
+      <button key={id} title={label} aria-label={label} aria-current={page === id ? 'page' : undefined}
+        className={page === id ? 'on' : ''} onClick={() => go(id)}>
+        <Icon /><span>{label}</span>
+      </button>
+    )
+  }
+  function group(id, children) {
+    const [label, Icon] = pages[id]
+    const opened = branch === id
+    return (
+      <div className="navBranch">
+        <button title={label} aria-label={label} aria-expanded={opened}
+          className={children.includes(page) ? 'branchActive' : ''}
+          onClick={() => unfold(opened ? '' : id)}>
+          <Icon /><span>{label}</span><CaretRight className="navArrow" />
+        </button>
+        {opened && <div className="navLeaves">
+          {children.map(child => link(child, child === id ? '全部' + label : pages[child][0]))}
+          {id === 'projects' && shortcuts.map(p => (
+            <button key={p.id} title={p.title} aria-label={'打开项目 ' + p.title} onClick={() => go('projects', p.id)}>
+              <Cube /><span>{p.title}</span>
+            </button>
+          ))}
+        </div>}
+      </div>
+    )
+  }
   const nav = (
-    <aside className="sidebar">
-      <nav>
-        {Object.entries(pages).map(
-          ([id, [text, Icon]]) =>
-            (!['audit', 'policy', 'notifications'].includes(id) || data?.Role !== 'viewer') && (
-              <button title={text} key={id} className={page === id ? 'on' : ''} onClick={() => go(id)}>
-                <Icon />
-                <span>{text}</span>
-              </button>
-            ),
-        )}
+    <aside className={'sidebar' + (branch ? ' floating' : '')}
+      onKeyDown={e => { if (e.key === 'Escape') unfold('') }}>
+      <nav aria-label="主菜单">
+        {link('daily')}
+        {group('projects', manage ? ['projects', 'policy'] : ['projects'])}
+        {group('resources', ['resources', 'devices', 'probes'])}
+        {link('events')}
+        {link('discovery')}
       </nav>
       <div className="sideActions">
-        <button title="修改密码" onClick={() => show({ action: 'password' })}>
-          <Key />
-          <span>修改密码</span>
-        </button>
+        {manage && link('notifications')}
         {theme}
-        <button title="退出登录" onClick={() => run('logout')}>
-          <SignOut />
-          <span>退出登录</span>
-        </button>
       </div>
     </aside>
   )
@@ -804,12 +842,24 @@ function App() {
         <div className="barLinks">
           {data ? (
             <>
-              <button className="profile" title="修改密码" onClick={() => show({ action: 'password' })}>
+              <button className="profile" aria-label="账户与工作空间" popoverTarget="account-panel">
                 <UserCircle />
                 <span>{data.User}</span>
                 <small>{roles[data.Role]}</small>
+                <CaretDown />
               </button>
-              {!ready && <button onClick={() => run('logout')}>退出登录</button>}
+              <div id="account-panel" popover="auto" ref={profile} className="barPanel profileMenu">
+                <b>{data.User} · {roles[data.Role]}</b>
+                {ready && link('spaces')}
+                {ready && link('members')}
+                {ready && manage && link('audit')}
+                <button onClick={() => { profile.current.hidePopover(); show({ action: 'password' }) }}>
+                  <Key />修改密码
+                </button>
+                <button onClick={() => { profile.current.hidePopover(); run('logout') }}>
+                  <SignOut />退出登录
+                </button>
+              </div>
             </>
           ) : (
             theme
@@ -830,6 +880,7 @@ function App() {
         </div>
       ) : (
         <>
+          {branch && <button className="railShade" aria-label="收起二级菜单" onClick={() => unfold('')} />}
           {nav}
           {drawer && <Modal close={() => expand(false)}>{nav}</Modal>}
           <main className="content adminPage">

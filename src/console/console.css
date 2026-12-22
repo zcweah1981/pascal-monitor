@@ -7,6 +7,20 @@
   max-width: 210px;
   background: var(--bar-bg);
 }
+.live .profileMenu {
+  position: fixed;
+  inset: calc(var(--bar) + 6px) 15px auto auto;
+  margin: 0;
+  max-height: calc(100dvh - var(--bar) - 16px);
+  overflow: auto;
+}
+.live .profileMenu button {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.live .profileMenu b {
+  overflow-wrap: anywhere;
+}
 .live .profile span {
   max-width: 130px;
   overflow: hidden;
