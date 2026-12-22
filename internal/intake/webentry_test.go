@@ -1,0 +1,118 @@
+package intake
+
+import (
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+	"slices"
+	"testing"
+)
+
+func TestSharedPublic(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		db := fleetStore(t)
+		token, s := scanDevice(t, db, "a", "east")
+		s.Routes = []discovery.Route{{Domain: "shop.example", Proxy: "edge", Bindings: []discovery.Binding{{Upstream: "web"}}, Certificate: true}}
+		in := input{Space: "a", Title: "Web", Target: "https://shop.example"}
+		if _, e := db.manage("project-create", "admin", in); e != nil {
+			t.Fatal(e)
+		}
+		if e := db.QueryRow("SELECT id FROM projects WHERE space='a'").Scan(&in.Name); e != nil {
+			t.Fatal(e)
+		}
+		if first {
+			confirmScan(t, db, scanDraft(t, db, token, s, 1))
+		}
+		in.Generation = 1
+		if first {
+			in.Generation++
+		}
+		o, e := db.manage("web-preview", "admin", in)
+		if e != nil {
+			t.Fatal(e)
+		}
+		in.PreviewID = o.Plan.ID
+		if _, e = db.manage("web-confirm", "admin", in); e != nil {
+			t.Fatal(e)
+		}
+		if !first {
+			confirmScan(t, db, scanDraft(t, db, token, s, 2))
+		}
+		scanCount(t, db, 3, "SELECT count(*) FROM checks WHERE kind IN ('http','dns','tls')")
+		scanCount(t, db, 6, "SELECT count(*) FROM project_resources p JOIN checks c ON p.space=c.space AND p.resource=c.resource WHERE c.kind IN ('http','dns','tls')")
+	}
+}
+func TestWebEntry(t *testing.T) {
+	db := fleetStore(t)
+	call := func(op string, in input) overview {
+		o, e := db.manage(op, "admin", in)
+		if e != nil {
+			t.Fatal(op, e)
+		}
+		return o
+	}
+	project := input{Space: "a", Title: "官网"}
+	if _, err := db.manage("project-create", "viewer", project); err == nil {
+		t.Fatal("viewer")
+	}
+	call("project-create", project)
+	c := call("catalog", project).Catalog
+	in := input{Space: "a", Name: c.Projects[0].ID, Generation: c.Generation, Target: "https://WWW.shop.example/ready"}
+	for _, s := range []string{"http://127.0.0.1", "https://a.local", "https://10.0.0.1/", "https://a.example:88", "https://user@a.example", "https://a.example/?token", "file:///root", "https://a.example//other"} {
+		if _, _, err := website(s); err == nil {
+			t.Fatal(s)
+		}
+	}
+	p := call("web-preview", in).Plan
+	ticket := input{Space: "a", PreviewID: p.ID}
+	call("web-cancel", ticket)
+	if _, err := db.manage("web-confirm", "admin", ticket); err == nil {
+		t.Fatal("cancelled")
+	}
+	scanCount(t, db, 0, "SELECT count(*) FROM checks")
+	ticket.PreviewID = call("web-preview", in).Plan.ID
+	if _, err := db.manage("web-confirm", "viewer", ticket); err == nil {
+		t.Fatal("viewer")
+	}
+	if _, err := db.manage("web-confirm", "admin", input{Space: "b", PreviewID: ticket.PreviewID}); err == nil {
+		t.Fatal("space")
+	}
+	call("web-confirm", ticket)
+	call("web-confirm", ticket)
+	c = call("catalog", project).Catalog
+	if len(c.Resources) != 3 || len(c.Edges) != 3 {
+		t.Fatal(c)
+	}
+	for _, r := range c.Resources {
+		if r.Latest != nil || r.Host != "" || len(r.Checks) != 1 {
+			t.Fatal(r)
+		}
+		call("resource", input{Space: "a", Target: r.Key})
+	}
+	in.Generation = c.Generation
+	ticket.PreviewID = call("web-preview", in).Plan.ID
+	call("web-confirm", ticket)
+	scanCount(t, db, 0, "SELECT count(*) FROM devices")
+	stale := call("catalog", project).Catalog
+	in.Generation = stale.Generation
+	ticket.PreviewID = call("web-preview", in).Plan.ID
+	life := input{Space: "a", Target: stale.Resources[0].Key, Generation: stale.Generation, Operation: "archive"}
+	life.Digest = call("lifecycle-preview", life).Impact.Digest
+	call("lifecycle-confirm", life)
+	if _, err := db.manage("web-confirm", "admin", ticket); err != conflict {
+		t.Fatal("stale", err)
+	}
+	scanCount(t, db, 2, "SELECT count(*) FROM checks")
+	in.Generation++
+	restore := call("web-preview", in).Plan
+	if !slices.ContainsFunc(restore.Rows, func(row importRow) bool { return row.Reactivate }) {
+		t.Fatal("not marked for reactivation")
+	}
+	ticket.PreviewID = restore.ID
+	call("web-confirm", ticket)
+	scanCount(t, db, 3, "SELECT count(*) FROM checks")
+	if _, err := db.Exec("INSERT INTO resources VALUES('a','bad','device',NULL,'{}')"); err == nil {
+		t.Fatal("unbound device")
+	}
+	if _, err := db.Exec("INSERT INTO resources VALUES('a','bad','device',1,'{}')"); err == nil {
+		t.Fatal("fake scan")
+	}
+}

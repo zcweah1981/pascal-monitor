@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/zcweah1981/pascal-monitor/internal/agent"
 	"github.com/zcweah1981/pascal-monitor/internal/operations"
@@ -236,8 +237,8 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 	for _, n := range c.Resources {
 		index[n.Key] = n
 	}
-	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired),s.payload,coalesce(p.scheme,'https')
- FROM checks c JOIN resources r ON r.key=c.resource AND r.space=c.space JOIN devices d ON d.workspace=r.space AND d.host=r.host
+	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired,0),s.payload,coalesce(p.scheme,'https')
+ FROM checks c JOIN resources r ON r.key=c.resource AND r.space=c.space LEFT JOIN devices d ON d.workspace=r.space AND d.host=r.host
  LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
  LEFT JOIN samples s ON s.space=c.space AND s.resource=c.resource AND s.at=(SELECT at FROM samples WHERE space=c.space AND resource=c.resource AND at>=c.since AND received>=c.since ORDER BY at DESC LIMIT 1)
  WHERE c.space=?`, func(row *sql.Rows) error {
@@ -337,6 +338,12 @@ func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now
 			return e
 		}
 	case "protocol":
+		if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
+			return err
+		}
+		if strings.HasPrefix(in.Target, "@web/") {
+			return conflict
+		}
 		if in.Name != "https" && in.Name != "http" {
 			return badBody
 		}

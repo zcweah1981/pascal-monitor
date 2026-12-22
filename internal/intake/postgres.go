@@ -72,7 +72,7 @@ func (c *postgresConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	// The first connection initializes or validates the schema. A new
 	// connection after a failover must belong to that same state directory.
 	if id := c.binding.Load(); id != nil {
-		rows, err := conn.QueryContext(ctx, "SELECT state_id FROM pascal.pascal_meta WHERE singleton AND version=11", nil)
+		rows, err := conn.QueryContext(ctx, "SELECT state_id FROM pascal.pascal_meta WHERE singleton AND version=12", nil)
 		val := make([]driver.Value, 1)
 		if err == nil {
 			err = rows.Next(val)
@@ -302,7 +302,13 @@ func (db *Store) migratePostgres(source *Store, connections *postgresConnector) 
 		}
 		version = 11
 	}
-	if version != 11 {
+	if version == 11 {
+		if _, e = tx.Exec(webPostgres); e != nil {
+			return e
+		}
+		version = 12
+	}
+	if version != 12 {
 		return errors.New("unsupported PostgreSQL schema")
 	}
 	if source != nil {

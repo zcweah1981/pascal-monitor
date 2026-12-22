@@ -19,6 +19,28 @@
   border-radius: 9px;
   margin: 0;
 }
+.entry .taskSummary, .entry small, .entry h2 {
+  overflow-wrap: anywhere;
+}
+.entryOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.entryOptions b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.entryOptions svg {
+  color: var(--accent);
+  font-size: 20px;
+}
+.entryOptions button {
+  align-self: flex-start;
+  margin-top: auto;
+}
 .scanPage {
   margin-top: 24px;
 }

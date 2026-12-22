@@ -318,6 +318,15 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	if _, e = db.manage("lifecycle-confirm", session, in); e != nil {
 		t.Fatal(e)
 	}
+	web := input{Space: ov.Space, Name: cat.Catalog.Projects[0].ID, Generation: in.Generation + 1, Target: "https://service.example/ready"}
+	webPlan, e := db.manage("web-preview", session, web)
+	if e != nil {
+		t.Fatal(e)
+	}
+	web.PreviewID = webPlan.Plan.ID
+	if _, e = db.manage("web-confirm", session, web); e != nil {
+		t.Fatal(e)
+	}
 	if e := db.daily(context.Background()); e != nil {
 		t.Fatal("automatic backup", e)
 	}
@@ -336,13 +345,17 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	defer local.Close()
 	verify := func(store *Store) {
 		v, e := store.manage("catalog", session, input{Space: ov.Space})
-		if e != nil || len(v.Catalog.Resources) != 1 || len(v.Catalog.Inactive) != 1 || v.Catalog.Inactive[0].Key != key || len(v.Catalog.Projects) != 1 {
+		if e != nil || len(v.Catalog.Resources) != 4 || len(v.Catalog.Inactive) != 1 || v.Catalog.Inactive[0].Key != key || len(v.Catalog.Projects) != 1 {
 			t.Fatal("catalog after restore", e)
 		}
 		scanCount(t, store, 1, "SELECT count(*) FROM incidents WHERE initial='original' AND message='later' AND phase='disabled'")
 		scanCount(t, store, 1, "SELECT count(*) FROM samples")
 		scanCount(t, store, 3, "SELECT count(*) FROM aggregates")
-		scanCount(t, store, 2, "SELECT count(*) FROM topology_versions")
+		scanCount(t, store, 3, "SELECT count(*) FROM topology_versions")
+		scanCount(t, store, 3, "SELECT count(*) FROM resources WHERE host='' AND revision IS NULL")
+		if replay, e := store.manage("web-confirm", session, web); e != nil || !replay.Plan.replayed {
+			t.Fatal("website receipt", e)
+		}
 		if e = store.loadKey(store.dir); e != nil {
 			t.Fatal(e)
 		}
@@ -476,15 +489,15 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer next.Close()
-	scanCount(t, next, 11, "SELECT version FROM pascal_meta")
-	if _, e = db.Exec("UPDATE pascal_meta SET version=12"); e != nil {
+	scanCount(t, next, 12, "SELECT version FROM pascal_meta")
+	if _, e = db.Exec("UPDATE pascal_meta SET version=13"); e != nil {
 		t.Fatal(e)
 	}
 	if future, e := OpenPostgres(dir, path); e == nil {
 		future.Close()
 		t.Fatal("future schema accepted")
 	}
-	if _, e = db.Exec("UPDATE pascal_meta SET version=11"); e != nil {
+	if _, e = db.Exec("UPDATE pascal_meta SET version=12"); e != nil {
 		t.Fatal(e)
 	}
 	a, e := db.beginWrite(true)

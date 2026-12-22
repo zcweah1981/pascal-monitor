@@ -60,6 +60,8 @@ const pages = {
 }
 const actions = {
   ack: '确认告警',
+  'project-create': '创建项目',
+  'web-confirm': '接入网址',
   protocol: '修改网站协议',
   'scope-policy': '调整分级监控策略',
   'save-policy': '保存监控策略',
@@ -844,7 +846,7 @@ function App() {
                       notifications: '管理告警和恢复通知，查看最近 100 条投递记录',
                       projects: '查看已确认的项目、共享资源和拓扑关系',
                       resources: '查看已入库资源、历史与监控范围',
-                      discovery: '按设备查看采集结果、候选项目与依赖关系',
+                      discovery: '接入公网网址，或在 VPS 上自动发现资源并确认监控范围',
                       devices: '每 15 秒刷新，连续 90 秒未收到心跳记为离线',
                       probes: '独立网络探测与控制台检查对照',
                       members: '所有者管理空间和角色，管理员管理设备及只读成员',

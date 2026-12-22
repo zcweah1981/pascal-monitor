@@ -35,6 +35,7 @@ const sources = {
 }
 
 export function evidence(node) {
+  if (node.evidence === 'public-url') return '由工作空间成员确认的公网目标'
   const proof = node.evidence.replace(/^tls\+/, '')
   if (proof.startsWith('compose:')) return 'Compose · ' + proof.slice(8).replace('/', ' / ')
   if (proof.startsWith('route:')) {
@@ -107,12 +108,12 @@ export function routes(graph, project) {
   const host = graph.candidates.find((n) => n.kind === 'host')
   const lanes = new Map()
   for (const n of nodes) {
-    const name = n.host || graph.host
-    if (!lanes.has(name)) lanes.set(name, { name, paths: [], other: [], host: n.host ? undefined : host })
+    const name = n.host ?? graph.host
+    if (!lanes.has(name)) lanes.set(name, { name, paths: [], other: [], host: n.host !== undefined ? undefined : host })
     if (n.kind === 'host') lanes.get(name).host = n
   }
-  for (const p of paths) lanes.get(p.chain[0].host || graph.host).paths.push(p)
-  for (const n of other) lanes.get(n.host || graph.host).other.push(n)
+  for (const p of paths) lanes.get(p.chain[0].host ?? graph.host).paths.push(p)
+  for (const n of other) lanes.get(n.host ?? graph.host).other.push(n)
   return { nodes, paths, other, host, links, lanes: [...lanes.values()] }
 }
 

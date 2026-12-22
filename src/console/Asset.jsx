@@ -32,7 +32,7 @@ function readings(n, device) {
       ]
     case 'site':
       return [
-        ['检查地址', n.protocol ? n.protocol + '://' + n.name + '/' : '未启用'],
+        ['检查地址', n.protocol ? n.protocol + '://' + n.name + (n.name.includes('/') ? '' : '/') : '未启用'],
         ['HTTP 状态码', v.Code || '暂无响应'],
         ['响应时间', unit(v.MS, ' ms')],
         ...(n.protocol === 'https' ? [['证书剩余', unit(v.Days, ' 天')]] : []),
@@ -223,7 +223,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       <div className="between">
         <div>
           <small>
-            {kinds[n.kind]} · {n.host} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
+            {kinds[n.kind]} · {n.host || '公网直连'} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
           </small>
           <h2>{n.name}</h2>
         </div>
@@ -255,7 +255,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       {!failed && !info && <small>读取资源详情…</small>}
       <div className="taskSummary">
         <b>
-          发现依据 · 第 {n.revision} 版 {info?.Revision === n.revision && ' · ' + when(info.Received)}
+          {n.host ? <>发现依据 · 第 {n.revision} 版 {info?.Revision === n.revision && ' · ' + when(info.Received)}</> : '网址接入'}
         </b>
         <span>{evidence(n)}</span>
         {service && (

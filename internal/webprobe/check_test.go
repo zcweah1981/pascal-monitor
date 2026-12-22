@@ -35,11 +35,26 @@ func TestOnlySupportedPublicTargets(t *testing.T) {
 	}
 }
 
+func TestPublicPathNoRedirect(t *testing.T) {
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ready" {
+			t.Error("unexpected path")
+		}
+		http.Redirect(w, r, "http://127.0.0.1/private", 302)
+	}))
+	defer receiver.Close()
+	q := Target{"http", "http", strings.TrimPrefix(receiver.URL, "http://")}
+	client := receiver.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if r := webCheck(context.Background(), q, client, "/ready"); r.Outcome != "blocked" {
+		t.Fatal(r)
+	}
+}
 func TestHTTPSAndHTTPFailure(t *testing.T) {
 	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer receiver.Close()
 	q := Target{"http", "https", strings.TrimPrefix(receiver.URL, "https://")}
-	p := webCheck(context.Background(), q, receiver.Client())
+	p := webCheck(context.Background(), q, receiver.Client(), "/")
 	if state, _ := p.Describe(q); state != "ok" || p.Days == nil || *p.Days <= 14 || p.MS == nil || p.Code != 200 {
 		t.Fatal(p)
 	}
@@ -47,7 +62,7 @@ func TestHTTPSAndHTTPFailure(t *testing.T) {
 	defer plain.Close()
 	q.Scheme = "http"
 	q.Domain = strings.TrimPrefix(plain.URL, "http://")
-	p = webCheck(context.Background(), q, plain.Client())
+	p = webCheck(context.Background(), q, plain.Client(), "/")
 	if state, _ := p.Describe(q); state != "bad" || p.Code != 503 || p.Days != nil {
 		t.Fatal(p)
 	}

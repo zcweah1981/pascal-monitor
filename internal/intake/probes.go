@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,9 +60,10 @@ func (db *Store) runProbes(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			target := webprobe.Target{Kind: q.kind, Scheme: q.scheme, Domain: q.domain}
+			domain, path, _ := strings.Cut(q.domain, "/")
+			target := webprobe.Target{Kind: q.kind, Scheme: q.scheme, Domain: domain}
 			at := db.now().Unix()
-			p := webPoint(target, webprobe.Measure(ctx, target), at)
+			p := webPoint(target, webprobe.MeasurePath(ctx, target, "/"+path), at)
 			if ctx.Err() != nil {
 				return
 			}

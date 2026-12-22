@@ -61,7 +61,7 @@ func (r Result) Describe(q Target) (string, string) {
 	case "dns-ok":
 		return "ok", "DNS 正常"
 	case "blocked":
-		return "unknown", "已阻止非公网地址"
+		return "unknown", "已阻止非公网地址或跳转"
 	case "connect":
 		return "bad", "连接或证书校验失败"
 	case "http":
@@ -100,7 +100,11 @@ func PublicIP(ip netip.Addr) bool {
 }
 
 func Measure(ctx context.Context, q Target) Result {
-	if !q.Valid() {
+	return MeasurePath(ctx, q, "/")
+}
+
+func MeasurePath(ctx context.Context, q Target, path string) Result {
+	if !q.Valid() || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\") {
 		return Result{Outcome: "unsupported"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
@@ -131,11 +135,11 @@ func Measure(ctx context.Context, q Target) Result {
 			return (&net.Dialer{}).DialContext(c, "tcp", net.JoinHostPort(ip.String(), port))
 		}}
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return webCheck(ctx, q, client)
+	return webCheck(ctx, q, client, path)
 }
-func webCheck(ctx context.Context, q Target, client *http.Client) Result {
+func webCheck(ctx context.Context, q Target, client *http.Client, path string) Result {
 	p := Result{Outcome: "connect"}
-	req, e := http.NewRequestWithContext(ctx, "GET", q.Scheme+"://"+q.Domain+"/", nil)
+	req, e := http.NewRequestWithContext(ctx, "GET", q.Scheme+"://"+q.Domain+path, nil)
 	if e != nil {
 		return p
 	}
@@ -148,6 +152,9 @@ func webCheck(ctx context.Context, q Target, client *http.Client) Result {
 	defer resp.Body.Close()
 	ms := int(time.Since(start).Milliseconds())
 	p.MS = &ms
+	if q.Kind == "http" && resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != 304 {
+		return Result{Outcome: "blocked"}
+	}
 	p.Code = resp.StatusCode
 	p.Outcome = "http"
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {

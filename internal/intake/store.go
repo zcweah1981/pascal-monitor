@@ -96,7 +96,24 @@ func Open(dir string) (*Store, error) {
 	return &Store{DB: db, now: time.Now, dir: dir}, nil
 }
 
-func migrate(db *sql.DB) error {
+// Open limits SQLite to one connection. Change FK mode outside the
+// transaction only for the table rebuild, then verify before commit.
+func migrate(db *sql.DB) (err error) {
+	var old int
+	if err = db.QueryRow("PRAGMA user_version").Scan(&old); err != nil {
+		return err
+	}
+	if old < 12 {
+		if _, err = db.Exec("PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON"); err != nil {
+			return err
+		}
+		defer func() {
+			_, restore := db.Exec("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON")
+			if err == nil {
+				err = restore
+			}
+		}()
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -161,7 +178,19 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(lifecycleSchema + "PRAGMA user_version=11;"); err != nil {
 			return err
 		}
+		fallthrough
 	case 11:
+		if _, err = tx.Exec(webSchema); err != nil {
+			return err
+		}
+		var broken int
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
+			return err
+		}
+		if broken != 0 {
+			return invalid
+		}
+	case 12:
 	default:
 		return invalid
 	}

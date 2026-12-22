@@ -50,7 +50,8 @@ export function Lifecycle({ node, data, generation, Modal, request, go, reloadDe
         {(!state || (archived && data.Role === 'owner')) && (
           <button className="border" disabled={busy} onClick={() => submit(false)}>{label}</button>
         )}
-        {state && (archived || data.Role === 'owner') && (
+        {state && !node.host && (archived || data.Role === 'owner') && <button className="border" onClick={() => go('discovery')}>重新接入原网址</button>}
+        {state && node.host && (archived || data.Role === 'owner') && (
           <>
             <button className="border" disabled={busy || device?.State !== 'online'} onClick={rescan}>
               复扫并核对

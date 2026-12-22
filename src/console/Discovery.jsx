@@ -153,7 +153,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         {links.map(path)}
         {lanes.map(({ name, host, paths, other }) => (
           <section className="hostLane" key={name || 'scan'}>
-            {model.lanes.length > 1 && <h3>{name}</h3>}
+            {model.lanes.length > 1 && <h3>{name || '公网直连'}</h3>}
             {host && (
               <div className="scanHost">
                 <small>宿主机 · 关联 {host.projects.length} 个项目</small>

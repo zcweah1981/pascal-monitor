@@ -86,7 +86,7 @@ func readCatalog(tx *sql.Tx, space string) (*catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = scanRows(tx, `SELECT r.host,r.revision,r.node,coalesce(l.status,''),coalesce(l.at,0),coalesce(l.actor,''),coalesce(l.monitored,0)
+	err = scanRows(tx, `SELECT r.host,coalesce(r.revision,0),r.node,coalesce(l.status,''),coalesce(l.at,0),coalesce(l.actor,''),coalesce(l.monitored,0)
  FROM resources r LEFT JOIN resource_lifecycle l ON l.space=r.space AND l.resource=r.key WHERE r.space=? ORDER BY r.key`, func(r *sql.Rows) error {
 		var data []byte
 		n := &resource{Checks: []check{}}
@@ -163,11 +163,14 @@ type choice struct {
 	Mode       string   `json:"mode"`
 }
 type importRow struct {
+	Shared string `json:"shared,omitempty"`
 	choice
 	Reused bool    `json:"reused"`
 	Checks []check `json:"checks"`
 }
 type importPlan struct {
+	Web       []discovery.Candidate `json:"web,omitempty"`
+	Scheme    string                `json:"scheme,omitempty"`
 	replayed  bool
 	ID        string           `json:"id"`
 	Expires   int64            `json:"expires"`
@@ -188,7 +191,7 @@ func importCurrent(tx *sql.Tx, space, host string, base, current int64) error {
 	}
 	var count int64
 	if err := tx.QueryRow(`SELECT count(*) FROM imports
- WHERE space=? AND applied>? AND applied<=? AND host<>?`, space, base, current, host).Scan(&count); err != nil {
+ WHERE space=? AND applied>? AND applied<=? AND host<>'' AND host<>?`, space, base, current, host).Scan(&count); err != nil {
 		return err
 	}
 	if count != current-base {
@@ -320,42 +323,69 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		}
 		return o.changed(tx, op, in.Title, now)
 	}
-	if !discovery.ValidIdentifier(in.Host) || in.Revision <= 0 {
+	if op == "project-create" {
+		if generation != in.Generation {
+			return conflict
+		}
+		return o.createProject(tx, in.Title, now)
+	}
+	web := strings.HasPrefix(op, "web-")
+	if web {
+		if in.Host != "" || in.Revision != 0 {
+			return badBody
+		}
+	} else if !discovery.ValidIdentifier(in.Host) || in.Revision <= 0 {
 		return badBody
 	}
-	if op == "preview" {
-		if err := importCurrent(tx, o.Space, in.Host, in.Generation, generation); err != nil {
-			return err
-		}
-		scan, err := freshScan(tx, o.Space, in.Host, in.Revision, now)
-		if err != nil {
-			return err
-		}
-		known := make(map[string]bool)
-		err = scanRows(tx, "SELECT key FROM resources WHERE space=? AND host=?", func(r *sql.Rows) error {
-			var key string
-			if err := r.Scan(&key); err != nil {
+	if op == "preview" || op == "web-preview" {
+		if web {
+			if generation != in.Generation {
+				return conflict
+			}
+			if err := o.webPlan(tx, in, now); err != nil {
 				return err
 			}
-			known[key] = true
-			return nil
-		}, o.Space, in.Host)
-		if err != nil {
-			return err
-		}
-		o.Plan, err = prepare(scan, known, in.Choices, now)
-		if err != nil {
-			return err
-		}
-		if err = o.checkReactivation(tx, scan, now); err != nil {
-			return err
+		} else {
+			if err := importCurrent(tx, o.Space, in.Host, in.Generation, generation); err != nil {
+				return err
+			}
+			scan, err := freshScan(tx, o.Space, in.Host, in.Revision, now)
+			if err != nil {
+				return err
+			}
+			known := make(map[string]bool)
+			err = scanRows(tx, "SELECT key FROM resources WHERE space=? AND host=?", func(r *sql.Rows) error {
+				var key string
+				if err := r.Scan(&key); err != nil {
+					return err
+				}
+				known[key] = true
+				return nil
+			}, o.Space, in.Host)
+			if err != nil {
+				return err
+			}
+			o.Plan, err = prepare(scan, known, in.Choices, now)
+			if err != nil {
+				return err
+			}
+			if err = sharePublic(tx, o.Space, scan, o.Plan); err != nil {
+				return err
+			}
+			if err = o.checkReactivation(tx, scan, now); err != nil {
+				return err
+			}
 		}
 		levels, err := loadLevels(tx, o.Space)
 		if err != nil {
 			return err
 		}
 		for _, row := range o.Plan.Rows {
-			pol := levels.resolve(row.Key, row.Projects)
+			key := row.Key
+			if row.Shared != "" {
+				key = row.Shared
+			}
+			pol := levels.resolve(key, row.Projects)
 			for i, r := range row.Checks {
 				row.Checks[i].Seconds = pol.seconds(r.Kind)
 			}
@@ -367,21 +397,21 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		if _, err = tx.Exec("DELETE FROM imports WHERE space=? AND confirmed IS NULL AND expires<=?", o.Space, now); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT INTO imports(space,id,actor,host,revision,generation,expires,plan) VALUES(?,?,?,?,?,?,?,?)`, o.Space, o.Plan.ID, o.User, in.Host, in.Revision, generation, o.Plan.Expires, body)
+		_, err = tx.Exec(`INSERT INTO imports(space,id,actor,host,revision,generation,expires,plan) VALUES(?,?,?,?,NULLIF(?,0),?,?,?)`, o.Space, o.Plan.ID, o.User, in.Host, in.Revision, generation, o.Plan.Expires, body)
 		return err
 	}
 	var body []byte
 	var base int64
 	var done bool
 	err := tx.QueryRow(`SELECT generation,confirmed IS NOT NULL,plan FROM imports
- WHERE space=? AND id=? AND actor=? AND host=? AND revision=? AND (confirmed IS NOT NULL OR expires>?)`, o.Space, in.PreviewID, o.User, in.Host, in.Revision, now).Scan(&base, &done, &body)
+ WHERE space=? AND id=? AND actor=? AND host=? AND coalesce(revision,0)=? AND (confirmed IS NOT NULL OR expires>?)`, o.Space, in.PreviewID, o.User, in.Host, in.Revision, now).Scan(&base, &done, &body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return conflict
 	}
 	if err != nil {
 		return err
 	}
-	if op == "cancel-preview" {
+	if op == "web-cancel" || op == "cancel-preview" {
 		if done {
 			return conflict
 		}
@@ -398,18 +428,54 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	if now >= o.Plan.Expires {
 		return conflict
 	}
-	if err = importCurrent(tx, o.Space, in.Host, base, generation); err != nil {
-		return err
-	}
-	scan, err := freshScan(tx, o.Space, in.Host, in.Revision, now)
-	if err != nil {
-		return err
-	}
-	if err = o.checkReactivation(tx, scan, now); err != nil {
-		return err
+	var scan *scanView
+	if web {
+		if generation != base || len(o.Plan.Web) == 0 {
+			return conflict
+		}
+		scan = &scanView{}
+		scan.Graph.Candidates = o.Plan.Web
+		for _, r := range o.Plan.Rows {
+			if r.Reactivate && o.Role != "owner" {
+				var status string
+				if err = tx.QueryRow("SELECT status FROM resource_lifecycle WHERE space=? AND resource=?", o.Space, r.Key).Scan(&status); err != nil {
+					return err
+				}
+				if status == "removed" {
+					return invalid
+				}
+			}
+		}
+	} else {
+		if generation != base && slices.ContainsFunc(o.Plan.Rows, func(r importRow) bool { return r.Shared != "" }) {
+			return conflict
+		}
+		if err = importCurrent(tx, o.Space, in.Host, base, generation); err != nil {
+			return err
+		}
+		scan, err = freshScan(tx, o.Space, in.Host, in.Revision, now)
+		if err != nil {
+			return err
+		}
+		if err = o.checkReactivation(tx, scan, now); err != nil {
+			return err
+		}
 	}
 	if err = applyPlan(tx, o.Space, scan, o.Plan, now); err != nil {
 		return err
+	}
+	if web {
+		for i, n := range o.Plan.Web {
+			if n.Kind == "site" {
+				in.Host = o.Plan.Scheme + "://" + n.Name
+				if o.Plan.Rows[i].Shared != "" {
+					continue
+				}
+				if _, err = tx.Exec("INSERT INTO protocols VALUES(?,?,?) ON CONFLICT(space,resource) DO UPDATE SET scheme=excluded.scheme", o.Space, n.Key, o.Plan.Scheme); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if _, err = tx.Exec("UPDATE imports SET confirmed=?,applied=? WHERE space=? AND id=?", now, generation+1, o.Space, o.Plan.ID); err != nil {
 		return err
@@ -429,7 +495,7 @@ func (o *overview) changed(tx *sql.Tx, op, target string, now int64) error {
 	if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
 		return err
 	}
-	if op == "resource-archive" || op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
+	if op == "web-confirm" || op == "resource-archive" || op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
 		if err := captureVersions(tx, o.Space, op, now); err != nil {
 			return err
 		}
@@ -492,6 +558,7 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 	var projects []project
 	var checks []schedule
 	seen := map[string]bool{}
+	aliases := map[string]string{}
 	for _, r := range p.Rows {
 		switch r.Mode {
 		case "defer":
@@ -507,10 +574,15 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		if r.Reactivate {
 			reactivated = append(reactivated, r.Key)
 		}
+		if r.Shared != "" {
+			aliases[r.Key] = r.Shared
+			r.Key = r.Shared
+		} else {
+			n := nodes[r.Key]
+			n.Projects = nil
+			resources = append(resources, n)
+		}
 		selected = append(selected, r.Key)
-		n := nodes[r.Key]
-		n.Projects = nil
-		resources = append(resources, n)
 		for _, title := range r.Projects {
 			if !seen[title] {
 				seen[title] = true
@@ -559,7 +631,7 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 	if err := batch("UPDATE incidents SET ended=?,phase='disabled' WHERE space=? AND ended=0 AND resource IN (SELECT value FROM json_each(?))", paused, now, space); err != nil {
 		return err
 	}
-	if err := batch(`INSERT INTO resources SELECT ?,json_extract(value,'$.key'),?,?,value FROM json_each(?) WHERE true
+	if err := batch(`INSERT INTO resources SELECT ?,json_extract(value,'$.key'),?,NULLIF(?,0),value FROM json_each(?) WHERE true
  ON CONFLICT(space,key) DO UPDATE SET revision=excluded.revision,node=excluded.node`, resources, space, s.Graph.Host, s.Revision); err != nil {
 		return err
 	}
@@ -589,8 +661,17 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
  FROM json_each(?) WHERE true ON CONFLICT(space,resource,kind) DO NOTHING`, checks, space, now); err != nil {
 		return err
 	}
+	edges := slices.Clone(p.Edges)
+	for i, e := range edges {
+		if k := aliases[e.From]; k != "" {
+			edges[i].From = k
+		}
+		if k := aliases[e.To]; k != "" {
+			edges[i].To = k
+		}
+	}
 	if err := batch(`INSERT INTO dependencies SELECT ?,json_extract(value,'$.from'),json_extract(value,'$.to'),json_extract(value,'$.evidence')
- FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`, p.Edges, space); err != nil {
+ FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`, edges, space); err != nil {
 		return err
 	}
 	// A manual relationship survives a new instance, but not loss of all shared memberships.

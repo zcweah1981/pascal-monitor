@@ -1,3 +1,4 @@
+import { Entry } from './Entry.jsx'
 import { Lifecycle } from './Lifecycle.jsx'
 import { Asset } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
@@ -149,7 +150,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       ? r.reused
         ? '保持原配置'
         : modes[r.mode]
-      : (r.reactivate ? '重新纳管' : r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
+      : (r.shared ? '复用公网检查' : r.reactivate ? '重新纳管' : r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
     r.projects?.join('、') || '—',
     schedule(r.checks),
   ]
@@ -208,6 +209,21 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
           <small>
             点击名称修改归属。仅登记会停用检查。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
           </small>
+          {!!catalog.projects.length && (
+            <div className="row scanGroups">
+              <label>将已选新资源归入
+                <select value="" disabled={busy || !active.some(r => !r.prior && !r.lifecycle)}
+                  onChange={e => {
+                    const title = e.target.value
+                    if (title) update(rows.map(r => included(r) && !r.prior && !r.lifecycle ? { ...r, projects: [title] } : r))
+                  }}>
+                  <option value="">选择已有项目</option>
+                  {catalog.projects.map(p => <option key={p.id} value={p.title}>{p.title}</option>)}
+                </select>
+              </label>
+              <small>应用于全部已选的新资源，包括筛选隐藏项。已登记资源保持原归属。</small>
+            </div>
+          )}
           {!!missing.length && <p className="warn">{missing.length} 项需要指定有效项目，请点击资源名称修改。</p>}
           <Table
             key={'choose' + query}
@@ -282,7 +298,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
   const project = projects.find((p) => p.id === id)
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
   const list = project ? members(project) : groups[stage]
-  const hosts = [...new Set(list.map((n) => n.host))]
+  const hosts = [...new Set(list.map((n) => n.host).filter(Boolean))]
   const current = hosts.includes(host) ? host : ''
   const scan = { graph: { candidates: list.filter((n) => !current || n.host === current), edges } }
   const model = routes(scan.graph, '')
@@ -323,7 +339,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
       return [
         p.title,
         all.some((n) => n.kind === 'site') ? '含网站入口' : '无网站入口',
-        new Set(all.map((n) => n.host)).size,
+        new Set(all.map((n) => n.host).filter(Boolean)).size,
         all.length,
         all.filter((n) => n.projects.length > 1).length,
         summary(all),
@@ -331,6 +347,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
     }
     return (
       <section className="scanPage">
+        {data.Role !== 'viewer' && <button className="border" onClick={() => go('discovery')}>创建项目与接入资源</button>}
         <Table
           key={query}
           items={projects.filter((p) => matches(projectRow(p), query))}
@@ -348,7 +365,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
     n.name,
     kinds[n.kind],
     n.projects.join('、'),
-    n.host,
+    n.host || '公网直连',
     describe(n),
     schedule(n.checks),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
@@ -490,7 +507,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
                   {!selected.lifecycle && selected.protocol && (
                     <div className="row">
                       检查协议 · {selected.protocol.toUpperCase()}
-                      {data.Role !== 'viewer' && (
+                      {selected.host && data.Role !== 'viewer' && (
                         <button
                           className="border"
                           disabled={busy}
@@ -562,8 +579,10 @@ export function CatalogPage(props) {
   if (page === 'notifications') return data.Role === 'viewer' ? null : <Notifications {...props} Table={Table} />
   if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>
   if (!catalog) return <p>正在读取项目…</p>
+  const entry = data.Role !== 'viewer' && <Entry {...props} catalog={catalog} schedule={schedule} reload={() => refresh(t => t + 1)} />
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))
-    return <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} />
+    return <>{entry}{(data.Devices?.length || !entry) ? <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} /> : null}</>
+  if (page === 'daily' && entry && !catalog.resources.length) return <div className="dailyMonitor">{entry}</div>
   if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
   if (['daily', 'events'].includes(page))
     return <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />

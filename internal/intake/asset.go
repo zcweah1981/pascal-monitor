@@ -61,9 +61,9 @@ func readAsset(tx *sql.Tx, space, key string, now int64, history bool) (*assetVi
 	var d assetView
 	var instance string
 	var raw []byte
-	e := tx.QueryRow(`SELECT r.revision,s.received,coalesce(json_extract(CAST(r.node AS TEXT),'$.instance'),''),
+	e := tx.QueryRow(`SELECT coalesce(r.revision,0),coalesce(s.received,0),coalesce(json_extract(CAST(r.node AS TEXT),'$.instance'),''),
  CASE WHEN json_extract(CAST(r.node AS TEXT),'$.instance') IS NOT NULL THEN s.snapshot END
- FROM resources r JOIN scans s ON r.space=s.workspace AND r.host=s.host AND r.revision=s.revision
+ FROM resources r LEFT JOIN scans s ON r.space=s.workspace AND r.host=s.host AND r.revision=s.revision
  WHERE r.space=? AND r.key=?`, space, key).Scan(&d.Revision, &d.Received, &instance, &raw)
 	if e == sql.ErrNoRows {
 		return nil, conflict

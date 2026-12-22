@@ -250,9 +250,9 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		}
 		return o, tx.Commit()
 	}
-	if op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "link" || op == "unlink" {
+	if op == "project-create" || op == "web-preview" || op == "web-confirm" || op == "web-cancel" || op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "link" || op == "unlink" {
 		err = o.catalogAction(tx, op, in, now)
-		if err == nil && (op == "project-merge" || op == "confirm" && !o.Plan.replayed) {
+		if err == nil && (op == "project-merge" || (op == "web-confirm" || op == "confirm") && !o.Plan.replayed) {
 			var p policy
 			p, err = getPolicy(tx, o.Space)
 			if err == nil {
