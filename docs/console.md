@@ -89,6 +89,7 @@ docker compose exec -T server /pascal-server recover-owner -state /state -user a
 
 | 操作 | 请求字段 |
 | --- | --- |
+| [`assertion`](website.md) | 所有者或管理员提交 space、target、generation、assertion。仅控制台 HTTP 检查生效，详情从 catalog 读取 |
 | `login`、`logout`、`password` | 登录用 name、password、可选 code。退出用空对象。改密用 password、newPassword |
 | `overview` | 可选 space，仅返回本人的空间列表和单个空间授权数据 |
 | `discovery` | space、host、可选 revision（0 为最新），按成员身份读取单次归类拓扑和采集状态，快照不存在返回 409 |
