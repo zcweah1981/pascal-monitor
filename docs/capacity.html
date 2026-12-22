@@ -93,6 +93,8 @@
           <div class="between"><h2>预计可回看时长</h2><small>色条表示目标时长的覆盖率</small></div>
           <div class="bars" id="bars"></div>
           <p id="advice"></p>
+          <p id="allocation" hidden></p>
+          <p id="cadence" hidden></p>
           <p id="budget"></p>
           <p id="reserve"></p>
           <section id="coverage" class="notes" aria-labelledby="short-events">
@@ -169,6 +171,30 @@
         signals.append(line)
       }
       el('coverage').hidden = !signals.childElementCount
+      const allocation = el('allocation')
+      const internal = number('a') + number('b')
+      const fast = Math.min(number('fast'), number('slow'))
+      const slow = Math.max(number('fast'), number('slow'))
+      allocation.hidden = !internal || fast === slow
+      if (!allocation.hidden) {
+        const minimum = days * (internal * 86400 / slow + web * 288)
+        const extra = days * (86400 / fast - 86400 / slow)
+        const slots = Math.min(internal, Math.floor((cap - minimum) / extra))
+        const mix = slots < 0 ? '全按 ' + slow + ' 秒采集也需要 ' + fmt(minimum) + ' 行。'
+          : '最多 ' + fmt(slots) + ' 项可按 ' + fast + ' 秒采集' + (slots < internal ? '，其余按 ' + slow + ' 秒。' : '。')
+        allocation.textContent = '原始读数保留 ' + days + ' 天' + (web ? '，计入网站读数' : '') +
+          '，' + fmt(internal) + ' 项内部检查' + (slots < 0 ? '' : '中，') + mix +
+          '每项从 ' + slow + ' 秒调至 ' + fast + ' 秒，这段时间多写 ' + fmt(extra) + ' 行。'
+      }
+      const cadence = el('cadence')
+      let tick = number('fast'), other = number('slow')
+      cadence.hidden = !number('a') || !number('b') || tick === other
+      if (!cadence.hidden) {
+        // Match devicePolicy for an Agent with just these two internal intervals.
+        while (other) [tick, other] = [other, tick % other]
+        cadence.textContent = '同一台设备只有这两档内部检查时，Agent 每 ' + tick + ' 秒上报一次，约 ' +
+          fmt(86400 / tick) + ' 批/天。服务端按各项间隔保存读数，少写入不一定会减少容器读取次数。'
+      }
       const target = Math.max(...needed)
       const advice = el('advice')
       advice.classList.toggle('warn', target > cap)
