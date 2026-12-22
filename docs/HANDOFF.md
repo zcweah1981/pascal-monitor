@@ -1,6 +1,6 @@
 # Pascal Monitor 开发交接
 
-> **当前开发顺序**　按[产品计划](../PLAN.md)优先打通无主机接入、跨平台项目和 AI Agent 任务监控。先验收一个能从首次检查走到故障通知、定位和恢复的项目。现有 VPS 监控继续复用。原型中的 Railway、Vercel、Supabase 和 Hermes 中文站均不代表已接入对应平台或 Hermes Agent。
+> **当前开发顺序**　按[产品计划](../PLAN.md)同步完善 VPS 自动发现与网址直接接入。两种入口都要能从首次检查走到故障通知、定位和恢复。再用同一项目验证云服务与自建 AI Agent 的依赖和任务状态。原型中的 Railway、Vercel、Supabase 和 Hermes 中文站均不代表已接入对应平台或 Hermes Agent。
 
 [本机维护命令](operations.md) 随 Linux Agent 构建，使用 Go 1.24+。默认采集路径保持只读。重启、升级、镜像回退、备份及隔离恢复需在本机按独立策略确认。影响分析使用 Compose 依赖和可选的发现快照。回退保留源 Compose 配置，恢复不覆盖原目录。M1.3.5 已接入[设备详情与受控任务](tasks.md)，独立启用后可按本机策略从浏览器发起，尚无定时任务。
 
