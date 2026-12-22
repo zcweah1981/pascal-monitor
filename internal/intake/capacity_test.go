@@ -196,6 +196,78 @@ func TestCapacityRollupResolution(t *testing.T) {
 	}
 }
 
+// Follow one incident as raw samples, aggregates and the event expire.
+// The hour/day buckets describe the ten observations, not a full hour/day.
+func TestCapacityReplayEvidence(t *testing.T) {
+	db, _ := capacityFixture(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const space, key = "space12345678901234567890", "web"
+	const start int64 = 1797897600 // UTC midnight
+	_, err = tx.Exec(`INSERT INTO resources VALUES('space12345678901234567890','web','dev',1,'{"key":"web","kind":"container","name":"web"}');
+ INSERT INTO checks VALUES('space12345678901234567890','web','container',30,0);
+ INSERT INTO projects VALUES('space12345678901234567890','shop','Shop');
+ INSERT INTO project_resources VALUES('space12345678901234567890','shop','web');`)
+	must(err)
+	must(captureVersions(tx, space, "confirm", start))
+	for at := start; at < start+300; at += 30 {
+		v := 20.0
+		if at >= start+60 && at < start+150 {
+			v = 95
+		}
+		must(db.record(tx, space, key, point{At: at, State: "ok", Memory: &v}, at))
+	}
+	for _, test := range []struct {
+		age, raw, minutes, hours, days, events int64
+	}{
+		{0, 10, 5, 1, 1, 1},
+		{8, 0, 0, 1, 1, 1},
+		{91, 0, 0, 0, 1, 1},
+		{181, 0, 0, 0, 1, 0},
+		{366, 0, 0, 0, 0, 0},
+	} {
+		now := start + 300 + test.age*86400
+		must(prune(tx, now))
+		u, err := sampleUsage(tx, space)
+		must(err)
+		must(tx.QueryRow("SELECT count(*) FROM incidents WHERE space=?", space).Scan(&u.Events))
+		if *u != (usage{Raw: test.raw, Minutes: test.minutes, Hours: test.hours, Days: test.days, Events: test.events}) {
+			t.Fatal(test.age, "retained evidence", u)
+		}
+		o := overview{Space: space}
+		if test.days != 0 {
+			must(sampleHistory(tx, &o, input{Operation: "day", Target: key, Revision: 8760}, now))
+			if len(o.History) != 1 || o.History[0].State != "warn" || o.History[0].Memory == nil || *o.History[0].Memory != 42.5 {
+				t.Fatal(test.age, "lost worst state or incorrect mean", o.History)
+			}
+		}
+		if test.age <= 90 {
+			in := input{Target: "shop", Revision: 2160}
+			must(o.projectBoard(tx, in, now))
+			steps := o.Board.Timeline
+			if len(steps) != 2 || steps[1].At != start+90 || steps[0].At != start+150 {
+				t.Fatal(test.age, "timeline", steps)
+			}
+			in.Cursor = steps[1].At
+			must(o.projectBoard(tx, in, now))
+			p := o.Board.Frame[key]
+			if len(o.Board.Active) != 1 || (test.raw != 0 && (p.State != "warn" || p.Memory == nil || *p.Memory != 95)) ||
+				(test.raw == 0 && (p.State != "unknown" || p.Memory != nil)) {
+				t.Fatal(test.age, "replay evidence", p)
+			}
+		}
+	}
+}
+
 func TestCapacityForecast(t *testing.T) {
 	db, _ := capacityFixture(t)
 	const space = "space12345678901234567890"
