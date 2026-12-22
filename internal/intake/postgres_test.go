@@ -3,6 +3,8 @@ package intake
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -73,6 +76,153 @@ func contractStore(t *testing.T, dir string) (*Store, error) {
 func TestPostgresPortableBackup(t *testing.T) {
 	t.Run("postgres-source", func(t *testing.T) { portableBackup(t, true) })
 	t.Run("sqlite-source", func(t *testing.T) { portableBackup(t, false) })
+}
+
+// Hold the oldest row, not the whole table. This stops the cap delete
+// after its count without blocking a simultaneous device or policy write.
+func TestPostgresRetentionDuringReports(t *testing.T) {
+	if os.Getenv("PASCAL_TEST_PG") == "" {
+		t.Skip("requires disposable PostgreSQL")
+	}
+	db, _ := capacityFixture(t)
+	const space = "space12345678901234567890"
+	p := defaults()
+	p.MaxRows = 10000
+	cfg, _ := json.Marshal(p)
+	if _, err := db.Exec("INSERT INTO policies VALUES(?,?)", space, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO samples SELECT space,key,i,i,'{}'
+ FROM resources CROSS JOIN generate_series(1,10001) i WHERE key='dev/compose/monitor/service/1'`); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := db.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	if err = hold.QueryRow("SELECT pg_backend_pid() FROM samples WHERE at=1 FOR UPDATE").Scan(&pid); err != nil {
+		hold.Rollback()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- db.checkOffline(20000) }()
+	defer func() {
+		hold.Rollback()
+		if done != nil {
+			<-done
+		}
+	}()
+	for deadline := time.Now().Add(4 * time.Second); ; {
+		var blocked bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND ?=ANY(pg_blocking_pids(pid)))", pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no cap deletion in progress")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var ok bool
+	if err = db.QueryRow("SELECT pg_try_advisory_xact_lock_shared(1885434732,1)").Scan(&ok); err != nil || !ok {
+		t.Fatal("retention blocks reports", err)
+	}
+	report, err := db.beginWrite(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer report.Rollback()
+	if _, err = report.Exec("UPDATE devices SET heartbeat=20001"); err != nil {
+		t.Fatal(err)
+	}
+	if err = report.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	edit, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer edit.Rollback()
+	p.MaxRows = 20000
+	if err = db.policyAction(edit, &overview{Space: space, User: "owner"}, "save-policy", input{Policy: &p}, 20001); err != nil {
+		t.Fatal(err)
+	}
+	if err = edit.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	hold.Rollback()
+	err = <-done
+	done = nil
+	var pgErr *pq.Error
+	if !errors.As(err, &pgErr) || pgErr.Code != "40001" || db.lastPrune != 0 {
+		t.Fatal("stale retention should roll back", err)
+	}
+	if err = db.checkOffline(20005); err != nil || db.lastPrune != 20005 {
+		t.Fatal("retry", err)
+	}
+	scanCount(t, db, 10001, "SELECT count(*) FROM samples")
+	scanCount(t, db, 20001, "SELECT heartbeat FROM devices")
+}
+
+func TestPostgresPortableBatchBoundary(t *testing.T) {
+	conn := testConnection(t, localPostgres(t))
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.loadKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+ INSERT INTO audit SELECT i,i,'actor','space','action','ok' FROM seq`, portableBatchSize); err != nil {
+		t.Fatal(err)
+	}
+	full := filepath.Join(dir, "full")
+	if err = db.Backup(t.Context(), full); err != nil {
+		t.Fatal(err)
+	}
+	// A NUL in a later batch cannot be imported into a PostgreSQL text
+	// column. Neither the schema nor the first batch may survive rollback.
+	if _, err = db.Exec("INSERT INTO audit VALUES(NULL,0,'actor','space','action',char(0))"); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "bad")
+	if err = db.Backup(t.Context(), bad); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "restore")
+	var pgErr *pq.Error
+	if err = RestorePostgres(bad, dst, conn); !errors.As(err, &pgErr) || pgErr.Code != "22021" {
+		t.Fatal("expected invalid text in COPY", err)
+	}
+	if _, err = os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatal("partial state after rollback", err)
+	}
+	if err = RestorePostgres(full, dst, conn); err != nil {
+		t.Fatal("retry on the same database", err)
+	}
+	pg, err := OpenPostgres(dst, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	scanCount(t, pg, portableBatchSize, "SELECT count(*) FROM audit")
+	roundtrip := filepath.Join(dir, "roundtrip")
+	if err = pg.Backup(t.Context(), roundtrip); err != nil {
+		t.Fatal(err)
+	}
+	final, err := Open(roundtrip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer final.Close()
+	scanCount(t, final, portableBatchSize, "SELECT count(*) FROM audit WHERE at=id AND target='ok'")
 }
 
 func portableBackup(t *testing.T, fromPostgres bool) {
@@ -220,6 +370,7 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 		t.Fatal(e)
 	}
 	defer copyDB.Close()
+	scanCount(t, copyDB, 2, "SELECT count(*) FROM pg_class WHERE oid IN ('samples'::regclass,'aggregates'::regclass) AND reltuples>0")
 	verify(copyDB)
 	assertPortableTables(t, local, copyDB)
 	if e = RestorePostgres(backup, filepath.Join(t.TempDir(), "unsafe"), copyPath); e == nil {

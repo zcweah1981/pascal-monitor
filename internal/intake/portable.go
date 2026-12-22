@@ -3,11 +3,15 @@ package intake
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
+	"modernc.org/sqlite"
 )
 
 // Parent rows precede their references. A backup is data only. Never take
@@ -33,15 +37,65 @@ func (db *Store) storageBytes() (int64, error) {
 	return f.Size(), nil
 }
 
-func (db *Store) exportData(ctx context.Context, stage string) error {
+// Keep the serving connection only for the native page copy. Holding a
+// read transaction through VACUUM would make writers hit busy_timeout.
+// Using a separate incremental reader can restart indefinitely on writes.
+func (db *Store) copySQLite(ctx context.Context, target string, automatic bool) error {
+	// The Agent's uplink timeout is 10s. Manual offline copies can take
+	// longer, but must still terminate if another process keeps writing.
+	limit := 15 * time.Minute
+	if automatic {
+		limit = 8 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return c.Raw(func(raw any) error {
+		maker, ok := raw.(interface {
+			NewBackup(string) (*sqlite.Backup, error)
+		})
+		if !ok {
+			return invalid
+		}
+		b, err := maker.NewBackup(target)
+		if err != nil {
+			return err
+		}
+		for more := true; more && err == nil; {
+			if err = ctx.Err(); err == nil {
+				more, err = b.Step(1024)
+			}
+		}
+		return errors.Join(err, b.Finish())
+	})
+}
+
+func (db *Store) exportData(ctx context.Context, stage string, automatic bool) error {
 	if !db.postgres {
-		source, e := sql.Open("sqlite", db.dsn+"&mode=ro")
+		tmp, e := filepath.Abs(filepath.Join(stage, "working.sqlite"))
 		if e != nil {
 			return e
 		}
-		defer source.Close()
+		u := sqliteFile(tmp)
+		if e = db.copySQLite(ctx, u.String(), automatic); e != nil {
+			return e
+		}
+		// Compact the private copy and remove free pages before publishing.
+		u.RawQuery = "mode=ro"
+		source, e := sql.Open("sqlite", u.String())
+		if e != nil {
+			return e
+		}
 		dest := filepath.Join(stage, "intake.sqlite")
-		if _, e = source.ExecContext(ctx, "VACUUM INTO ?", dest); e != nil {
+		_, e = source.ExecContext(ctx, "VACUUM INTO ?", dest)
+		if err := errors.Join(e, source.Close()); err != nil {
+			return err
+		}
+		if e = os.Remove(tmp); e != nil {
 			return e
 		}
 		return os.Chmod(dest, 0600)
@@ -104,8 +158,13 @@ func importPostgres(to *sql.Tx, source *Store) error {
 			return e
 		}
 	}
-	return nil
+	// A restored database may start checking retention immediately, before
+	// autovacuum has statistics for any of its high-volume history tables.
+	_, e = to.Exec("ANALYZE samples, aggregates, probe_samples")
+	return e
 }
+
+const portableBatchSize = 4096
 
 // Bound memory to one row. SQLite's dynamic column types and PostgreSQL's
 // bytea/text both round-trip through database/sql without JSON conversion.
@@ -114,20 +173,27 @@ func copyTable(ctx context.Context, from, to *sql.Tx, table string, intoPG bool)
 	if table == "spaces" || table == "tasks" {
 		order = " ORDER BY rowid"
 	}
-	rows, e := from.QueryContext(ctx, "SELECT * FROM "+table+order)
+	read := "SELECT * FROM " + table + order
+	// A single PostgreSQL SELECT can hit statement_timeout while the
+	// SQLite writer consumes a large table. Keep all fetches in the same
+	// repeatable-read transaction without relaxing the connection limits.
+	if !intoPG {
+		if _, e := from.ExecContext(ctx, "DECLARE pascal_export NO SCROLL CURSOR FOR "+read); e != nil {
+			return e
+		}
+		read = "FETCH FORWARD " + strconv.Itoa(portableBatchSize) + " FROM pascal_export"
+	}
+	rows, e := from.QueryContext(ctx, read)
 	if e != nil {
 		return e
 	}
-	defer rows.Close()
+	defer func() { rows.Close() }()
 	cols, e := rows.Columns()
 	if e != nil {
 		return e
 	}
 	names := make([]string, 0, len(cols))
-	values := make([]any, len(cols))
-	args := make([]any, len(cols))
 	for i, col := range cols {
-		args[i] = &values[i]
 		if !intoPG && col == "rowid" && order != "" && i == len(cols)-1 {
 			continue
 		}
@@ -142,14 +208,49 @@ func copyTable(ctx context.Context, from, to *sql.Tx, table string, intoPG bool)
 		}
 		query = "INSERT INTO " + table + " (" + strings.Join(names, ",") + ") VALUES (" + strings.Repeat("?,", len(names)-1) + "?)"
 	}
+	// Bound the reverse COPY as well. Only a statement ends at a batch
+	// boundary, never the transaction that installs the restored schema.
+	for {
+		n, err := copyBatch(ctx, rows, to, query, cols, len(names), intoPG)
+		if err != nil {
+			return err
+		}
+		if n < portableBatchSize {
+			break
+		}
+		if !intoPG {
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			next, err := from.QueryContext(ctx, read)
+			if err != nil {
+				return err
+			}
+			rows = next
+		}
+	}
+	if !intoPG {
+		_, e = from.ExecContext(ctx, "CLOSE pascal_export")
+	}
+	return e
+}
+
+func copyBatch(ctx context.Context, rows *sql.Rows, to *sql.Tx, query string, cols []string, width int, intoPG bool) (int, error) {
 	stmt, e := to.PrepareContext(ctx, query)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	defer stmt.Close()
-	for rows.Next() {
+	values := make([]any, len(cols))
+	args := make([]any, len(cols))
+	for i := range args {
+		args[i] = &values[i]
+	}
+	n := 0
+	for n < portableBatchSize && rows.Next() {
+		n++
 		if e = rows.Scan(args...); e != nil {
-			return e
+			return 0, e
 		}
 		if intoPG {
 			for i, col := range cols {
@@ -161,19 +262,19 @@ func copyTable(ctx context.Context, from, to *sql.Tx, table string, intoPG bool)
 				}
 			}
 		}
-		if _, e = stmt.ExecContext(ctx, values[:len(names)]...); e != nil {
-			return e
+		if _, e = stmt.ExecContext(ctx, values[:width]...); e != nil {
+			return 0, e
 		}
 	}
 	if e = rows.Err(); e != nil {
-		return e
+		return 0, e
 	}
 	if intoPG {
 		if _, e = stmt.ExecContext(ctx); e != nil {
-			return e
+			return 0, e
 		}
 	}
-	return stmt.Close()
+	return n, stmt.Close()
 }
 
 // Restore into a new state directory and an unused database schema only.

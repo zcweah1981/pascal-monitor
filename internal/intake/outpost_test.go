@@ -330,8 +330,13 @@ func TestProbeBacklogAndIdentity(t *testing.T) {
 		t.Fatal("waiting for first heartbeat")
 	}
 	current := health()
+	bytesPerProbe := int64(460)
+	if db.postgres {
+		bytesPerProbe = 560
+	}
 	if current.ProbeChecks != 1 || current.ProbeOverdue != 0 || current.DailyRows-before.DailyRows != 1440 ||
-		current.Uncapped-before.Uncapped != 1440*640*int64(defaults().RawDays) {
+		current.Uncapped-before.Uncapped != 1440*bytesPerProbe*int64(defaults().RawDays) ||
+		current.SnapshotEstimate-before.SnapshotEstimate != 1440*460*int64(defaults().RawDays) {
 		t.Fatal("incorrect capacity", current)
 	}
 	now += 90

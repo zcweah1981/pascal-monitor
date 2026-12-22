@@ -62,6 +62,6 @@ go test ./internal/intake -run '^TestFleetScale$' -count=3 -timeout=15m -v
 
 ## 回归与专项自查
 
-执行 `npm run build:agents`、`npm run build:console`、`npm run build`、`npm test`、`npm run check:discovery`、发现预览、Go 全量测试、`go vet ./...` 和 `go mod verify`。Node 测试通过 26 项。原型浏览器回归通过 6 组，正式控制台另走真实浏览器及数据库。复建 Linux amd64 服务端，摘要与连续测试中的二进制一致。
+执行 `npm run build:agents`、`npm run build:console`、`npm run build`、`npm test`、`npm run check:discovery`、发现预览、Go 全量测试、`go vet ./...` 和 `go mod verify`。Node 测试通过 26 项。原型浏览器回归通过 6 组，正式控制台另走真实浏览器及数据库。SERVERHOST-TEST 的多主机连续测试使用第一轮 M1.4 构建。完成[采集数据库容量与诊断价值评估](capacity.md)后，修改了备份和历史清理的并发处理。修订版 Linux amd64 服务端连续构建两次，SHA-256 前缀均为 `6257e355ff6edbe2`。长测时长单独归于对应版本。
 
-专项自查覆盖空间、凭据和角色隔离、权限变更、跨设备与同设备并发、重放、旧扫描恢复、停查和外部探针租约、分组通知、历史保留、迁移回退及敏感字段。复核中发现 PostgreSQL 已打开的域名注册结果集与嵌套的策略查询冲突，改为预先读取分级策略，增加多条注册记录回归。此项为开发者自查，未进行独立评审。
+专项自查覆盖空间、凭据和角色隔离、权限变更、跨设备与同设备并发、重放、旧扫描恢复、停查和外部探针租约、分组通知、历史保留、迁移回退及敏感字段。复核中发现 PostgreSQL 已打开的域名注册结果集与嵌套的策略查询冲突，改为预先读取分级策略，增加多条注册记录回归。补充核对不同空间的行数上限、同秒记录裁减顺序、清理中提高上限的回滚、相同资源重新纳管后旧读数的可见范围、跨引擎备份事务及容量估算权限。此项为开发者自查，未进行独立评审。

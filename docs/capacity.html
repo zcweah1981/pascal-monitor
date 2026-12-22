@@ -25,6 +25,10 @@
     .short .fill { background: var(--warn) }
     .short b { color: var(--warn) }
     .detail { text-align: right; margin-left: auto }
+    #coverage { margin-top: 16px }
+    #short-events, #signals { color: var(--ink) }
+    #signals p { display: flex; flex-wrap: wrap; gap: 2px 16px }
+    #signals span { white-space: nowrap }
     .notes, #advice { border-top: 1px solid var(--line); padding-top: 14px }
     summary { cursor: pointer; color: var(--ink); font-weight: 600 }
     .notes p, #result p + p { margin-top: 6px }
@@ -40,6 +44,7 @@
       .stats div { display:flex; align-items: baseline; justify-content: space-between; gap: 6px }
       .stats dd { font-size: 15px }
       .bars .between { gap: 2px 8px }
+      #signals strong { width: 100% }
       .detail { text-align: left; width: 100% }
     }
     @media (pointer: coarse) { input, select, button { min-height: 44px } label input, label select { font-size: 16px } }
@@ -90,6 +95,11 @@
           <p id="advice"></p>
           <p id="budget"></p>
           <p id="reserve"></p>
+          <section id="coverage" class="notes" aria-labelledby="short-events">
+            <h2 id="short-events">短时故障能触发告警吗</h2>
+            <div id="signals"></div>
+            <p>数字表示能触发告警的采样起点数 / 全部起点数。在一个采集间隔内每隔 15 秒取一个起点，假设准时采样。按默认规则，内存需连续两次超限，容器停止一次即告警。此项不含网站与外部探针。</p>
+          </section>
         </section>
       </div>
     </div>
@@ -130,7 +140,8 @@
       const rows = needed.map(n => Math.min(cap, n))
       const bytes = (raw, bucket, probe) => raw * rows[0] + bucket * (rows[1] + rows[2] + rows[3]) + probe * rows[4]
       const copy = bytes(580, 670, 460)
-      const live = el('engine').value === 'SQLite' ? copy : bytes(600, 830, 560)
+      const sqlite = el('engine').value === 'SQLite'
+      const live = sqlite ? copy : bytes(600, 830, 560)
       const total = perDay(0) + remote
       el('daily').textContent = total < 1e9 ? fmt(total) : fmt(total / 1e8) + ' 亿'
       el('live').textContent = size(live)
@@ -146,6 +157,18 @@
           '</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:' + pct + '%"></div></div>'
         el('bars').append(line)
       })
+      const signals = el('signals')
+      signals.replaceChildren()
+      for (const [label, count, step] of [['第一组', number('a'), number('fast')], ['第二组', number('b'), number('slow')]]) {
+        if (!count) continue
+        const starts = step / 15
+        const hit = (seconds, checks) => Math.max(0, Math.min(starts, seconds / 15 - (checks - 1) * starts)) + '/' + starts
+        const line = document.createElement('p')
+        line.innerHTML = '<strong>' + label + ' ' + fmt(count) + ' 项 · 每 ' + step + ' 秒采集</strong>' +
+          '<span>内存超限 90 秒 ' + hit(90, 2) + '</span><span>容器停止 45 秒 ' + hit(45, 1) + '</span>'
+        signals.append(line)
+      }
+      el('coverage').hidden = !signals.childElementCount
       const target = Math.max(...needed)
       const advice = el('advice')
       advice.classList.toggle('warn', target > cap)
@@ -153,8 +176,9 @@
         : target <= cap ? '所选时长均可覆盖。最多的一档预计保留 ' + fmt(target) + ' 行。'
         : '完整覆盖所选时长，每档上限至少需要 ' + fmt(target) + ' 行。' +
           (target > 10000000 ? '超过当前可配置的 1,000 万行，请降低部分检查频率或缩短目标时长。' : '')
-      el('budget').textContent = '每份快照的采样数据约 ' + size(copy) + '。在线库加上七份备份及下一份临时副本，采样部分合计约 ' +
-        size(live + 8 * copy) + '。'
+      const scratch = sqlite ? '另含一份 SQLite 整理前的临时副本，' : ''
+      el('budget').textContent = '每份快照的采样数据约 ' + size(copy) + '。在线库加上七份备份和一份新快照，' +
+        scratch + '采样部分合计约 ' + size(live + 8 * copy + (sqlite ? live : 0)) + '。'
       el('reserve').textContent = target ? '若在线库和备份同盘，按备份前所需空闲量估算，约需 ' +
         size(live + 7 * copy + 2 * live + 256 * 2 ** 20) + '。实际请按完整库大小复核，并为写入日志和恢复演练另留空间。' : ''
     }

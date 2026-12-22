@@ -126,6 +126,26 @@ func (db *Store) beginWrite(report bool) (*sql.Tx, error) {
 	return tx, nil
 }
 
+// Count and trim one space without holding the lock used by every device.
+// A concurrent report belongs to the next sweep. Saving a retention policy
+// advances the space generation, so a concurrent change must invalidate
+// this snapshot before any deletion is published.
+func (db *Store) trimPostgresHistory(space string) error {
+	tx, e := db.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	trimmed, e := trimHistory(tx, space)
+	if e != nil || !trimmed {
+		return e
+	}
+	if _, e = tx.Exec("SELECT id FROM spaces WHERE id=? FOR SHARE NOWAIT", space); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
 func (db *Store) consoleTx(op string) (*sql.Tx, error) {
 	if db.postgres {
 		switch op {

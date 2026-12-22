@@ -5,12 +5,19 @@ import (
 	"time"
 )
 
+type retentionLimit struct {
+	Tier    string
+	Seconds int64
+}
+
 type reliability struct {
 	At, Checked, Backup                               int64
 	BackupFailed, DiskKnown, DiskLow                  bool
 	Checks, Overdue, Pending, Late, Failed, Uncertain int64
 	ProbeChecks, ProbeOverdue                         int64
 	DailyRows, Estimate, Uncapped                     int64
+	SnapshotEstimate, RequiredRows                    int64
+	Limited                                           []retentionLimit `json:",omitempty"`
 }
 
 func (db *Store) reliability(tx *sql.Tx, space string, now int64, p policy) (*reliability, error) {
@@ -41,24 +48,47 @@ func (db *Store) reliability(tx *sql.Tx, space string, now int64, p policy) (*re
 		if probe {
 			h.ProbeChecks += n
 			h.ProbeOverdue += late
-			external += rows(seconds) * int64(p.RawDays)
+			external += rows(seconds)
 			return nil
 		}
 		h.Checks += n
 		h.Overdue += late
-		raw += rows(seconds) * int64(p.RawDays)
-		minute += rows(max(60, seconds)) * int64(p.RawDays)
-		hour += rows(max(3600, seconds)) * int64(p.HourDays)
-		day += n * int64(p.DayDays)
+		raw += rows(seconds)
+		minute += rows(max(60, seconds))
+		hour += rows(max(3600, seconds))
+		day += n
 		return nil
 	}, now, space, space)
 	if e != nil {
 		return nil, e
 	}
-	// Rounded SQLite page costs from TestCapacityPages, including time indexes.
-	for _, rows := range []int64{raw, minute, hour, day, external} {
-		h.Estimate += min(rows, int64(p.MaxRows)) * 640
-		h.Uncapped += rows * 640
+	// Per-row allocations include indexes. A portable copy uses SQLite
+	// even when the online database is PostgreSQL. See TestCapacityPages.
+	for _, tier := range []struct {
+		name             string
+		daily            int64
+		days             int
+		sqlite, postgres int64
+	}{
+		{"raw", raw, p.RawDays, 580, 600},
+		{"minute", minute, p.RawDays, 670, 830},
+		{"hour", hour, p.HourDays, 670, 830},
+		{"day", day, p.DayDays, 670, 830},
+		{"probe", external, p.RawDays, 460, 560},
+	} {
+		rows := tier.daily * int64(tier.days)
+		kept := min(rows, int64(p.MaxRows))
+		cost := tier.sqlite
+		if db.postgres {
+			cost = tier.postgres
+		}
+		h.Estimate += kept * cost
+		h.Uncapped += rows * cost
+		h.SnapshotEstimate += kept * tier.sqlite
+		h.RequiredRows = max(h.RequiredRows, rows)
+		if kept < rows {
+			h.Limited = append(h.Limited, retentionLimit{Tier: tier.name, Seconds: kept * 86400 / tier.daily})
+		}
 	}
 	e = tx.QueryRow(`SELECT count(*) FILTER(WHERE status IN ('pending','sending')),
  count(*) FILTER(WHERE status IN ('pending','sending') AND due<?),

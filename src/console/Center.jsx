@@ -43,6 +43,15 @@ export const groups = [
 ]
 const local = (t) =>
   t ? new Date(t * 1000 - new Date(t * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
+const tiers = { raw: '原始读数', minute: '分钟汇总', hour: '小时汇总', day: '每日汇总', probe: '外部探针' }
+function coverage(seconds) {
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor(seconds / 3600) % 24
+  const minutes = Math.floor(seconds / 60) % 60
+  const span = [days && `${days} 天`, hours && `${hours} 小时`, minutes && `${minutes} 分钟`].filter(Boolean).join(' ')
+  return span ? '约 ' + span : '不足 1 分钟'
+}
+
 function Health({ h, refresh }) {
   const at = (value) => value ? new Date(value * 1000).toLocaleString('zh-CN', {hour12:false}) : '等待首次检查'
   const issue = h.Overdue || h.ProbeOverdue || h.Late || h.Failed || h.Uncertain || h.BackupFailed || h.DiskLow ||
@@ -60,7 +69,7 @@ function Health({ h, refresh }) {
       <div className="split policyGrid">
         <div>
           <h3>服务与备份</h3>
-          <p>数据库可读 · 磁盘{!h.DiskKnown ? '未检测' : h.DiskLow ? '可用空间不足 1 GiB' : '可用空间充足（≥ 1 GiB）'}</p>
+          <p>数据库可读 · 状态目录可用空间{!h.DiskKnown ? '未检测' : h.DiskLow ? '不足 1 GiB' : ' ≥ 1 GiB'}</p>
           <p>最近巡检 · {at(h.Checked)}</p>
           <p>每日备份 · {h.BackupFailed ? '备份异常，请检查磁盘和目录权限' : at(h.Backup)}</p>
         </div>
@@ -69,11 +78,26 @@ function Health({ h, refresh }) {
           <p>{h.Checks} 项检查 · {h.Overdue} 项采样超时</p>
           {h.ProbeChecks > 0 && <p>外部探针另有 {h.ProbeChecks} 项检查 · {h.ProbeOverdue} 项采样超时</p>}
           <p>投递中或排队 {h.Pending} · 超期 {h.Late} · 近 24 小时失败 {h.Failed} · 待核对 {h.Uncertain}</p>
-          <p>预计每日 {h.DailyRows.toLocaleString()} 条原始样本 · 保留期内约 {mib(h.Estimate)} MiB</p>
-          {h.Estimate < h.Uncapped && <p className="red">条数上限会缩短保留期，完整保留约需 {mib(h.Uncapped)} MiB。</p>}
+          <p>预计每日 {h.DailyRows.toLocaleString('zh-CN')} 条原始样本</p>
+          <p>
+            预计在线采样约 {mib(h.Estimate)} MiB
+            {h.SnapshotEstimate != null && <> · 七份备份约 {mib(7 * h.SnapshotEstimate)} MiB</>}
+          </p>
+          {h.Estimate < h.Uncapped && (
+            <>
+              <p className="red">
+                条数上限会缩短保留期。{h.Limited?.map(({ Tier, Seconds }) => tiers[Tier] + coverage(Seconds)).join('，')}
+              </p>
+              <p>
+                完整保留约需 {mib(h.Uncapped)} MiB 在线空间
+                {h.RequiredRows > 0 && <>，每档上限至少 {h.RequiredRows.toLocaleString('zh-CN')} 条</>}。
+                {h.RequiredRows > 10000000 && '已超出可配置上限，请按资源调整频率或缩短保留期。'}
+              </p>
+            </>
+          )}
         </div>
       </div>
-      <small>按已保存的采样间隔和保留策略估算，仅含采样和汇总。超期投递包括维护或静默期间暂缓的消息。</small>
+      <small>按已保存的策略持续采集至各档保留上限，估算本工作空间的样本、汇总及索引占用。实际行数见下方历史数据。备份还需为其他数据和临时文件留出空间。超期投递包括维护或静默期间暂缓的消息。</small>
     </section>
   )
 }
@@ -225,11 +249,12 @@ export function Policy({ request, data, Modal }) {
             {i === 3 && (
               <>
                 <small>
-                  达到期限或条数上限后，从最早记录开始清理。历史拓扑与事件使用同一保留天数，当前版本和活动事件保留。
+                  下方为库内实际条数，含尚未过期的停采记录。达到期限或条数上限后，从最早记录开始清理。历史拓扑与事件使用同一保留天数，当前版本和活动事件保留。
                 </small>
                 <div className="trendValues">
                   {[
-                    ['Raw', '原始样本'],
+                    ['Raw', '站内原始样本'],
+                    ...(u.Probes == null ? [] : [['Probes', '外部探针样本']]),
                     ['Minutes', '分钟汇总'],
                     ['Hours', '小时汇总'],
                     ['Days', '每日汇总'],

@@ -1,6 +1,8 @@
 package intake
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -60,4 +62,59 @@ func TestDailyBackup(t *testing.T) {
 	if _, e = os.Stat(dst + "2"); !os.IsNotExist(e) {
 		t.Fatal("partial restore")
 	}
+}
+
+func TestSQLiteBackupYieldsWriter(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.loadKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(dir, "副本 # %")
+	if err = os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(parent, "copy")
+	// Simulate a busy writer. An expired online copy must leave neither
+	// a published backup nor a temporary file, and be safe to retry.
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	err = db.Backup(limited, dst)
+	cancel()
+	conn.Close()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("expected copy timeout", err)
+	}
+	if files, e := os.ReadDir(parent); e != nil || len(files) != 0 {
+		t.Fatal("partial snapshot", e, len(files))
+	}
+	if _, err = db.Exec("INSERT INTO spaces VALUES('retry','Retry',0)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Backup(t.Context(), dst); err != nil {
+		t.Fatal(err)
+	}
+	if files, e := os.ReadDir(dst); e != nil || len(files) != 3 {
+		t.Fatal("unexpected snapshot contents", e, len(files))
+	}
+	restored := filepath.Join(dir, "restored")
+	if err = Restore(dst, restored); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Open(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer after.Close()
+	scanCount(t, after, 1, "SELECT count(*) FROM spaces WHERE id='retry'")
 }

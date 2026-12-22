@@ -74,7 +74,18 @@ func getPolicy(tx *sql.Tx, space string) (policy, error) {
 	return p, err
 }
 
-type usage struct{ Raw, Minutes, Hours, Days, Events int64 }
+type usage struct{ Raw, Minutes, Hours, Days, Probes, Events int64 }
+
+// Count the same five collections for the console and the retention job.
+func sampleUsage(tx *sql.Tx, space string) (*usage, error) {
+	u := new(usage)
+	e := tx.QueryRow(`SELECT
+ (SELECT count(*) FROM samples WHERE space=?),
+ (SELECT count(*) FROM probe_samples WHERE space=?),
+ count(*) FILTER(WHERE period=60),count(*) FILTER(WHERE period=3600),count(*) FILTER(WHERE period=86400)
+ FROM aggregates WHERE space=?`, space, space, space).Scan(&u.Raw, &u.Probes, &u.Minutes, &u.Hours, &u.Days)
+	return u, e
+}
 
 func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now int64) error {
 	p, e := getPolicy(tx, o.Space)
@@ -120,6 +131,9 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 		return e
 	}
 	o.Policy = &p
-	o.Usage = new(usage)
-	return tx.QueryRow(`SELECT (SELECT count(*) FROM samples WHERE space=?),(SELECT count(*) FROM aggregates WHERE space=? AND period=60),(SELECT count(*) FROM aggregates WHERE space=? AND period=3600),(SELECT count(*) FROM aggregates WHERE space=? AND period=86400),(SELECT count(*) FROM incidents WHERE space=?)`, o.Space, o.Space, o.Space, o.Space, o.Space).Scan(&o.Usage.Raw, &o.Usage.Minutes, &o.Usage.Hours, &o.Usage.Days, &o.Usage.Events)
+	o.Usage, e = sampleUsage(tx, o.Space)
+	if e != nil {
+		return e
+	}
+	return tx.QueryRow("SELECT count(*) FROM incidents WHERE space=?", o.Space).Scan(&o.Usage.Events)
 }

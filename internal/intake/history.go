@@ -165,7 +165,21 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 		return nil
 	}, bucket, o.Space, in.Target, now-in.Revision*3600)
 }
+
 func prune(tx *sql.Tx, now int64) error {
+	spaces, e := expireHistory(tx, now)
+	if e != nil {
+		return e
+	}
+	for _, space := range spaces {
+		if _, e = trimHistory(tx, space); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func expireHistory(tx *sql.Tx, now int64) ([]string, error) {
 	var spaces []string
 	if e := scanRows(tx, "SELECT id FROM spaces", func(r *sql.Rows) error {
 		var id string
@@ -175,44 +189,73 @@ func prune(tx *sql.Tx, now int64) error {
 		spaces = append(spaces, id)
 		return nil
 	}); e != nil {
-		return e
+		return nil, e
 	}
 	if _, e := tx.Exec("DELETE FROM agent_cost WHERE at<=?", now-86400); e != nil {
-		return e
+		return nil, e
 	}
 	if _, e := tx.Exec("DELETE FROM probes WHERE code IS NOT NULL AND expires<=?", now); e != nil {
-		return e
+		return nil, e
 	}
 	for _, space := range spaces {
 		p, e := getPolicy(tx, space)
 		if e != nil {
-			return e
-		}
-		if _, e = tx.Exec("DELETE FROM probe_samples WHERE space=? AND at<?", space, now-int64(p.RawDays)*86400); e != nil {
-			return e
-		}
-		if _, e = tx.Exec(`DELETE FROM probe_samples WHERE space=? AND (serial,resource,at) IN (
- SELECT serial,resource,at FROM probe_samples WHERE space=? ORDER BY at DESC LIMIT 9223372036854775807 OFFSET ?)`, space, space, p.MaxRows); e != nil {
-			return e
+			return nil, e
 		}
 		for _, q := range []struct {
 			table, stamp, condition string
 			days                    int
 		}{
-			{"samples", "received", "", p.RawDays}, {"aggregates", "at", " AND period=60", p.RawDays}, {"aggregates", "at", " AND period=3600", p.HourDays}, {"aggregates", "at", " AND period=86400", p.DayDays}, {"topology_versions", "until", " AND until IS NOT NULL", p.EventDays}, {"incidents", "ended", " AND ended>0", p.EventDays}, {"deliveries", "created", " AND status NOT IN ('pending','sending','uncertain')", p.EventDays}} {
+			{"probe_samples", "at", "", p.RawDays},
+			{"samples", "received", "", p.RawDays},
+			{"aggregates", "at", " AND period=60", p.RawDays},
+			{"aggregates", "at", " AND period=3600", p.HourDays},
+			{"aggregates", "at", " AND period=86400", p.DayDays},
+			{"topology_versions", "until", " AND until IS NOT NULL", p.EventDays},
+			{"incidents", "ended", " AND ended>0", p.EventDays},
+			{"deliveries", "created", " AND status NOT IN ('pending','sending','uncertain')", p.EventDays},
+		} {
 			if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND "+q.stamp+"<?"+q.condition, space, now-int64(q.days)*86400); e != nil {
-				return e
-			}
-			if q.table == "samples" || q.table == "aggregates" {
-				cols := "resource,at"
-				if q.table == "aggregates" {
-					cols = "resource,period,at"
-				}
-				if _, e = tx.Exec("DELETE FROM "+q.table+" WHERE space=? AND ("+cols+") IN (SELECT "+cols+" FROM "+q.table+" WHERE space=?"+q.condition+" ORDER BY "+q.stamp+" DESC LIMIT 9223372036854775807 OFFSET ?)", space, space, p.MaxRows); e != nil {
-					return e
-				}
+				return nil, e
 			}
 		}
 	}
-	return nil
+	return spaces, nil
+}
+
+// Count and delete against one snapshot. OFFSET would visit up to MaxRows
+// full records even when only a few old rows needed to be removed.
+func trimHistory(tx *sql.Tx, space string) (bool, error) {
+	p, e := getPolicy(tx, space)
+	if e != nil {
+		return false, e
+	}
+	limit := int64(p.MaxRows)
+	trimmed := false
+	u, e := sampleUsage(tx, space)
+	if e != nil {
+		return false, e
+	}
+	for _, q := range []struct {
+		count                         int64
+		table, keys, condition, order string
+	}{
+		{u.Raw, "samples", "resource,at", "", "received,resource,at"},
+		{u.Probes, "probe_samples", "serial,resource,at", "", "at,serial,resource"},
+		{u.Minutes, "aggregates", "resource,period,at", " AND period=60", "at,resource"},
+		{u.Hours, "aggregates", "resource,period,at", " AND period=3600", "at,resource"},
+		{u.Days, "aggregates", "resource,period,at", " AND period=86400", "at,resource"},
+	} {
+		if q.count <= limit {
+			continue
+		}
+		trimmed = true
+		// Use the full key to resolve timestamp ties, including probe origin.
+		inSpace := " FROM " + q.table + " WHERE space=?"
+		oldest := "SELECT " + q.keys + inSpace + q.condition + " ORDER BY " + q.order + " LIMIT ?"
+		if _, e = tx.Exec("DELETE"+inSpace+" AND ("+q.keys+") IN ("+oldest+")", space, space, q.count-limit); e != nil {
+			return false, e
+		}
+	}
+	return trimmed, nil
 }

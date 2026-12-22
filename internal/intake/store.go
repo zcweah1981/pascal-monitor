@@ -22,7 +22,7 @@ import (
 
 type Store struct {
 	*sql.DB
-	dir, dsn               string
+	dir                    string
 	postgres               bool
 	backed, checked        atomic.Int64
 	backupError            atomic.Bool
@@ -52,6 +52,14 @@ CREATE TABLE scans(
  FOREIGN KEY(workspace,host) REFERENCES devices(workspace,host));
 PRAGMA user_version=1;`
 
+func sqliteFile(file string) url.URL {
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(file)}
+	if runtime.GOOS == "windows" {
+		u.Path = "/" + u.Path
+	}
+	return u
+}
+
 func Open(dir string) (*Store, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -74,10 +82,8 @@ func Open(dir string) (*Store, error) {
 	if err != nil || !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
 		return nil, invalid
 	}
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(file), RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"}
-	if runtime.GOOS == "windows" {
-		u.Path = "/" + u.Path
-	}
+	u := sqliteFile(file)
+	u.RawQuery = "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err
@@ -87,7 +93,7 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, now: time.Now, dir: dir, dsn: u.String()}, nil
+	return &Store{DB: db, now: time.Now, dir: dir}, nil
 }
 
 func migrate(db *sql.DB) error {

@@ -4,32 +4,49 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
-// Measure each engine's allocation, including the primary and time indexes.
-func TestCapacityPages(t *testing.T) {
+func capacityFixture(t *testing.T) (*Store, point) {
+	t.Helper()
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
 	db, e := contractStore(t, dir)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
+	if err := db.loadKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO spaces VALUES('space12345678901234567890','QA',0);INSERT INTO devices VALUES('space12345678901234567890','dev',NULL,1,1);INSERT INTO scans VALUES('space12345678901234567890','dev',1,1,1,'{}','{}');
+ WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100)
+ INSERT INTO resources SELECT 'space12345678901234567890','dev/compose/monitor/service/'||i,'dev',1,'{}' FROM seq`); err != nil {
+		t.Fatal(err)
+	}
+	val := 12.3456789
+	count := uint64(102400000)
+	zero := uint64(0)
+	p := point{At: 1797775800, State: "ok", Text: "运行中", CPU: &val, Memory: &val, Counter: &count, Restarts: &zero, Instance: strings.Repeat("a", 64), Bytes: &count}
+	return db, p
+}
+
+// Measure each engine's allocation, including the primary and time indexes.
+func TestCapacityPages(t *testing.T) {
+	db, p := capacityFixture(t)
 	tx, e := db.Begin()
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
 	run := func(q string, args ...any) {
-		if _, e = tx.Exec(q, args...); e != nil {
+		if _, e := tx.Exec(q, args...); e != nil {
 			t.Fatal(e)
 		}
 	}
-	run("INSERT INTO spaces VALUES('space12345678901234567890','QA',0);INSERT INTO devices VALUES('space12345678901234567890','dev',NULL,1,1);INSERT INTO scans VALUES('space12345678901234567890','dev',1,1,1,'{}','{}')")
-	run(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100)
- INSERT INTO resources SELECT 'space12345678901234567890','dev/compose/monitor/service/'||i,'dev',1,'{}' FROM seq`)
 	sizeSQL := "select page_count*page_size from pragma_page_count,pragma_page_size"
 	if db.postgres {
 		sizeSQL = `SELECT pg_total_relation_size('samples') + pg_total_relation_size('aggregates') + pg_total_relation_size('probe_samples')`
@@ -41,10 +58,6 @@ func TestCapacityPages(t *testing.T) {
 		}
 		return n
 	}
-	val := 12.3456789
-	count := uint64(102400000)
-	zero := uint64(0)
-	p := point{At: 1797775800, State: "ok", Text: "运行中", CPU: &val, Memory: &val, Counter: &count, Restarts: &zero, Instance: strings.Repeat("a", 64), Bytes: &count}
 	a := aggregate{}
 	a.add(p)
 	a.add(p)
@@ -98,9 +111,6 @@ func TestCapacityPages(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.loadKey(dir); err != nil {
-		t.Fatal(err)
-	}
 	dst := filepath.Join(t.TempDir(), "snapshot")
 	if err := db.Backup(t.Context(), dst); err != nil {
 		t.Fatal(err)
@@ -123,6 +133,54 @@ func TestCapacityPages(t *testing.T) {
 	}
 }
 
+func TestCapacityActivation(t *testing.T) {
+	db, p := capacityFixture(t)
+	const space, key = "space12345678901234567890", "dev/compose/monitor/service/1"
+	since := p.At
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO checks VALUES(?,?,'http',30,?)", space, key, since); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(at, received int64) {
+		t.Helper()
+		p.At = at
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec("INSERT INTO samples VALUES(?,?,?,?,?)", space, key, at, received, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A delayed old sample and a fast clock on a revoked device must
+	// both stay in history without affecting the new check.
+	insert(since-1, since+1)
+	insert(since+1, since-1)
+	if prev, err := lastPoint(tx, space, key, since); err != nil || prev.At != 0 {
+		t.Error("previous check leaked into current state", prev.At, err)
+	}
+	node := &resource{}
+	node.Key = key
+	c := catalog{Resources: []*resource{node}}
+	if err := readStatus(tx, space, &c, since+1); err != nil || node.Latest != nil {
+		t.Error("expected pending check", node.Latest, err)
+	}
+	insert(since, since)
+	if ok, err := consecutive(tx, space, key, since, 30, p, 2); err != nil || ok {
+		t.Error("earlier check counted towards a new alert", ok, err)
+	}
+	if prev, err := lastPoint(tx, space, key, since); err != nil || prev.At != since {
+		t.Error("missing first current sample", prev.At, err)
+	}
+	if err := readStatus(tx, space, &c, since+1); err != nil || node.Latest == nil || node.Latest.At != since {
+		t.Error("missing current status", node.Latest, err)
+	}
+}
+
 func TestCapacityRollupResolution(t *testing.T) {
 	var bucket aggregate
 	for i, cpu := range []float64{100, 20} {
@@ -135,5 +193,415 @@ func TestCapacityRollupResolution(t *testing.T) {
 	p := bucket.point()
 	if bucket.Samples != 2 || p.CPU == nil || *p.CPU != 60 || p.State != "warn" {
 		t.Fatal("lost warning or incorrect average", p)
+	}
+}
+
+func TestCapacityForecast(t *testing.T) {
+	db, _ := capacityFixture(t)
+	const space = "space12345678901234567890"
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	check := func(space string) *reliability {
+		t.Helper()
+		h, e := db.reliability(tx, space, 1797897600, defaults())
+		if e != nil {
+			t.Fatal(e)
+		}
+		return h
+	}
+	if _, err = tx.Exec("INSERT INTO checks SELECT space,key,'container',30,0 FROM resources"); err != nil {
+		t.Fatal(err)
+	}
+	raw, bucket := int64(580), int64(670)
+	if db.postgres {
+		raw, bucket = 600, 830
+	}
+	const longer = 216000 + 36500
+	h := check(space)
+	if h.DailyRows != 288000 || h.Estimate != 1000000*raw+(1000000+longer)*bucket ||
+		h.Uncapped != 2016000*raw+(1008000+longer)*bucket ||
+		h.SnapshotEstimate != 1000000*580+(1000000+longer)*670 || h.RequiredRows != 2016000 ||
+		len(h.Limited) != 2 || h.Limited[0] != (retentionLimit{"raw", 300000}) || h.Limited[1] != (retentionLimit{"minute", 600000}) {
+		t.Fatal("capped", h)
+	}
+	if _, err = tx.Exec("UPDATE checks SET seconds=120 WHERE resource IN (SELECT key FROM resources ORDER BY key LIMIT 80)"); err != nil {
+		t.Fatal(err)
+	}
+	h = check(space)
+	if h.DailyRows != 115200 || h.Estimate != 806400*raw+(604800+longer)*bucket || h.Uncapped != h.Estimate || h.RequiredRows != 806400 ||
+		h.SnapshotEstimate != 806400*580+(604800+longer)*670 || len(h.Limited) != 0 {
+		t.Fatal("split", h)
+	}
+	h = check("elsewhere")
+	if h.DailyRows != 0 || h.Estimate != 0 || h.Uncapped != 0 || h.RequiredRows != 0 || len(h.Limited) != 0 || h.SnapshotEstimate != 0 {
+		t.Fatal("workspace leak", h)
+	}
+}
+
+// Keep event detection separate from merely retaining a high reading.
+// With ideal point samples, every interval and event length below is
+// divisible by 15s. Each phase represents the next 15 possible offsets.
+func TestCapacitySignal(t *testing.T) {
+	db, _ := capacityFixture(t)
+	const space, key = "space12345678901234567890", "dev/compose/monitor/service/1"
+	const start = int64(1797897600)
+	for _, test := range []struct {
+		name     string
+		duration int64
+		stopped  bool
+		hits     [5]int
+	}{
+		{"memory 45s", 45, false, [5]int{1, 1, 0, 0, 0}},
+		{"memory 90s", 90, false, [5]int{1, 2, 2, 0, 0}},
+		{"memory 180s", 180, false, [5]int{1, 2, 4, 4, 0}},
+		{"stopped 45s", 45, true, [5]int{1, 2, 3, 3, 3}},
+	} {
+		for i, step := range []int64{15, 30, 60, 120, 300} {
+			hits := 0
+			for offset := int64(0); offset < step; offset += 15 {
+				tx, err := db.Begin()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = tx.Exec("INSERT INTO checks VALUES(?,?,'container',?,0)", space, key, step); err != nil {
+					tx.Rollback()
+					t.Fatal(err)
+				}
+				var at int64
+				for delta := offset - step; ; delta += step {
+					at = start + delta
+					v := float64(20)
+					p := point{At: at, State: "ok", Text: "运行中", Memory: &v}
+					if delta >= 0 && delta < test.duration {
+						if test.stopped {
+							p.State, p.Text, p.Memory = "bad", "容器停止", nil
+						} else {
+							v = 95
+						}
+					}
+					if err = db.record(tx, space, key, p, at); err != nil {
+						tx.Rollback()
+						t.Fatal(err)
+					}
+					if delta >= test.duration {
+						break
+					}
+				}
+				var n int
+				var opened, ended int64
+				err = tx.QueryRow("SELECT count(*),coalesce(min(opened),0),coalesce(max(ended),0) FROM incidents WHERE space=? AND resource=?", space, key).Scan(&n, &opened, &ended)
+				tx.Rollback()
+				if err != nil || n > 1 {
+					t.Fatal(err, n)
+				}
+				due := start + offset
+				if !test.stopped {
+					due += step
+				}
+				if n == 1 && (opened != due || ended != at) {
+					t.Fatal(test.name, step, offset, opened, ended)
+				}
+				hits += n
+			}
+			t.Logf("%s at %ds, opened and recovered %d/%d", test.name, step, hits, step/15)
+			if hits != test.hits[i] {
+				t.Fatal("signal or recovery lost", test.name, step, hits)
+			}
+		}
+	}
+}
+
+func TestCapacityTiedCutoff(t *testing.T) {
+	db, _ := capacityFixture(t)
+	const space = "space12345678901234567890"
+	const other = "neighbour"
+	const kept = "dev/compose/monitor/service/99"
+	p := defaults()
+	p.MaxRows = 10001
+	cfg, _ := json.Marshal(p)
+	if _, err := db.Exec("INSERT INTO policies VALUES(?,?)", space, cfg); err != nil {
+		t.Fatal(err)
+	}
+	// The other space deliberately reuses a device, resource and timestamp
+	// that fall in the group being deleted from this space.
+	if _, err := db.Exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<101)
+ INSERT INTO samples SELECT space,key,100+i,100+i,'{}' FROM seq CROSS JOIN resources;
+ INSERT INTO aggregates SELECT space,resource,60,at,'{}' FROM samples;
+ INSERT INTO aggregates SELECT space,key,3600,101,'{}' FROM resources;
+ INSERT INTO probe_samples SELECT space,'probe',resource,at,'{}' FROM samples;
+ INSERT INTO spaces VALUES('neighbour','Other',0);
+ INSERT INTO devices VALUES('neighbour','dev',NULL,1,1);
+ INSERT INTO scans VALUES('neighbour','dev',1,1,1,'{}','{}');
+ INSERT INTO resources VALUES('neighbour','dev/compose/monitor/service/1','dev',1,'{}');
+ INSERT INTO samples VALUES('neighbour','dev/compose/monitor/service/1',101,101,'{}');
+ INSERT INTO aggregates VALUES('neighbour','dev/compose/monitor/service/1',60,101,'{}');
+ INSERT INTO probe_samples VALUES('neighbour','probe','dev/compose/monitor/service/1',101,'{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.checkOffline(500); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"samples", "aggregates", "probe_samples"} {
+		cond := ""
+		if table == "aggregates" {
+			cond = " AND period=60"
+		}
+		var count, adjacent, boundary int
+		err := db.QueryRow("SELECT count(*) FILTER(WHERE space=?),count(*) FILTER(WHERE space=?),count(*) FILTER(WHERE space=? AND at=101 AND resource=?) FROM "+table+" WHERE at>0"+cond, space, other, space, kept).Scan(&count, &adjacent, &boundary)
+		if err != nil || count != p.MaxRows || adjacent != 1 || boundary != 1 {
+			t.Errorf("cutoff %s: %d, adjacent %d, tied row %d: %v", table, count, adjacent, boundary, err)
+		}
+	}
+	scanCount(t, db, 100, "SELECT count(*) FROM aggregates WHERE period=3600")
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	view := &overview{Space: space}
+	if err = db.policyAction(tx, view, "policy", input{}, 202); err != nil || view.Usage == nil || view.Usage.Raw != 10001 || view.Usage.Probes != 10001 || view.Usage.Hours != 100 || view.Usage.Minutes != 10001 {
+		t.Fatal("retention counters", view.Usage, err)
+	}
+}
+
+// Model occupied history in time-ordered batches, independently of ingest
+// throughput. Include one extra five-minute prune cycle for raw and minute
+// data. A 120s check creates only one occupied minute in every two.
+func seedHistoryWindow(t *testing.T, db *Store, p point, now, interval, offset, targets, rawSpan, minuteSpan int) {
+	t.Helper()
+	p.Seconds = int64(interval)
+	for _, tier := range []struct{ period, span int }{
+		{0, rawSpan + 300}, {60, minuteSpan + 300}, {3600, 90 * 86400}, {86400, 365 * 86400},
+	} {
+		step := max(tier.period, interval)
+		var body any = p
+		query := "INSERT INTO samples SELECT space,key,stamp,stamp,"
+		if tier.period > 0 {
+			var a aggregate
+			for i := 0; i < step/interval; i++ {
+				a.add(p)
+			}
+			body = a
+			query = "INSERT INTO aggregates SELECT space,key," + strconv.Itoa(tier.period) + ",stamp,"
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for end := tier.span / step; end > 0; end -= 200 {
+			_, err = db.Exec(`WITH RECURSIVE times(stamp,step,i) AS (
+ SELECT CAST(? AS BIGINT),CAST(? AS BIGINT),1
+ UNION ALL SELECT stamp+step,step,i+1 FROM times WHERE i<?)
+ `+query+`replace(CAST(? AS TEXT),'1797775800',CAST(stamp+CAST(? AS BIGINT) AS TEXT))
+ FROM times CROSS JOIN (SELECT space,key FROM resources ORDER BY key LIMIT ? OFFSET ?) AS targets`,
+				(now/step-end)*step, step, min(200, end), string(raw), step-interval, targets, offset)
+			if err != nil {
+				t.Fatal(tier.period, end, err)
+			}
+		}
+	}
+}
+
+// TestCapacityWindow covers the three 100-check plans in docs/capacity.md.
+func TestCapacityWindow(t *testing.T) {
+	const now = 1797897600 // midnight UTC
+	rawSpan, minuteSpan, rawRows, minuteRows := 7*86400, 7*86400, 2016000, 1008000
+	fast := 100
+	pol := defaults()
+	switch os.Getenv("PASCAL_CAPACITY_SCALE") {
+	case "1":
+		rawSpan, minuteSpan, rawRows, minuteRows = 300000, 600000, 1000000, 1000000
+	case "week":
+		pol.MaxRows = 2100000
+	case "split":
+		fast, rawRows, minuteRows = 20, 806400, 604800
+	default:
+		t.Skip("set PASCAL_CAPACITY_SCALE to 1, week or split for the multi-GiB retention test")
+	}
+	db, p := capacityFixture(t)
+	cfg, err := json.Marshal(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO policies SELECT id,? FROM spaces", cfg); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	seedHistoryWindow(t, db, p, now, 30, 0, fast, rawSpan, minuteSpan)
+	if fast < 100 {
+		seedHistoryWindow(t, db, p, now, 120, fast, 100-fast, rawSpan, minuteSpan)
+	}
+	t.Log("seeded", fast, "fast checks", time.Since(started))
+	scanCount(t, db, rawRows+fast*10+(100-fast)*2, "SELECT count(*) FROM samples")
+	scanCount(t, db, minuteRows+fast*5+(100-fast)*2, "SELECT count(*) FROM aggregates WHERE period=60")
+	started = time.Now()
+	if err = db.checkOffline(now); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("pruned", time.Since(started))
+	check := func(s *Store) {
+		t.Helper()
+		scanCount(t, s, rawRows, "SELECT count(*) FROM samples")
+		scanCount(t, s, minuteRows, "SELECT count(*) FROM aggregates WHERE period=60")
+		scanCount(t, s, 216000, "SELECT count(*) FROM aggregates WHERE period=3600")
+		scanCount(t, s, 36500, "SELECT count(*) FROM aggregates WHERE period=86400")
+		scanCount(t, s, now-rawSpan, "SELECT min(at) FROM samples")
+		scanCount(t, s, now-30, "SELECT max(at) FROM samples")
+		scanCount(t, s, now-minuteSpan, "SELECT min(at) FROM aggregates WHERE period=60")
+		scanCount(t, s, now-60, "SELECT max(at) FROM aggregates WHERE period=60")
+		scanCount(t, s, now-90*86400, "SELECT min(at) FROM aggregates WHERE period=3600")
+		scanCount(t, s, now-3600, "SELECT max(at) FROM aggregates WHERE period=3600")
+		scanCount(t, s, now-365*86400, "SELECT min(at) FROM aggregates WHERE period=86400")
+		scanCount(t, s, now-86400, "SELECT max(at) FROM aggregates WHERE period=86400")
+		scanCount(t, s, 1, "SELECT heartbeat FROM devices")
+		scanCount(t, s, 0, "SELECT count(*) FROM probe_samples")
+	}
+	check(db)
+	size, err := db.storageBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("live bytes", size)
+	started = time.Now()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	o := overview{Space: "space12345678901234567890"}
+	if err = sampleHistory(tx, &o, input{Target: "dev/compose/monitor/service/1", Revision: 24}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.History) != 240 || o.History[239].At != now-30 {
+		t.Fatal("history", len(o.History))
+	}
+	t.Log("24h history", time.Since(started))
+	dst := filepath.Join(t.TempDir(), "snapshot")
+	started = time.Now()
+	backupDuringReport(t, db, dst)
+	t.Log("backup", time.Since(started))
+	info, err := os.Stat(filepath.Join(dst, "intake.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("snapshot bytes", info.Size())
+	target := filepath.Join(t.TempDir(), "restored")
+	started = time.Now()
+	var restored *Store
+	if db.postgres {
+		conn := testConnection(t, localPostgres(t))
+		if err := RestorePostgres(dst, target, conn); err != nil {
+			t.Fatal(err)
+		}
+		restored, err = OpenPostgres(target, conn)
+	} else {
+		if err := Restore(dst, target); err != nil {
+			t.Fatal(err)
+		}
+		restored, err = Open(target)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	t.Log("restore", time.Since(started))
+	check(restored)
+
+	// Re-activating all checks must not scan every retained sample to find
+	// that there is no current reading. Exercise the restored indexes too.
+	if _, err = restored.Exec("INSERT INTO checks SELECT space,key,'container',30,? FROM resources", now); err != nil {
+		t.Fatal(err)
+	}
+	started = time.Now()
+	tx, err = restored.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	p.At = now
+	for i := 1; i <= 100; i++ {
+		if err = restored.record(tx, o.Space, "dev/compose/monitor/service/"+strconv.Itoa(i), p, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("first report after activation", time.Since(started))
+	scanCount(t, restored, 100, "SELECT count(*) FROM samples WHERE received>=?", now)
+}
+
+func backupDuringReport(t *testing.T, db *Store, dst string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- db.backup(t.Context(), dst, true) }()
+	// Wait for PostgreSQL to read samples, between devices and probe_samples,
+	// or for the SQLite snapshot to start filling on disk.
+	for {
+		select {
+		case err := <-done:
+			t.Fatal("no concurrent report", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if db.postgres {
+			var reading bool
+			err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_locks
+ WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND relation='samples'::regclass AND mode='AccessShareLock' AND granted AND pid<>pg_backend_pid())`).Scan(&reading)
+			if err != nil {
+				<-done
+				t.Fatal(err)
+			}
+			if reading {
+				break
+			}
+		} else {
+			files, _ := filepath.Glob(filepath.Join(filepath.Dir(dst), ".pascal-*", "working.sqlite"))
+			if len(files) == 1 {
+				if f, err := os.Stat(files[0]); err == nil && f.Size() > 1<<20 {
+					break
+				}
+			}
+		}
+	}
+	// Each transaction changes tables on opposite sides of samples in the
+	// export order. A torn snapshot would contain just one half of an update.
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	var longest time.Duration
+	for n := 1; ; n++ {
+		started := time.Now()
+		tx, err := db.beginWrite(true)
+		if err == nil {
+			if _, err = tx.Exec("UPDATE devices SET heartbeat=heartbeat+1"); err == nil {
+				_, err = tx.Exec("INSERT INTO probe_samples SELECT space,'external',key,?,'{}' FROM resources", n)
+			}
+			if err == nil {
+				err = tx.Commit()
+			} else {
+				tx.Rollback()
+			}
+		}
+		if err != nil {
+			t.Fatal("concurrent write", err, <-done)
+		}
+		longest = max(longest, time.Since(started))
+		select {
+		case err = <-done:
+			if err != nil {
+				t.Fatal("backup", err)
+			}
+			t.Log("reports", n, "longest write", longest)
+			scanCount(t, db, n+1, "SELECT heartbeat FROM devices")
+			scanCount(t, db, n*100, "SELECT count(*) FROM probe_samples")
+			return
+		case <-tick.C:
+		}
 	}
 }

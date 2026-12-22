@@ -110,6 +110,10 @@ func verifyCopy(dir string) error {
 }
 
 func (db *Store) Backup(ctx context.Context, dst string) error {
+	return db.backup(ctx, dst, false)
+}
+
+func (db *Store) backup(ctx context.Context, dst string, automatic bool) error {
 	if _, e := os.Lstat(dst); !os.IsNotExist(e) {
 		return invalid
 	}
@@ -127,7 +131,7 @@ func (db *Store) Backup(ctx context.Context, dst string) error {
 			return e
 		}
 	}
-	if e = db.exportData(ctx, stage); e != nil {
+	if e = db.exportData(ctx, stage, automatic); e != nil {
 		return e
 	}
 	if e = verifyCopy(stage); e != nil {
@@ -200,7 +204,7 @@ func (db *Store) daily(ctx context.Context) error {
 				return invalid
 			}
 		}
-		if e := db.Backup(ctx, dst); e != nil {
+		if e := db.backup(ctx, dst, true); e != nil {
 			return e
 		}
 	}

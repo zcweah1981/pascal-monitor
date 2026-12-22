@@ -7,7 +7,7 @@ import (
 )
 
 func consecutive(tx *sql.Tx, space, key string, since, seconds int64, cur point, want int) (bool, error) {
-	return consecutiveSeries(tx, "SELECT payload FROM samples WHERE space=? AND resource=? AND received>=? ORDER BY at DESC LIMIT ?", seconds, cur, want, space, key, since, want)
+	return consecutiveSeries(tx, "SELECT payload FROM samples WHERE space=? AND resource=? AND at>=? AND received>=? ORDER BY at DESC LIMIT ?", seconds, cur, want, space, key, since, since, want)
 }
 
 func consecutiveSeries(tx *sql.Tx, query string, seconds int64, cur point, want int, args ...any) (bool, error) {

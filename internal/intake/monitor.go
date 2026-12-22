@@ -3,6 +3,7 @@ package intake
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/zcweah1981/pascal-monitor/internal/agent"
@@ -54,10 +55,12 @@ func percent(c *agent.Capacity) *float64 {
 	return &v
 }
 
+// Bound the primary-key scan at the activation time even before the first
+// new sample arrives. Check receipt as well to exclude a fast old clock.
 func lastPoint(tx *sql.Tx, space, key string, since int64) (point, error) {
 	var b []byte
 	var p point
-	err := tx.QueryRow("SELECT payload FROM samples WHERE space=? AND resource=? AND received>=? ORDER BY at DESC LIMIT 1", space, key, since).Scan(&b)
+	err := tx.QueryRow("SELECT payload FROM samples WHERE space=? AND resource=? AND at>=? AND received>=? ORDER BY at DESC LIMIT 1", space, key, since, since).Scan(&b)
 	if err == sql.ErrNoRows {
 		return p, nil
 	}
@@ -236,7 +239,7 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired),s.payload,coalesce(p.scheme,'https')
  FROM checks c JOIN resources r ON r.key=c.resource AND r.space=c.space JOIN devices d ON d.workspace=r.space AND d.host=r.host
  LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
- LEFT JOIN samples s ON s.space=c.space AND s.resource=c.resource AND s.at=(SELECT at FROM samples WHERE space=c.space AND resource=c.resource AND received>=c.since ORDER BY at DESC LIMIT 1)
+ LEFT JOIN samples s ON s.space=c.space AND s.resource=c.resource AND s.at=(SELECT at FROM samples WHERE space=c.space AND resource=c.resource AND at>=c.since AND received>=c.since ORDER BY at DESC LIMIT 1)
  WHERE c.space=?`, func(row *sql.Rows) error {
 		var key, kind, scheme string
 		var seconds, beat int64
@@ -389,12 +392,24 @@ func (db *Store) checkOffline(now int64) error {
 		return e
 	}
 	pruning := now-db.lastPrune >= 300
+	var deferred []string
 	if pruning {
-		if e = prune(tx, now); e != nil {
+		if db.postgres {
+			deferred, e = expireHistory(tx, now)
+		} else {
+			e = prune(tx, now)
+		}
+		if e != nil {
 			return e
 		}
 	}
-	if e = tx.Commit(); e == nil && pruning {
+	if e = tx.Commit(); e != nil || !pruning {
+		return e
+	}
+	for _, space := range deferred {
+		e = errors.Join(e, db.trimPostgresHistory(space))
+	}
+	if e == nil {
 		db.lastPrune = now
 	}
 	return e
