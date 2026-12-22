@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>采集容量测算 · Pascal Monitor</title>
+  <link rel="stylesheet" href="../src/prototype/monitor.css">
+  <link rel="stylesheet" href="../src/prototype/shell.css">
+  <style>
+    main { max-width: 1160px; margin: auto; padding: 26px 4% }
+    main, .columns, .inputs, .stats, .bars, label { display: grid; gap: 16px }
+    main, .columns, #result { min-width: 0 }
+    .columns { grid-template-columns: 310px minmax(0,1fr); gap: 32px; align-items: start }
+    .inputs { background: var(--soft); padding: 20px; grid-template-columns: repeat(2,minmax(0,1fr)) }
+    .inputs .full { grid-column: 1 / -1 }
+    label { gap: 6px }
+    .stats { grid-template-columns: repeat(3,minmax(0,1fr)); margin: 0 0 20px }
+    h2, dd, dl, p { margin: 0 }
+    .stats dd { margin-top: 2px; font-size: 20px; font-weight: 650; overflow-wrap: anywhere }
+    .stats dt, .notes, label, .detail { color: var(--sub); font-size: 13px }
+    label input, label select { width: 100%; color: var(--ink); font-size: 14px }
+    .bars { gap: 12px; margin: 16px 0 }
+    .track { height: 8px; background: var(--soft); margin-top: 6px }
+    .fill { height: 100%; background: var(--accent) }
+    .short .fill { background: var(--warn) }
+    .short b { color: var(--warn) }
+    .detail { text-align: right; margin-left: auto }
+    .notes, #advice { border-top: 1px solid var(--line); padding-top: 14px }
+    summary { cursor: pointer; color: var(--ink); font-weight: 600 }
+    .notes p, #result p + p { margin-top: 6px }
+    a { color: var(--accent) }
+    @media (max-width: 960px) {
+      .columns { grid-template-columns: 1fr; gap: 20px }
+      .inputs { grid-template-columns: repeat(4,minmax(0,1fr)) }
+      .inputs .full { grid-column: span 2 }
+    }
+    @media (max-width: 650px) {
+      .inputs { grid-template-columns: repeat(2,minmax(0,1fr)); padding: 12px; gap: 10px }
+      .stats { grid-template-columns: 1fr; gap: 4px }
+      .stats div { display:flex; align-items: baseline; justify-content: space-between; gap: 6px }
+      .stats dd { font-size: 15px }
+      .bars .between { gap: 2px 8px }
+      .detail { text-align: left; width: 100% }
+    }
+    @media (pointer: coarse) { input, select, button { min-height: 44px } label input, label select { font-size: 16px } }
+  </style>
+</head>
+<body class="app platformOnly">
+  <header class="globalBar">
+    <div class="logo"><img id="logo" width="32" height="32" src="../src/prototype/pascal-light.svg" alt="">Pascal Monitor</div>
+    <span class="spaceName">容量评估</span>
+    <div class="grow"></div>
+    <button type="button" id="theme">切换深色</button>
+  </header>
+  <main>
+    <div class="between">
+      <h1>采集容量测算</h1>
+      <div class="row" aria-label="载入示例">
+        <button class="border" data-case="15,0">15 项长测</button>
+        <button class="border" data-case="100,0">100 项同频</button>
+        <button class="border" data-case="20,80">100 项分级</button>
+      </div>
+    </div>
+    <p>单个工作空间，按持续采集估算。每项检查只计一次，共享资源去重。调整参数只影响本页。</p>
+    <div class="columns">
+      <form id="config" class="border inputs">
+        <label class="full">在线数据库
+          <select id="engine"><option>PostgreSQL</option><option>SQLite</option></select>
+        </label>
+        <label>第一组检查数<input type="number" id="a" required min="0" max="1000000" value="100"></label>
+        <label>采集间隔（秒）<select id="fast" aria-label="第一组间隔秒数"></select></label>
+        <label>第二组检查数<input type="number" id="b" required min="0" max="1000000" value="0"></label>
+        <label>采集间隔（秒）<select id="slow" aria-label="第二组间隔秒数"></select></label>
+        <label>网站检查数<input type="number" id="web" required min="0" max="1000000" value="0"></label>
+        <label>每站外部探针<input type="number" id="probes" required min="0" max="1000000" value="0"></label>
+        <label>原始保留天数<input type="number" id="days" required min="1" max="30" value="7"></label>
+        <label>每档上限（行）<input type="number" id="limit" required min="10000" max="10000000" value="1000000"></label>
+        <small class="full">两组均可包含主机、容器或数据库。网站另按每 300 秒一次 HTTP 检查计入，每个外部探针独立记录。小时汇总保留 90 天，日汇总保留 365 天。</small>
+      </form>
+      <div>
+        <p class="red" id="error" role="alert" hidden></p>
+        <section id="result" aria-live="polite" aria-atomic="true">
+          <dl class="stats">
+            <div><dt>每日原始读数</dt><dd id="daily"></dd></div>
+            <div><dt>在线采样数据</dt><dd id="live"></dd></div>
+            <div><dt>七份备份中的采样</dt><dd id="copies"></dd></div>
+          </dl>
+          <div class="between"><h2>预计可回看时长</h2><small>色条表示目标时长的覆盖率</small></div>
+          <div class="bars" id="bars"></div>
+          <p id="advice"></p>
+          <p id="budget"></p>
+          <p id="reserve"></p>
+        </section>
+      </div>
+    </div>
+    <details class="notes">
+      <summary>估算依据与诊断取舍</summary>
+      <p>每档按天数和条数先到者清理。外部探针只占独立的原始读数档。每个资源在有数据时每分钟、小时和每天最多各新增一行汇总。清理间隔、非整桶时间与漏报会使实际可查时段略有不同。</p>
+      <p>原始、汇总和外部探针的每行预算分别为 PostgreSQL 600、830、560 字节，SQLite 580、670、460 字节，均含索引。备份采用 SQLite 口径。同盘预算按在线库、七份已有备份及启动前空闲量相加，空闲量按两倍库大小加 256 MiB 估算，包含生成临时副本的空间。这里只计算采样，未计入基础库、设备开销、拓扑、事件、审计、写入日志和其他服务。</p>
+      <p>一次隔离测试中，30 秒采集记录了 12 个主机 CPU 越线点。用不同起点每 120 秒抽取一条，只保留了 0 至 6 个越线点。优先保留关键服务的短间隔，低频方案需结合实际故障复查。参阅<a href="capacity.md">测量方法与结果</a>。</p>
+    </details>
+  </main>
+  <script>
+    const el = id => document.getElementById(id)
+    const number = id => Number(el(id).value)
+    const fmt = value => value.toLocaleString('zh-CN', {maximumFractionDigits: 2})
+    const size = value => value >= 2 ** 30 ? fmt(value / 2 ** 30) + ' GiB' : fmt(value / 2 ** 20) + ' MiB'
+    const duration = days => days >= 1 ? fmt(days) + ' 天'
+      : days >= 1 / 24 ? fmt(days * 24) + ' 小时'
+      : days >= 1 / 1440 ? fmt(days * 1440) + ' 分钟' : '不足 1 分钟'
+
+    function render() {
+      const invalid = el('config').querySelector(':invalid')
+      el('error').hidden = !invalid
+      el('result').hidden = !!invalid
+      if (invalid) {
+        el('error').textContent = invalid.labels[0].textContent + '需填写 ' + fmt(+invalid.min) + ' 至 ' + fmt(+invalid.max) + ' 之间的整数。'
+        return
+      }
+      const days = number('days'), cap = number('limit')
+      const web = number('web'), remote = web * number('probes') * 288
+      const perDay = step => number('a') * 86400 / Math.max(step, number('fast'))
+        + number('b') * 86400 / Math.max(step, number('slow')) + web * 86400 / Math.max(step, 300)
+      const tiers = [
+        ['原始读数', perDay(0), days], ['分钟汇总', perDay(60), days],
+        ['小时汇总', perDay(3600), 90], ['日汇总', perDay(86400), 365],
+        ['外部探针', remote, days]
+      ]
+      const needed = tiers.map(([, rate, horizon]) => rate * horizon)
+      const rows = needed.map(n => Math.min(cap, n))
+      const bytes = (raw, bucket, probe) => raw * rows[0] + bucket * (rows[1] + rows[2] + rows[3]) + probe * rows[4]
+      const copy = bytes(580, 670, 460)
+      const live = el('engine').value === 'SQLite' ? copy : bytes(600, 830, 560)
+      const total = perDay(0) + remote
+      el('daily').textContent = total < 1e9 ? fmt(total) : fmt(total / 1e8) + ' 亿'
+      el('live').textContent = size(live)
+      el('copies').textContent = size(7 * copy)
+      el('bars').replaceChildren()
+      tiers.forEach(([name, rate, horizon], i) => {
+        const line = document.createElement('div')
+        if (needed[i] > cap) line.className = 'short'
+        const label = rate ? duration(rows[i] / rate) + ' / ' + horizon + ' 天' : '未计入'
+        const pct = rate ? 100 * rows[i] / needed[i] : 0
+        line.innerHTML = '<div class="between"><strong>' + name + '</strong><b>' + label +
+          '</b><span class="detail">' + fmt(rows[i]) + ' 行' + (needed[i] > cap ? ' · 受上限限制' : '') +
+          '</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:' + pct + '%"></div></div>'
+        el('bars').append(line)
+      })
+      const target = Math.max(...needed)
+      const advice = el('advice')
+      advice.classList.toggle('warn', target > cap)
+      advice.textContent = !target ? '请先填写检查数。外部探针仅随已填的网站计入。'
+        : target <= cap ? '所选时长均可覆盖。最多的一档预计保留 ' + fmt(target) + ' 行。'
+        : '完整覆盖所选时长，每档上限至少需要 ' + fmt(target) + ' 行。' +
+          (target > 10000000 ? '超过当前可配置的 1,000 万行，请降低部分检查频率或缩短目标时长。' : '')
+      el('budget').textContent = '每份快照的采样数据约 ' + size(copy) + '。在线库加上七份备份及下一份临时副本，采样部分合计约 ' +
+        size(live + 8 * copy) + '。'
+      el('reserve').textContent = target ? '若在线库和备份同盘，按备份前所需空闲量估算，约需 ' +
+        size(live + 7 * copy + 2 * live + 256 * 2 ** 20) + '。实际请按完整库大小复核，并为写入日志和恢复演练另留空间。' : ''
+    }
+
+    for (const id of ['fast', 'slow']) {
+      for (const interval of [15, 30, 60, 120, 300]) {
+        el(id).add(new Option(interval, interval, interval === (id === 'fast' ? 30 : 120)))
+      }
+    }
+    el('config').reset()
+    el('config').oninput = render
+    el('config').onsubmit = event => event.preventDefault()
+    for (const button of document.querySelectorAll('[data-case]')) {
+      button.onclick = () => {
+        const engine = el('engine').value
+        el('config').reset()
+        el('engine').value = engine
+        const [a, b] = button.dataset.case.split(',')
+        el('a').value = a
+        el('b').value = b
+        render()
+      }
+    }
+    el('theme').onclick = () => {
+      const dark = document.body.classList.toggle('dark')
+      el('theme').textContent = dark ? '切换浅色' : '切换深色'
+      el('logo').src = '../src/prototype/pascal-' + (dark ? 'dark' : 'light') + '.svg'
+    }
+    render()
+  </script>
+</body>
+</html>
