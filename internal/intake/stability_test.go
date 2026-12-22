@@ -85,7 +85,7 @@ func TestTopologyHistory(t *testing.T) {
 	if o.Board.Topology.Title != "A" {
 		t.Fatal("archive")
 	}
-	must(prune(tx, 200+86400*190))
+	must(db.prune(tx, 200+86400*190))
 	if len(get("two", 0).Versions) != 1 {
 		t.Fatal("version retention")
 	}
@@ -134,7 +134,7 @@ func TestProcessCostValidation(t *testing.T) {
 	if c == nil || c.Count != 2 || c.CPU != 2 || c.MeanRSS != 1500 || c.PeakRSS != 2000 {
 		t.Fatal(c)
 	}
-	if e = prune(tx, now+86401); e != nil {
+	if e = db.prune(tx, now+86401); e != nil {
 		t.Fatal(e)
 	}
 	var count int
@@ -191,7 +191,7 @@ func TestThreeYearDailySeries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if e = prune(tx, now+2); e != nil {
+	if e = db.prune(tx, now+2); e != nil {
 		t.Fatal(e)
 	}
 	o := &overview{Space: "a"}

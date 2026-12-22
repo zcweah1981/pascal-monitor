@@ -130,7 +130,7 @@ func TestPolicyAndSuppression(t *testing.T) {
 	if e = sampleHistory(tx, o, input{Revision: 720, Operation: "hour", Target: "proxy"}, now+230); e != nil || len(o.History) == 0 || o.History[0].CPU == nil || *o.History[0].CPU != 60 {
 		t.Fatal("rollup", e)
 	}
-	if e = prune(tx, now+9*86400); e != nil {
+	if e = db.prune(tx, now+9*86400); e != nil {
 		t.Fatal(e)
 	}
 	count("samples", 0)
@@ -148,7 +148,7 @@ func TestPolicyAndSuppression(t *testing.T) {
 		t.Fatal(e)
 	}
 	count("incidents WHERE rule='expiry' AND phase='resolved'", 1)
-	if e = prune(tx, now+200*86400); e != nil {
+	if e = db.prune(tx, now+200*86400); e != nil {
 		t.Fatal(e)
 	}
 	count("aggregates", 2)
@@ -156,13 +156,13 @@ func TestPolicyAndSuppression(t *testing.T) {
 	if err := sampleHistory(tx, o, input{Operation: "day", Revision: 8760, Target: "proxy"}, now+200*86400); err != nil || len(o.History) != 1 || o.History[0].CPU == nil || *o.History[0].CPU != 60 {
 		t.Fatal("daily retention", err)
 	}
-	if e = prune(tx, now+366*86400); e != nil {
+	if e = db.prune(tx, now+366*86400); e != nil {
 		t.Fatal(e)
 	}
 	count("aggregates", 0)
 	count("incidents", 0)
 	exec("WITH RECURSIVE seq(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM seq WHERE i<10008) INSERT INTO samples SELECT 'a','web',?+i,?+i,'{}' FROM seq", now, now)
-	if e := prune(tx, now+11000); e != nil {
+	if e := db.prune(tx, now+11000); e != nil {
 		t.Fatal(e)
 	}
 	count("samples", 10000)

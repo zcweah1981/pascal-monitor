@@ -76,8 +76,15 @@ func getPolicy(tx *sql.Tx, space string) (policy, error) {
 
 type usage struct{ Raw, Minutes, Hours, Days, Probes, Events int64 }
 
-// Count the same five collections for the console and the retention job.
-func sampleUsage(tx *sql.Tx, space string) (*usage, error) {
+// The console and the retention job must agree on the same five collections.
+func (db *Store) sampleUsage(tx *sql.Tx, space string) (*usage, error) {
+	if !db.postgres {
+		return sqliteUsage(tx, space)
+	}
+	return countSamples(tx, space)
+}
+
+func countSamples(tx *sql.Tx, space string) (*usage, error) {
 	u := new(usage)
 	e := tx.QueryRow(`SELECT
  (SELECT count(*) FROM samples WHERE space=?),
@@ -131,7 +138,7 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 		return e
 	}
 	o.Policy = &p
-	o.Usage, e = sampleUsage(tx, o.Space)
+	o.Usage, e = db.sampleUsage(tx, o.Space)
 	if e != nil {
 		return e
 	}

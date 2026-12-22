@@ -166,13 +166,13 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 	}, bucket, o.Space, in.Target, now-in.Revision*3600)
 }
 
-func prune(tx *sql.Tx, now int64) error {
+func (db *Store) prune(tx *sql.Tx, now int64) error {
 	spaces, e := expireMetadata(tx, now)
 	if e != nil {
 		return e
 	}
 	for _, space := range spaces {
-		if _, e = trimHistory(tx, space, now); e != nil {
+		if _, e = db.trimHistory(tx, space, now); e != nil {
 			return e
 		}
 	}
@@ -247,7 +247,7 @@ func expireSamples(tx *sql.Tx, space string, p policy, now int64) (bool, error) 
 
 // Count and delete against one snapshot. OFFSET would visit up to MaxRows
 // full records even when only a few old rows needed to be removed.
-func trimHistory(tx *sql.Tx, space string, now int64) (bool, error) {
+func (db *Store) trimHistory(tx *sql.Tx, space string, now int64) (bool, error) {
 	p, e := getPolicy(tx, space)
 	if e != nil {
 		return false, e
@@ -257,7 +257,7 @@ func trimHistory(tx *sql.Tx, space string, now int64) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	u, e := sampleUsage(tx, space)
+	u, e := db.sampleUsage(tx, space)
 	if e != nil {
 		return false, e
 	}

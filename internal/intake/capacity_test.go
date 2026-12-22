@@ -95,7 +95,7 @@ func TestCapacityPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("INSERT INTO policies SELECT id,? FROM spaces", cfg)
-	if err := prune(tx, 1797775800+200*60); err != nil {
+	if err := db.prune(tx, 1797775800+200*60); err != nil {
 		t.Fatal(err)
 	}
 	for table, step := range map[string]int{"samples": 30, "aggregates": 60, "probe_samples": 60} {
@@ -236,8 +236,8 @@ func TestCapacityReplayEvidence(t *testing.T) {
 		{366, 0, 0, 0, 0, 0},
 	} {
 		now := start + 300 + test.age*86400
-		must(prune(tx, now))
-		u, err := sampleUsage(tx, space)
+		must(db.prune(tx, now))
+		u, err := countSamples(tx, space)
 		must(err)
 		must(tx.QueryRow("SELECT count(*) FROM incidents WHERE space=?", space).Scan(&u.Events))
 		if *u != (usage{Raw: test.raw, Minutes: test.minutes, Hours: test.hours, Days: test.days, Events: test.events}) {
@@ -386,6 +386,78 @@ func TestCapacitySignal(t *testing.T) {
 	}
 }
 
+func TestSQLiteHistoryAccounting(t *testing.T) {
+	db, _ := capacityFixture(t)
+	if db.postgres {
+		t.Skip("SQLite connection-local accounting")
+	}
+	const space = "space12345678901234567890"
+	const key = "dev/compose/monitor/service/1"
+	check := func(want usage) {
+		t.Helper()
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		view := &overview{Space: space}
+		if err = db.policyAction(tx, view, "policy", input{}, 1000); err != nil || view.Usage == nil || *view.Usage != want {
+			t.Fatal("policy counters", view.Usage, want, err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first sweep must include records that predate the monitor.
+	if _, err := db.Exec("INSERT INTO samples VALUES(?,?,100,100,'{}')", space, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.checkOffline(500); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := 0; i < 2; i++ {
+		if _, err = tx.Exec("INSERT INTO samples VALUES(?,?,101,101,'{}') ON CONFLICT DO NOTHING", space, key); err != nil {
+			t.Fatal(err)
+		}
+		for _, period := range []int{60, 3600, 86400} {
+			if _, err = tx.Exec("INSERT INTO aggregates VALUES(?,?,?,100,'{}') ON CONFLICT(space,resource,period,at) DO UPDATE SET payload=excluded.payload", space, key, period); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err = tx.Exec("INSERT INTO probe_samples VALUES(?,'remote',?,100,'{}')", space, key); err != nil {
+		t.Fatal(err)
+	}
+	// Check the incremental values before a policy read could recount.
+	var current usage
+	if err = tx.QueryRow("SELECT raw,probes,minutes,hours,days FROM temp.history_counts WHERE space=?", space).
+		Scan(&current.Raw, &current.Probes, &current.Minutes, &current.Hours, &current.Days); err != nil ||
+		current != (usage{Raw: 2, Probes: 1, Minutes: 1, Hours: 1, Days: 1}) {
+		t.Fatal("transaction counters", current, err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	check(usage{Raw: 1})
+	other, err := Open(db.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err = other.Exec("INSERT INTO samples VALUES(?,?,102,102,'{}')", space, key); err != nil {
+		t.Fatal(err)
+	}
+	check(usage{Raw: 2})
+	db.SetMaxIdleConns(0)
+	check(usage{Raw: 2})
+	scanCount(t, db, 0, "SELECT count(*) FROM main.sqlite_master WHERE name LIKE 'history_count%'")
+}
+
 func TestCapacityTiedCutoff(t *testing.T) {
 	db, _ := capacityFixture(t)
 	const space = "space12345678901234567890"
@@ -444,13 +516,16 @@ func TestCapacityTiedCutoff(t *testing.T) {
 	if _, err = tx.Exec("INSERT INTO policies VALUES(?,?)", other, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if err = prune(tx, 102+7*86400); err != nil {
+	if err = db.prune(tx, 102+7*86400); err != nil {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]int64{space: 10000, other: 1} {
-		u, err := sampleUsage(tx, id)
-		if err != nil || u.Minutes != want || (id == space && u.Hours != 100) {
+		u, err := countSamples(tx, id)
+		if err != nil || u.Raw != want || u.Probes != want || u.Minutes != want || (id == space && u.Hours != 100) {
 			t.Fatal("expiry crossed a time, space or period boundary", id, u, err)
+		}
+		if view, err := db.sampleUsage(tx, id); err != nil || *view != *u {
+			t.Fatal("post-expiry counters", id, view, u, err)
 		}
 	}
 }
@@ -661,6 +736,35 @@ func TestCapacityWindow(t *testing.T) {
 	}
 	t.Log("first report after activation", time.Since(started))
 	scanCount(t, restored, 100, "SELECT count(*) FROM samples WHERE received>=?", now)
+	if restored.postgres {
+		return
+	}
+	// Restore starts with a new connection. Time the initial count and the
+	// following five-minute sweep separately, then check the console's totals.
+	for _, at := range []int64{now, now + 300} {
+		started = time.Now()
+		if err = restored.checkOffline(at); err != nil {
+			t.Fatal(err)
+		}
+		t.Log("SQLite sweep at +", at-now, "seconds", time.Since(started))
+	}
+	tx, err = restored.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	view := overview{Space: o.Space}
+	started = time.Now()
+	if err = restored.policyAction(tx, &view, "policy", input{}, now+300); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("SQLite policy", time.Since(started))
+	started = time.Now()
+	exact, err := countSamples(tx, o.Space)
+	if err != nil || view.Usage == nil || *view.Usage != *exact {
+		t.Fatal("restored console counts", view.Usage, exact, err)
+	}
+	t.Log("SQLite full count", time.Since(started), *exact)
 }
 
 func backupDuringReport(t *testing.T, db *Store, dst string) {

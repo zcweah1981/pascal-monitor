@@ -136,7 +136,7 @@ func (db *Store) trimPostgresHistory(space string, now int64) error {
 		return e
 	}
 	defer tx.Rollback()
-	trimmed, e := trimHistory(tx, space, now)
+	trimmed, e := db.trimHistory(tx, space, now)
 	if e != nil || !trimmed {
 		return e
 	}

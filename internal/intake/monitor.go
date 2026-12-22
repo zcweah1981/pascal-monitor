@@ -397,7 +397,7 @@ func (db *Store) checkOffline(now int64) error {
 		if db.postgres {
 			deferred, e = expireMetadata(tx, now)
 		} else {
-			e = prune(tx, now)
+			e = db.prune(tx, now)
 		}
 		if e != nil {
 			return e
