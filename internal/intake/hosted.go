@@ -81,6 +81,7 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
 	p := db.hostingClient.Open(ctx, *in.Access)
+	p.DatabaseProfiles(db.dir, o.Space)
 	list, e := p.List()
 	v := &hostedPreview{}
 	if op == "hosted-list" {
@@ -174,7 +175,9 @@ func (db *Store) pollHosted(ctx context.Context) {
 		}
 		if e == nil {
 			child, cancel := context.WithTimeout(ctx, 14*time.Second)
-			snap, err := db.hostingClient.Open(child, a).Snapshot(previous.Choice)
+			client := db.hostingClient.Open(child, a)
+			client.DatabaseProfiles(db.dir, space)
+			snap, err := client.Snapshot(previous.Choice)
 			cancel()
 			e = err
 			if e == nil {

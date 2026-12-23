@@ -22,15 +22,18 @@ type Snapshot struct {
 	Choice
 	Deployment, State, Created string
 	Domains                    []string
+	Health                     *Health `json:",omitempty"`
 }
 type Client struct{ Transport http.RoundTripper }
 type api struct {
+	profiles map[string]profile
 	Access
 	client *http.Client
 	ctx    context.Context
 }
 
 // Project and account IDs are path segments, never URLs.
+var projectRef = regexp.MustCompile("^[a-z]{20}$")
 var id = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 var token = regexp.MustCompile("^[!-~]{8,}$")
 var Denied = errors.New("denied")
@@ -39,10 +42,16 @@ var Missing = errors.New("missing")
 var Unavailable = errors.New("unavailable")
 
 func (a Access) Valid() bool {
-	return slices.Contains([]string{"vercel", "railway", "pages", "workers", "dns"}, a.Provider) && len(a.Token) <= 2048 && token.MatchString(a.Token) && (id.MatchString(a.Scope) || (a.Provider == "vercel" || a.Provider == "railway") && a.Scope == "")
+	if a.Provider == "supabase_public" {
+		return projectRef.MatchString(a.Scope) && len(a.Token) <= 256 && strings.HasPrefix(a.Token, "sb_publishable_") && token.MatchString(a.Token)
+	}
+	if a.Provider == "database" {
+		return a.Scope == "" && a.Token == ""
+	}
+	return slices.Contains([]string{"vercel", "railway", "pages", "workers", "dns", "supabase"}, a.Provider) && len(a.Token) <= 2048 && token.MatchString(a.Token) && (id.MatchString(a.Scope) || (a.Provider == "vercel" || a.Provider == "railway" || a.Provider == "supabase") && a.Scope == "")
 }
 func (c Client) Open(ctx context.Context, a Access) *api {
-	return &api{a, &http.Client{Transport: c.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, ctx}
+	return &api{nil, a, &http.Client{Transport: c.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, ctx}
 }
 func (p *api) read(path string, query any, out any) error {
 	if !p.Valid() {
@@ -51,6 +60,8 @@ func (p *api) read(path string, query any, out any) error {
 	method, base := "GET", "https://api.cloudflare.com/client/v4"
 	var body io.Reader
 	switch p.Provider {
+	case "supabase":
+		base = "https://api.supabase.com"
 	case "vercel":
 		base = "https://api.vercel.com"
 		if p.Scope != "" {
@@ -92,7 +103,7 @@ func (p *api) read(path string, query any, out any) error {
 	if e != nil || len(b) > 4<<20 {
 		return Unavailable
 	}
-	if p.Provider != "vercel" {
+	if p.Provider != "vercel" && p.Provider != "supabase" {
 		var envelope struct {
 			Success      bool
 			Errors       []struct{ Extensions struct{ Code string } }
@@ -133,6 +144,26 @@ func (p *api) List() ([]Choice, error) {
 		}
 	}
 	switch p.Provider {
+	case "supabase_public":
+		if !p.Valid() {
+			return nil, Denied
+		}
+		add(p.Scope, p.Scope+".supabase.co", "public", "公开 API")
+	case "database":
+		for key, r := range p.profiles {
+			add(key, r.Name, r.Engine, r.Engine)
+		}
+		slices.SortFunc(list, func(a, b Choice) int { return strings.Compare(a.ID, b.ID) })
+	case "supabase":
+		var rows []struct{ Ref, Name string }
+		if e := p.read("/v1/projects", nil, &rows); e != nil {
+			return nil, e
+		}
+		for _, r := range rows {
+			if projectRef.MatchString(r.Ref) && (p.Scope == "" || p.Scope == r.Ref) {
+				add(r.Ref, r.Name, "services", "平台健康")
+			}
+		}
 	case "vercel", "pages":
 		var rows []struct{ ID, Name string }
 		if p.Provider == "vercel" {
@@ -215,6 +246,78 @@ func (p *api) Snapshot(c Choice) (Snapshot, error) {
 		return s, Missing
 	}
 	switch p.Provider {
+	case "supabase_public":
+		if !p.Valid() || p.Scope != c.ID {
+			return s, Denied
+		}
+		status := func(method, path string) int {
+			req, e := http.NewRequestWithContext(p.ctx, method, "https://"+p.Scope+".supabase.co"+path, nil)
+			if e != nil {
+				return 0
+			}
+			req.Header.Set("apikey", p.Token)
+			req.Header.Set("User-Agent", "PascalMonitor/1")
+			resp, e := p.client.Do(req)
+			if e != nil {
+				return 0
+			}
+			resp.Body.Close()
+			return resp.StatusCode
+		}
+		h := &Health{AuthCode: status("GET", "/auth/v1/health"), RestCode: status("HEAD", "/rest/v1/")}
+		s.Health = h
+		s.State = "HEALTHY"
+		if h.AuthCode != 200 || h.RestCode != 200 {
+			s.State = "DEGRADED"
+		}
+		if h.AuthCode == 200 && (h.RestCode == 401 || h.RestCode == 403) {
+			s.State = "RESTRICTED"
+		}
+		if h.AuthCode == 0 && h.RestCode == 0 {
+			return s, Unavailable
+		}
+		if (h.AuthCode == 401 || h.AuthCode == 403) && (h.RestCode == 401 || h.RestCode == 403) {
+			return s, Denied
+		}
+		return s, nil
+	case "database":
+		r, ok := p.profiles[c.ID]
+		if !ok || r.Engine != c.Env {
+			return s, Missing
+		}
+		h := r.check(p.ctx)
+		s.Health = &h
+		s.State = "DEGRADED"
+		if h.Query == "OK" {
+			s.State = "HEALTHY"
+		}
+		return s, nil
+	case "supabase":
+		if !projectRef.MatchString(c.ID) || p.Scope != "" && c.ID != p.Scope {
+			return s, Missing
+		}
+		var services []struct{ Name, Status string }
+		if e := p.read("/v1/projects/"+c.ID+"/health?services=rest,db&timeout_ms=3000", nil, &services); e != nil {
+			return s, e
+		}
+		h := &Health{}
+		for _, v := range services {
+			if !slices.Contains([]string{"ACTIVE_HEALTHY", "COMING_UP", "UNHEALTHY"}, v.Status) {
+				continue
+			}
+			if v.Name == "rest" {
+				h.API = v.Status
+			} else if v.Name == "db" {
+				h.Database = v.Status
+			}
+		}
+		s.Health = h
+		if h.API == "UNHEALTHY" || h.Database == "UNHEALTHY" {
+			s.State = "DEGRADED"
+		} else if h.API == "ACTIVE_HEALTHY" && h.Database == "ACTIVE_HEALTHY" {
+			s.State = "HEALTHY"
+		}
+		return s, nil
 	case "vercel":
 		var r struct {
 			Deployments []struct {

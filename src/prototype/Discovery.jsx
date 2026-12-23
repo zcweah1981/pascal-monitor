@@ -50,12 +50,20 @@ function HostedDemo({ projects }) {
       return {}
     }
     const provider = args.access.Provider
-    const envs = provider === 'dns' ? ['dns'] : provider === 'workers' ? ['production'] : ['production','preview']
-    const Choices = envs.map(Env => ({ID: 'pine', Name: provider === 'dns' ? 'pine.example' : 'pine-web', Env, Label: Env === 'dns' ? 'DNS 记录' : Env === 'production' ? '生产' : '预览'}))
+    const envs = provider === 'supabase_public' ? ['public'] : provider === 'supabase' ? ['services'] : provider === 'database' ? ['postgres','mysql','redis'] : provider === 'dns' ? ['dns'] : provider === 'workers' ? ['production'] : ['production','preview']
+    const Choices = envs.map(Env => ({ID: 'pine', Name: provider === 'dns' ? 'pine.example' : 'pine-web', Env, Label: ['postgres','mysql','redis','services','public'].includes(Env) ? Env : Env === 'dns' ? 'DNS 记录' : Env === 'production' ? '生产' : '预览'}))
     if (op === 'hosted-list') return { Hosted: { Choices } }
     const preview = args.operation === 'preview'
     const Snapshot = { ...Choices.find(c => c.Env === args.operation), State: provider === 'dns' ? 'DNS' : preview ? 'FAILED' : 'READY',
       Deployment: provider === 'dns' ? '' : 'demo-42', Created: new Date(Date.now() - 300000).toISOString(), Domains: [preview ? 'preview.pine.example' : 'pine.example'] }
+    if (provider === 'supabase_public') {
+      Snapshot.Health = {AuthCode:200,RestCode:401}
+      Snapshot.State = 'RESTRICTED'
+    }
+    if (provider === 'database' || provider === 'supabase') {
+      Snapshot.Health = provider === 'supabase' ? { API:'ACTIVE_HEALTHY', Database:'UNHEALTHY' } : { Connection:'OK', Query:'OK', ConnectMS:23, QueryMS:4, Clients:6 }
+      Snapshot.State = provider === 'supabase' ? 'DEGRADED' : 'HEALTHY'
+    }
     if (op === 'hosted-preview') return { Hosted: { Snapshot } }
     const ID = provider + args.operation
     if (apps.some(a => a.ID === ID)) throw {status:409}
