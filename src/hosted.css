@@ -1,0 +1,24 @@
+.hosted, .hosted fieldset, .hostedBody, .hosted label {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.hosted { padding: 16px 0; border-block: 1px solid var(--line); }
+.hosted fieldset, .hostedBody {
+  background: var(--soft);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 0;
+}
+.hosted fieldset { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.hosted fieldset > :not(label), .hosted fieldset > label:first-of-type { grid-column: 1 / -1; }
+.hosted label { gap: 6px; }
+.hosted input, .hosted select { min-width: 0; width: 100%; }
+.hosted summary { cursor: pointer; padding-block: 8px; }
+.hosted .between, .hosted .row { flex-wrap: wrap; gap: 8px; }
+.hosted small { display: block; color: var(--sub); }
+.hosted svg { vertical-align: middle; }
+.hosted a { color: var(--accent); }
+.hosted p { margin: 0; }

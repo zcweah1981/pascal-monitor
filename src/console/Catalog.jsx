@@ -1,3 +1,4 @@
+import { Hosted } from '../Hosted'
 import { Entry } from './Entry.jsx'
 import { Lifecycle } from './Lifecycle.jsx'
 import { Asset, WebsiteRule } from './Asset.jsx'
@@ -324,7 +325,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
       lock(false)
     }
   }
-  if (!resources.length && !inactive.length)
+  if (!resources.length && !inactive.length && !(page === 'projects' && projects.length))
     return (
       <div className="empty">
         <h3>还没有确认入库的资源</h3>
@@ -445,6 +446,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
           )}
         </div>
       )}
+      {project && view === '概览' && <Hosted {...{ catalog, data, project, go }} />}
       {project && (
         <Workbench
           key={id}
@@ -564,7 +566,7 @@ export function CatalogPage(props) {
     if (scan && data.Role === 'viewer') start(null)
     if ((page === 'discovery' && scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
-    request('catalog', { space: data.Space, operation: page === 'discovery' ? 'baseline' : '' })
+    request('catalog', { space: data.Space })
       .then((r) => {
         if (!canceled) {
           set(r.Catalog)

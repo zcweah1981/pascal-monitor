@@ -544,7 +544,7 @@ func TestRescanMigrationAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restored.Close()
-	scanCount(t, restored, 13, "PRAGMA user_version")
+	scanCount(t, restored, 14, "PRAGMA user_version")
 	scanCount(t, restored, 1, "SELECT count(*) FROM imports WHERE id='done' AND confirmed=4 AND applied IS NULL")
 	scanCount(t, restored, 1, "SELECT count(*) FROM scan_requests WHERE host='west' AND awaiting=1")
 	scanCount(t, restored, 0, "SELECT count(*) FROM pragma_foreign_key_check")

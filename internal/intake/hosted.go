@@ -1,0 +1,192 @@
+package intake
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"github.com/zcweah1981/pascal-monitor/internal/hosting"
+	"time"
+)
+
+const hostedSchema = `CREATE TABLE hosted_apps(
+ space TEXT NOT NULL, id TEXT NOT NULL, project TEXT NOT NULL, provider TEXT NOT NULL,
+ identity TEXT NOT NULL, sealed BYTEA NOT NULL, snapshot BYTEA NOT NULL,
+ checked BIGINT NOT NULL, attempted BIGINT NOT NULL, issue TEXT NOT NULL,
+ PRIMARY KEY(space,id),UNIQUE(space,identity),
+ FOREIGN KEY(space,project) REFERENCES projects(space,id));`
+
+type hostedAccess = hosting.Access
+type hostedApp struct {
+	ID, Project, Provider, Issue string
+	Checked, Attempted           int64
+	Snapshot                     hosting.Snapshot
+}
+type hostedPreview struct {
+	Choices  []hosting.Choice
+	Snapshot *hosting.Snapshot
+	Issue    string
+}
+
+func readHosted(tx *sql.Tx, space string, c *catalog, now int64) error {
+	return scanRows(tx, "SELECT id,project,provider,snapshot,checked,attempted,issue FROM hosted_apps WHERE space=? ORDER BY provider,id", func(row *sql.Rows) error {
+		var app hostedApp
+		var raw []byte
+		if e := row.Scan(&app.ID, &app.Project, &app.Provider, &raw, &app.Checked, &app.Attempted, &app.Issue); e != nil {
+			return e
+		}
+		if e := json.Unmarshal(raw, &app.Snapshot); e != nil {
+			return e
+		}
+		if app.Issue == "" && now-app.Checked > 600 {
+			app.Issue = "stale"
+		}
+		c.Hosted = append(c.Hosted, app)
+		return nil
+	}, space)
+}
+func hostedAAD(space, id string) []byte { return []byte("hosted\x00" + space + "\x00" + id) }
+func (db *Store) openAccess(space, id string, sealed []byte) (hosting.Access, error) {
+	var a hosting.Access
+	box, e := db.box()
+	if e != nil {
+		return a, e
+	}
+	b, e := box.Open(nil, nil, sealed, hostedAAD(space, id))
+	if e != nil || json.Unmarshal(b, &a) != nil || !a.Valid() {
+		return a, invalid
+	}
+	return a, nil
+}
+func hostedIssue(e error) string {
+	switch e {
+	case nil:
+		return ""
+	case hosting.Denied:
+		return "denied"
+	case hosting.Limited:
+		return "limited"
+	case hosting.Missing:
+		return "missing"
+	default:
+		return "unavailable"
+	}
+}
+
+// No database lock is held while contacting providers. Recheck session and role before returning data.
+func (db *Store) connectHosted(o *overview, op, session string, in input) error {
+	if in.Access == nil || !in.Access.Valid() {
+		return badBody
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+	defer cancel()
+	p := db.hostingClient.Open(ctx, *in.Access)
+	list, e := p.List()
+	v := &hostedPreview{}
+	if op == "hosted-list" {
+		v.Choices = list
+	} else if e == nil {
+		for _, c := range list {
+			if c.ID == in.Target && c.Env == in.Operation {
+				var snap hosting.Snapshot
+				snap, e = p.Snapshot(c)
+				if e == nil {
+					v.Snapshot = &snap
+				}
+				break
+			}
+		}
+		if v.Snapshot == nil && e == nil {
+			e = hosting.Missing
+		}
+	}
+	v.Issue = hostedIssue(e)
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	now := db.now().Unix()
+	var gen int64
+	if e = tx.QueryRow(`SELECT generation FROM spaces WHERE id=? AND EXISTS(SELECT 1 FROM sessions s JOIN members m ON m.name=s.name WHERE m.space=? AND m.role IN ('owner','admin') AND s.id=? AND s.expires>? AND s.name=?)`, o.Space, o.Space, digest(session), now, o.User).Scan(&gen); e != nil {
+		return e
+	}
+	o.Hosted = v
+	if op != "hosted-bind" || v.Issue != "" {
+		return nil
+	}
+	if gen != in.Generation {
+		return conflict
+	}
+	a := in.Access
+	id := secret()[:24]
+	identity := hex.EncodeToString(digest(a.Provider + "\x00" + v.Snapshot.Project + "\x00" + in.Target + "\x00" + in.Operation))
+	box, e := db.box()
+	if e != nil {
+		return e
+	}
+	b, _ := json.Marshal(a)
+	sealed := box.Seal(nil, nil, b, hostedAAD(o.Space, id))
+	raw, _ := json.Marshal(v.Snapshot)
+	r, e := tx.Exec(`INSERT INTO hosted_apps SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM projects WHERE space=? AND id=?) AND (SELECT count(*) FROM hosted_apps WHERE space=?)<50 ON CONFLICT DO NOTHING`, o.Space, id, in.Name, a.Provider, identity, sealed, raw, now, now, "", o.Space, in.Name, o.Space)
+	if e != nil {
+		return e
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return conflict
+	}
+	if e = o.changed(tx, op, a.Provider+" "+id, now); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+func revokeHosted(tx *sql.Tx, o overview, in input, now int64) error {
+	r, e := tx.Exec("DELETE FROM hosted_apps WHERE space=? AND id=? AND project=?", o.Space, in.Target, in.Name)
+	if e != nil {
+		return e
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return conflict
+	}
+	if e = o.changed(tx, "hosted-revoke", in.Target, now); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+func (db *Store) pollHosted(ctx context.Context) {
+	for range 5 {
+		if ctx.Err() != nil {
+			return
+		}
+		var space, id string
+		var raw, sealed []byte
+		now := db.now().Unix()
+		e := db.QueryRow("SELECT space,id,sealed,snapshot FROM hosted_apps WHERE attempted<=? AND issue NOT IN ('denied','missing') ORDER BY attempted,id LIMIT 1", now-300).Scan(&space, &id, &sealed, &raw)
+		if e != nil {
+			return
+		}
+		a, e := db.openAccess(space, id, sealed)
+		var previous hosting.Snapshot
+		if e == nil {
+			e = json.Unmarshal(raw, &previous)
+		}
+		if e == nil {
+			child, cancel := context.WithTimeout(ctx, 14*time.Second)
+			snap, err := db.hostingClient.Open(child, a).Snapshot(previous.Choice)
+			cancel()
+			e = err
+			if e == nil {
+				raw, _ = json.Marshal(snap)
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		issue := hostedIssue(e)
+		if _, err := db.Exec("UPDATE hosted_apps SET attempted=?,issue=?,snapshot=?,checked=CASE WHEN ?='' THEN ? ELSE checked END WHERE space=? AND id=?", now, issue, raw, issue, now, space, id); err != nil {
+			return
+		}
+	}
+}

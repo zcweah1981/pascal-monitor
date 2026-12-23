@@ -60,6 +60,7 @@ type resource struct {
 	Checks   []check `json:"checks"`
 }
 type catalog struct {
+	Hosted     []hostedApp      `json:"hosted,omitempty"`
 	Inactive   []*resource      `json:"inactive,omitempty"`
 	Probes     []observer       `json:"probes,omitempty"`
 	Events     []incident       `json:"events"`
@@ -530,6 +531,9 @@ func editProject(tx *sql.Tx, space, op, id, title string) error {
 	}
 	if target == "" {
 		return conflict
+	}
+	if _, err = tx.Exec("UPDATE hosted_apps SET project=? WHERE space=? AND project=?", target, space, id); err != nil {
+		return err
 	}
 	if _, err = tx.Exec(`INSERT INTO project_resources SELECT space,?,resource FROM project_resources WHERE space=? AND project=? ON CONFLICT DO NOTHING`, target, space, id); err != nil {
 		return err

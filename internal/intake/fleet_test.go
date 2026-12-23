@@ -114,7 +114,7 @@ INSERT INTO probe_samples VALUES('a','sample','app',2,'{"State":"ok","At":2}');`
 	if e = readStatus(tx, "a", c, 2); e != nil || len(c.Probes) != 1 || len(c.Resources[0].Vantages) != 1 || c.Resources[0].Vantages[0].Latest.State != "ok" {
 		t.Fatal("lost external readings", e)
 	}
-	if e = tx.QueryRow("SELECT user_version,(SELECT count(*) FROM host_profiles WHERE group_name='west') FROM pragma_user_version").Scan(&v, &n); e != nil || v != 13 || n != 1 {
+	if e = tx.QueryRow("SELECT user_version,(SELECT count(*) FROM host_profiles WHERE group_name='west') FROM pragma_user_version").Scan(&v, &n); e != nil || v != 14 || n != 1 {
 		t.Fatal("restored schema or labels", v, n, e)
 	}
 }

@@ -106,7 +106,15 @@ func verifyCopy(dir string) error {
 			return invalid
 		}
 	}
-	return nil
+	return scanRows(tx, "SELECT space,id,sealed FROM hosted_apps", func(row *sql.Rows) error {
+		var space, id string
+		var sealed []byte
+		if err := row.Scan(&space, &id, &sealed); err != nil {
+			return err
+		}
+		_, err := db.openAccess(space, id, sealed)
+		return err
+	})
 }
 
 func (db *Store) Backup(ctx context.Context, dst string) error {

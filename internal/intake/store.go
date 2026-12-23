@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+	"github.com/zcweah1981/pascal-monitor/internal/hosting"
 	_ "modernc.org/sqlite"
 )
 
 type Store struct {
+	hostingClient hosting.Client
 	*sql.DB
 	dir                    string
 	postgres               bool
@@ -195,7 +197,12 @@ func migrate(db *sql.DB) (err error) {
 		if _, err = tx.Exec(assertionSchema + "PRAGMA user_version=13;"); err != nil {
 			return err
 		}
+		fallthrough
 	case 13:
+		if _, err = tx.Exec(hostedSchema + "PRAGMA user_version=14;"); err != nil {
+			return err
+		}
+	case 14:
 	default:
 		return invalid
 	}

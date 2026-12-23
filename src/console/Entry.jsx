@@ -1,3 +1,4 @@
+import { Hosted } from '../Hosted'
 import React, { useState } from 'react'
 import { Globe, HardDrives } from '@phosphor-icons/react'
 import { kinds } from './discovery.js'
@@ -67,6 +68,8 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
           <button className="primary" onClick={() => open(current ? 'web' : 'before-web')}>接入网址</button>
         </section>
       </div>
+      <Hosted {...{ catalog, data, request, reload, go }}
+        attach={(id,domain) => { choose(id); change('https://' + domain); open('web') }} />
       {mode && (
         <Modal close={e => {
           e.preventDefault()

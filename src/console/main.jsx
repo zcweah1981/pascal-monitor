@@ -66,6 +66,8 @@ const actions = {
   'project-create': '创建项目',
   'web-confirm': '接入网址',
   protocol: '修改网站协议',
+  'hosted-bind': '关联托管应用',
+  'hosted-revoke': '断开托管应用',
   assertion: '修改网站断言',
   'scope-policy': '调整分级监控策略',
   'save-policy': '保存监控策略',

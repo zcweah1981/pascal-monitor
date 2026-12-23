@@ -30,6 +30,7 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Hosted                  *hostedPreview    `json:",omitempty"`
 	Impact                  *impact           `json:",omitempty"`
 	Asset                   *assetView        `json:",omitempty"`
 	Pairs                   []hostPair        `json:",omitempty"`
@@ -183,6 +184,17 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		err = o.read(tx, now)
 		return o, err
 	}
+	if op == "hosted-list" || op == "hosted-preview" || op == "hosted-bind" || op == "hosted-revoke" {
+		if in.Space == "" || o.Role == "viewer" {
+			return o, invalid
+		}
+		if op == "hosted-revoke" {
+			return o, revokeHosted(tx, o, in, now)
+		}
+		tx.Rollback()
+		err = db.connectHosted(&o, op, session, in)
+		return o, err
+	}
 	if op == "discovery" {
 		if in.Space == "" || !discovery.ValidIdentifier(in.Host) || in.Revision < 0 {
 			return o, badBody
@@ -213,6 +225,9 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
+		if err == nil {
+			err = readHosted(tx, o.Space, o.Catalog, now)
+		}
 		if err == nil && o.Role == "viewer" {
 			for _, r := range o.Catalog.Inactive {
 				r.Lifecycle.Actor = ""

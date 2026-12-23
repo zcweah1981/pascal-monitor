@@ -1,3 +1,4 @@
+import { Hosted } from '../Hosted'
 import React, { useState, useEffect } from 'react'
 import {
   HardDrives,
@@ -41,6 +42,32 @@ function Chip({ r }) {
     </span>
   )
 }
+function HostedDemo({ projects }) {
+  const [apps, update] = useState([])
+  async function request(op, args) {
+    if (op === 'hosted-revoke') {
+      update(apps.filter(a => a.ID !== args.target))
+      return {}
+    }
+    const provider = args.access.Provider
+    const envs = provider === 'dns' ? ['dns'] : provider === 'workers' ? ['production'] : ['production','preview']
+    const Choices = envs.map(Env => ({ID: 'pine', Name: provider === 'dns' ? 'pine.example' : 'pine-web', Env, Label: Env === 'dns' ? 'DNS 记录' : Env === 'production' ? '生产' : '预览'}))
+    if (op === 'hosted-list') return { Hosted: { Choices } }
+    const preview = args.operation === 'preview'
+    const Snapshot = { ...Choices.find(c => c.Env === args.operation), State: provider === 'dns' ? 'DNS' : preview ? 'FAILED' : 'READY',
+      Deployment: provider === 'dns' ? '' : 'demo-42', Created: new Date(Date.now() - 300000).toISOString(), Domains: [preview ? 'preview.pine.example' : 'pine.example'] }
+    if (op === 'hosted-preview') return { Hosted: { Snapshot } }
+    const ID = provider + args.operation
+    if (apps.some(a => a.ID === ID)) throw {status:409}
+    update([...apps, { ID, Provider: provider, Project: args.name, Snapshot, Checked: Date.now()/1000 }])
+    return {}
+  }
+  return <Hosted demo data={{Role:'owner'}} catalog={{ projects: projects.map(p => ({id:p.id,title:p.name})), resources: ['pine.example', 'preview.pine.example'].map(name => ({
+      key:name, name, kind:'site', projects:projects.map(p => p.name), latest:{Text:'HTTP 200 · 86 ms'}
+    })), hosted:apps }}
+    request={request} reload={() => {}} />
+}
+
 export function Setup({ rows, denied, commit, show, views, go, role, projects, open, allowExtra }) {
   const [step, set] = useState(0),
     [mode, switchMode] = useState(0),
@@ -112,6 +139,7 @@ export function Setup({ rows, denied, commit, show, views, go, role, projects, o
         <h1>{['安装与集成', '发现资源', '确认归类', '初始化预览', '已完成初始化'][step]}</h1>
         <span className="demoLabel">模拟环境 · 不连接真实主机</span>
       </div>
+      {step === 0 && <HostedDemo projects={projects} />}
       {band}
       {step === 0 && (
         <>

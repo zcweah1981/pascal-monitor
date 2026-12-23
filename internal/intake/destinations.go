@@ -27,7 +27,7 @@ func (db *Store) loadKey(dir string) error {
 	st, e := os.Lstat(path)
 	if os.IsNotExist(e) {
 		var n int
-		if db.QueryRow("SELECT count(*) FROM destinations").Scan(&n) != nil || n != 0 {
+		if db.QueryRow("SELECT (SELECT count(*) FROM destinations)+(SELECT count(*) FROM hosted_apps)").Scan(&n) != nil || n != 0 {
 			return invalid
 		}
 		key := make([]byte, 32)
