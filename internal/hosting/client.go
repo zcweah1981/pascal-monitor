@@ -297,7 +297,7 @@ func (p *api) Snapshot(c Choice) (Snapshot, error) {
 			return s, Missing
 		}
 		var services []struct{ Name, Status string }
-		if e := p.read("/v1/projects/"+c.ID+"/health?services=rest,db&timeout_ms=3000", nil, &services); e != nil {
+		if e := p.read("/v1/projects/"+c.ID+"/health?services=rest&services=db", nil, &services); e != nil {
 			return s, e
 		}
 		h := &Health{}

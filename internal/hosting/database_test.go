@@ -23,7 +23,7 @@ func TestSupabaseIndependent(t *testing.T) {
 		case "/v1/projects":
 			body = `[{"ref":"abcdefghijklmnopqrst","name":"demo","database":{"host":"private"}},{"ref":"bcdefghijklmnopqrstu","name":"other"}]`
 		case "/v1/projects/" + ref + "/health":
-			if r.URL.Query().Get("services") != "rest,db" {
+			if strings.Join(r.URL.Query()["services"], ",") != "rest,db" {
 				t.Fatal("service selection")
 			}
 			body = `[{"name":"rest","status":"ACTIVE_HEALTHY"},{"name":"db","status":"UNHEALTHY","error":"private"}]`
