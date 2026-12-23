@@ -4,14 +4,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"strconv"
 )
 
 // Each bucket keeps the last observed state and counters, plus sums/counts
 // of valid gauges. Missing measurements never contribute a zero.
 type aggregate struct {
 	Last           point
-	Sum            [5]float64
-	Count          [5]int
+	Signals        *signals `json:",omitempty"`
+	Sum            [7]float64
+	Count          [7]int
 	Samples        int
 	Worst          string
 	SingleInstance bool `json:",omitempty"`
@@ -21,12 +23,16 @@ func (a *aggregate) add(p point) {
 	// Legacy multi-sample buckets have no proof of a single instance.
 	a.SingleInstance = p.Instance != "" && (a.Samples == 0 ||
 		(a.Samples == 1 || a.SingleInstance) && a.Last.Instance == p.Instance)
+	if a.Signals == nil {
+		a.Signals = &signals{Partial: a.Samples > 0}
+	}
+	a.Signals.observe(p)
 	a.Last = p
 	a.Samples++
 	if a.Worst == "" || p.State == "bad" || p.State == "warn" && a.Worst != "bad" || a.Worst == "ok" {
 		a.Worst = p.State
 	}
-	for i, v := range []*float64{p.CPU, p.Memory, p.Disk} {
+	for i, v := range []*float64{p.CPU, p.Memory, p.Disk, nil, nil, p.RXRate, p.TXRate} {
 		if v != nil {
 			a.Sum[i] += *v
 			a.Count[i]++
@@ -43,11 +49,12 @@ func (a *aggregate) add(p point) {
 }
 func (a aggregate) point() point {
 	p := a.Last
+	p.Signals = a.Signals
 	if p.Instance != "" && a.Samples > 1 && !a.SingleInstance {
-		p.Instance, p.Counter, p.Restarts, p.ServiceOnly = "", nil, nil, true
+		p.Instance, p.Counter, p.Restarts, p.RestartDelta, p.ServiceOnly = "", nil, nil, nil, true
 	}
-	for i, d := range []**float64{&p.CPU, &p.Memory, &p.Disk} {
-		if a.Count[i] > 0 {
+	for i, d := range []**float64{&p.CPU, &p.Memory, &p.Disk, nil, nil, &p.RXRate, &p.TXRate} {
+		if d != nil && a.Count[i] > 0 {
 			v := a.Sum[i] / float64(a.Count[i])
 			*d = &v
 		}
@@ -119,51 +126,58 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 	if period == 86400 && in.Revision < 24 {
 		return badBody
 	}
-	table := "samples"
-	if period != 0 {
-		table = "aggregates"
-	}
-	filter := ""
-	if period == 60 {
-		filter = " AND period=60"
-	} else if period == 3600 {
-		filter = " AND period=3600"
-	}
-	bucket := max(int64(1), in.Revision*3600/240)
-	if period == 86400 {
-		return scanRows(tx, `SELECT payload FROM aggregates WHERE space=? AND resource=? AND period=86400 AND at>=? ORDER BY at`, func(r *sql.Rows) error {
-			var raw []byte
-			var a aggregate
-			if e := r.Scan(&raw); e != nil {
-				return e
-			}
-			if e := json.Unmarshal(raw, &a); e != nil {
-				return e
-			}
-			o.History = append(o.History, a.point())
-			return nil
-		}, o.Space, in.Target, (now/86400-in.Revision/24+1)*86400)
-	}
-	return scanRows(tx, `SELECT payload FROM (SELECT payload,at,row_number() OVER(PARTITION BY at/? ORDER BY at DESC) n FROM `+table+` WHERE space=? AND resource=? AND at>=?`+filter+`) WHERE n=1 ORDER BY at`, func(r *sql.Rows) error {
-		var b []byte
-		var p point
-		if err := r.Scan(&b); err != nil {
-			return err
+	from, to := now-in.Revision*3600, now+20
+	if in.Cursor != 0 {
+		if in.Cursor < 1 || in.Cursor > now || period != 0 || in.Revision != 1 {
+			return badBody
 		}
+		from, to = in.Cursor-1800, min(now+20, in.Cursor+1800)
+	}
+	query := "SELECT at,payload FROM samples WHERE space=? AND resource=? AND at BETWEEN ? AND ?"
+	width := max(int64(1), in.Revision*3600/240)
+	if period != 0 {
+		query = "SELECT at,payload FROM aggregates WHERE space=? AND resource=? AND at BETWEEN ? AND ? AND period=" + strconv.Itoa(period)
+		if period == 86400 {
+			from = (now/86400 - in.Revision/24 + 1) * 86400
+			width = 86400
+		}
+	}
+	// Fold every row into a bounded set of display intervals. Keep the last
+	// point for existing clients, and carry extrema independently of its state.
+	var last int64
+	var evidence *signals
+	return scanRows(tx, query+" ORDER BY at", func(r *sql.Rows) error {
+		var at int64
+		var raw []byte
+		if e := r.Scan(&at, &raw); e != nil {
+			return e
+		}
+		var p point
 		if period == 0 {
-			if err := json.Unmarshal(b, &p); err != nil {
-				return err
+			if e := json.Unmarshal(raw, &p); e != nil {
+				return e
 			}
 		} else {
 			var a aggregate
-			if err := json.Unmarshal(b, &a); err != nil {
-				return err
+			if e := json.Unmarshal(raw, &a); e != nil {
+				return e
 			}
 			p = a.point()
 		}
-		o.History = append(o.History, p)
+		if evidence == nil || at/width != last {
+			last = at / width
+			evidence = &signals{}
+			o.History = append(o.History, point{})
+		}
+		if period == 0 {
+			evidence.observe(p)
+		} else {
+			evidence.merge(p.Signals)
+		}
+		p.Signals = evidence
+		o.History[len(o.History)-1] = p
 		return nil
-	}, bucket, o.Space, in.Target, now-in.Revision*3600)
+	}, o.Space, in.Target, from, to)
 }
 
 func (db *Store) prune(tx *sql.Tx, now int64) error {

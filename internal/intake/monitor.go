@@ -31,7 +31,10 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
-	Seconds                          int64 `json:",omitempty"`
+	RXRate, TXRate                   *float64 `json:",omitempty"`
+	RestartDelta                     *uint64  `json:",omitempty"`
+	Signals                          *signals `json:",omitempty"`
+	Seconds                          int64    `json:",omitempty"`
 	At                               int64
 	State, Text                      string
 	CPU, Memory, Disk                *float64
@@ -192,11 +195,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if p.At <= prev.At || p.At-prev.At < seconds-min(3, seconds/4) {
 		return nil
 	}
-	gap := p.At - prev.At
-	if gap <= seconds*2+10 && prev.Instance == p.Instance && p.Counter != nil && prev.Counter != nil && *p.Counter >= *prev.Counter {
-		cpu := 100 * float64(*p.Counter-*prev.Counter) / (float64(gap) * 1e9)
-		p.CPU = &cpu
-	}
+	p.deltas(prev, seconds)
 	pol, e := effective(tx, space, key)
 	if e != nil {
 		return e

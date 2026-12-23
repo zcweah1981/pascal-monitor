@@ -20,6 +20,9 @@ const fields = {
   Memory: ['内存', '%'],
   Disk: ['根分区', '%'],
   Bytes: ['内存占用', 'MiB', 1048576],
+  RXRate: ['接收速率', 'KiB/s', 1024],
+  TXRate: ['发送速率', 'KiB/s', 1024],
+  RestartDelta: ['间隔内重启', '次'],
   RX: ['累计接收', 'MiB', 1048576],
   TX: ['累计发送', 'MiB', 1048576],
   Restarts: ['重启次数', '次'],
@@ -30,7 +33,17 @@ const fields = {
 const score = (p) => (p.State === 'ok' ? 1 : p.State === 'unknown' ? null : 0)
 const value = (p, k) => (k === 'State' ? score(p) : p[k] == null ? null : p[k] / (fields[k][2] || 1))
 const fixed = (n) => Number(n.toFixed(2))
-function Spark({ points, metric, small }) {
+function plotPoints(rows, metric) {
+  return rows.flatMap(p => {
+    const peak = p.Signals?.Peaks?.[metric]
+    const fault = p.Signals?.Fault
+    if (metric === 'State' && fault) return fault.At === p.At ? [fault] : [fault, p]
+    if (!peak || (peak.At === p.At && peak.Value === p[metric])) return [p]
+    return [{ ...peak, [metric]: peak.Value, State: fault?.At === peak.At ? fault.State : '', peak: true }, p]
+  })
+}
+function Spark({ points: rows, metric, small }) {
+  const points = plotPoints(rows, metric)
   const good = points.filter((p) => value(p, metric) != null)
   if (!good.length) return null
   const xs = points.map((p) => p.At),
@@ -62,8 +75,8 @@ function Spark({ points, metric, small }) {
       {coords.map(
         (a) =>
           a && (
-            <g key={a.p.At}>
-              {a.previous && a.p.Instance === a.previous.p.Instance && a.p.ServiceOnly === a.previous.p.ServiceOnly &&
+            <g key={a.p.At + (a.p.peak ? '-peak' : '')}>
+              {!a.p.peak && a.previous && !a.previous.p.peak && a.p.Instance === a.previous.p.Instance && a.p.ServiceOnly === a.previous.p.ServiceOnly &&
                 a.p.At - a.previous.p.At <=
                   Math.max(90, span / 60, metric === 'MS' || metric === 'Days' ? 600 : 0) && (
                   <line
@@ -80,10 +93,10 @@ function Spark({ points, metric, small }) {
                 cx={a.x}
                 cy={a.y}
                 r={small ? 2 : 1.7}
-                fill={a.p.State === 'bad' ? 'var(--bad)' : 'currentColor'}
+                fill={a.p.State === 'bad' ? 'var(--bad)' : a.p.peak || a.p.State === 'warn' ? 'var(--warn)' : 'currentColor'}
               >
                 <title>
-                  {when(a.p.At)} · {metric === 'State' ? a.p.Text : fixed(a.v) + fields[metric][1]}
+                  {a.p.peak && '采样峰值 · '}{when(a.p.At)} · {metric === 'State' ? a.p.Text : fixed(a.v) + fields[metric][1]}
                   {a.p.Instance && ' · ' + a.p.Instance.slice(0, 12)}
                   {a.p.ServiceOnly && ' · 逻辑服务汇总'}
                 </title>
@@ -94,7 +107,7 @@ function Spark({ points, metric, small }) {
     </svg>
   )
 }
-export function Trend({ resource, space, request, expanded = false }) {
+export function Trend({ resource, space, request, expanded = false, cursor = 0 }) {
   const [resolution, precision] = useState(''),
     [period, range] = useState(1),
     [metric, choose] = useState(''),
@@ -103,7 +116,7 @@ export function Trend({ resource, space, request, expanded = false }) {
   useEffect(() => {
     let alive = true
     const load = () =>
-      request('history', { space, target: resource.key, revision: period, operation: resolution })
+      request('history', { space, target: resource.key, revision: period, operation: resolution, cursor })
         .then((r) => {
           if (alive) {
             set(r.History || [])
@@ -120,14 +133,18 @@ export function Trend({ resource, space, request, expanded = false }) {
       alive = false
       clearInterval(timer)
     }
-  }, [period, resolution, resource.key, space])
-  const latest = resource.latest || (!resolution && rows?.at(-1))
-  const available = Object.keys(fields).filter((k) => k === 'State' || rows?.some((p) => value(p, k) != null))
+  }, [period, resolution, resource.key, space, cursor])
+  const latest = !cursor && resource.latest
+  const available = Object.keys(fields).filter((k) => k === 'State' || rows?.some((p) => value(p, k) != null || p.Signals?.Peaks?.[k]))
   const selected = available.includes(metric) ? metric : available[0]
-  const series = rows?.filter((p) => value(p, selected) != null) || []
+  const series = plotPoints(rows || [], selected).filter(p => value(p, selected) != null)
+  const peaks = rows?.map(p => p.Signals?.Peaks?.[selected]).filter(Boolean) || []
+  const high = peaks.reduce((a,b) => !a || b.Value > a.Value ? b : a, null)
+  const faults = rows?.map(p => p.Signals?.Fault).filter(Boolean) || []
+  const fault = cursor ? faults.sort((a,b) => Math.abs(a.At - cursor) - Math.abs(b.At - cursor))[0] : faults.at(-1)
   return (
     <section className="trendPanel">
-      {resource.kind === 'domain' && !resource.lifecycle && (
+      {!cursor && resource.kind === 'domain' && !resource.lifecycle && (
         <div>
           <b>域名注册到期</b>
           <small className={'signal-' + resource.registration?.State}>
@@ -137,7 +154,8 @@ export function Trend({ resource, space, request, expanded = false }) {
         </div>
       )}
       <div className="between">
-        <b>历史趋势</b>
+        <b>{cursor ? '告警前后各 30 分钟' : '历史趋势'}</b>
+        {!cursor &&
         <select aria-label="时间范围" value={period} onChange={(e) => range(+e.target.value)}>
           {resolution !== 'day' && <option value={1}>近 1 小时</option>}
           <option value={24}>近 24 小时</option>
@@ -155,9 +173,9 @@ export function Trend({ resource, space, request, expanded = false }) {
               )}
             </>
           )}
-        </select>
+        </select>}
       </div>
-      <select
+      {!cursor && <select
         aria-label="数据精度"
         value={resolution}
         onChange={(e) => {
@@ -170,11 +188,11 @@ export function Trend({ resource, space, request, expanded = false }) {
         <option value="minute">分钟汇总</option>
         <option value="hour">小时汇总</option>
         <option value="day">每日汇总</option>
-      </select>
+      </select>}
       {resolution && (
         <small>
-          汇总显示区间均值，累计值取末次读数。
-          {resolution === 'day' ? '按 UTC 自然日统计，保留期内每天一个点。' : '图表按时间抽样展示。'}
+          汇总显示区间均值和实测峰值，累计值取末次读数。
+          {resolution === 'day' ? '按 UTC 自然日统计，保留期内每天一个点。' : '每段保留异常证据。'}
         </small>
       )}
       {failed ? (
@@ -182,7 +200,7 @@ export function Trend({ resource, space, request, expanded = false }) {
       ) : !rows ? (
         <small>读取中…</small>
       ) : !rows.length ? (
-        <small>暂无已确认的采样记录</small>
+        <small>{cursor ? '该时段暂无原始读数，可能已过保留期。' : '暂无已确认的采样记录'}</small>
       ) : (
         <>
           <select aria-label="趋势指标" value={selected} onChange={(e) => choose(e.target.value)}>
@@ -193,12 +211,15 @@ export function Trend({ resource, space, request, expanded = false }) {
             ))}
           </select>
           <Spark points={rows} metric={selected} />
+          {high && <small>实测峰值 {fixed(high.Value / (fields[selected][2] || 1))} {fields[selected][1]} · {when(high.At)}{high.Instance && ' · 实例 ' + high.Instance.slice(0,12)}</small>}
+          {rows.some(p => p.Signals?.Partial) && <small>部分旧汇总未记录峰值，无法还原完整范围。</small>}
+          {fault && <small className="warn">{cursor ? '距告警最近的异常' : '最近异常'} · {when(fault.At)} · {fault.Text}{fault.Instance && ' · 实例 ' + fault.Instance.slice(0,12)}</small>}
           {expanded && (
             <div className="split policyGrid">
               {available
                 .filter((k) => k !== selected && k !== 'State')
                 .map((k) => {
-                  const nums = rows.map((p) => value(p, k)).filter((x) => x != null)
+                  const nums = plotPoints(rows, k).map((p) => value(p, k)).filter((x) => x != null)
                   return (
                     <section key={k}>
                       <h3>{fields[k][0]}</h3>
@@ -217,7 +238,7 @@ export function Trend({ resource, space, request, expanded = false }) {
           {selected === 'State' ? (
             <small>上方正常，下方异常。采样中断处留空。</small>
           ) : (
-            series.length > 0 && (
+            !high && series.length > 0 && (
               <small>
                 图中最高值 {fixed(Math.max(...series.map((p) => value(p, selected))))} {fields[selected][1]}
               </small>
@@ -261,6 +282,7 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
   const { projects, resources } = catalog,
     events = catalog.events || []
   const index = new Map(resources.map((n) => [n.key, n]))
+  const [focused, inspect] = useState('')
   const [chosen, pick] = useState(''),
     [error, warn] = useState(''),
     [busy, wait] = useState(false)
@@ -329,6 +351,10 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
             </div>
           </section>
         )}
+        {event && item && <details key={event.ID} onToggle={e => inspect(e.currentTarget.open ? event.ID : '')}>
+          <summary>查看告警时段趋势 · {item.name}</summary>
+          {focused === event.ID && <Trend key={event.ID} resource={item} space={data.Space} request={request} cursor={event.Opened} />}
+        </details>}
         {event && <Impact event={event} catalog={catalog} go={go} />}
         <Table
           items={list}

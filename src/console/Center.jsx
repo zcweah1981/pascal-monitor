@@ -411,6 +411,10 @@ export function Impact({ event, catalog, go }) {
             (event.Rule !== 'offline' || ['host', 'container', 'database'].includes(n.kind)),
         )
       : (['site', 'domain', 'certificate'].includes(target?.kind) ? [...affected] : [...incoming.keys()]).map((k) => nodes.get(k)).filter(Boolean)
+  const internal = ['host','container','database'].includes(target?.kind)
+  const publicSites = internal ? (event.Rule === 'offline'
+    ? catalog.resources.filter(n => n.host === target.host && n.kind === 'site')
+    : impacted.filter(n => n.kind === 'site')) : []
   const projects = [...new Set([target, ...impacted].flatMap((n) => n?.projects || []))]
   return (
     <section className="event impactPanel">
@@ -431,6 +435,16 @@ export function Impact({ event, catalog, go }) {
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
             : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
+      {internal && <div className="row">
+        <b>当前主机 · {target.host}</b>
+        {target.latest?.Instance && <small>实例 {target.latest.Instance.slice(0,12)}</small>}
+        {target.latest?.RestartDelta > 0 && <span className="warn">本次采样间隔重启 {target.latest.RestartDelta} 次</span>}
+        {publicSites.length ? publicSites.map(n => (
+          <button className="border" key={n.key} onClick={() => go('resources',n.key)}>
+            {n.name} · {n.latest?.Text || '公网状态未知'}
+          </button>
+        )) : <small>暂无关联公网读数，不能据此判断站点中断。</small>}
+      </div>}
       {['site', 'domain', 'certificate'].includes(target?.kind) && (
         <div className="row">
           <b>当前检测</b>
