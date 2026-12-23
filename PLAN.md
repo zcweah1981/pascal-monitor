@@ -6,7 +6,7 @@
 
 **当前决策**　VPS 自动发现与网址直接接入同等优先。项目能从任一入口开始，再加入托管前端、后端、数据库、定时任务与自建 AI Agent。先交付一个可独立安装、能发现故障并通知恢复的 Community 版本，再邀请 Cloud 用户，最后开放收费。
 
-**当前进度**　[M1.5.1 双入口](docs/entry.md)与 [M1.5.2 网站监控](docs/website.md)已在 SIGN 试运行。受控站点的故障、通知和恢复已按真实收件验证。[M1.5.3 托管应用](docs/hosting.md)已在 SIGN 试运行，A04 部分通过，待补齐独立测试项目、平台授权和受控故障场景。[M1.5.4 数据服务](docs/databases.md)已在 SIGN 试运行，A05 仍缺 Supabase 管理权限与同项目数据库直连实证。M2 尚未放行。
+**当前进度**　[M1.5.1 双入口](docs/entry.md)与 [M1.5.2 网站监控](docs/website.md)已在 SIGN 试运行。受控站点的故障、通知和恢复已按真实收件验证。[M1.5.3 托管应用](docs/hosting.md)已在 SIGN 试运行，A04 部分通过，待补齐独立测试项目、平台授权和受控故障场景。[M1.5.4 数据服务](docs/databases.md)已在 SIGN 试运行，Supabase 管理 API 已验证，A05 仍缺同项目直连与撤权实证。[M1.5.5 VPS 诊断](docs/vps-diagnostics.md)已在 SIGN 试运行。M2 尚未放行。
 
 | 想知道什么 | 以哪里为准 |
 | --- | --- |
