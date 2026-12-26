@@ -157,14 +157,22 @@ func Classify(s Snapshot) (Preview, error) {
 			if binding.Unit != "" {
 				title := strings.TrimSuffix(binding.Unit, ".service")
 				site.Projects = append(site.Projects, title)
-				site.Evidence = "systemd-socket"
+				scope := "default"
+				if binding.Conditional {
+					scope = "conditional"
+					if site.Evidence == "route-unresolved" || site.Evidence == "conditional-only" || site.Evidence == "route-unresolved:unix" {
+						site.Evidence = "systemd-conditional"
+					}
+				} else {
+					site.Evidence = "systemd-socket"
+				}
 				key := s.Host + "/systemd/" + binding.Unit
-				proof := "route:" + r.Proxy + "/unix/" + binding.Unit + "/" + r.Domain + "/default"
+				proof := "route:" + r.Proxy + "/@unix/" + binding.Unit + "/" + r.Domain + "/" + scope
 				if proxy := services[r.Proxy]; proxy != nil {
 					proxyTargets[r.Proxy] = append(proxyTargets[r.Proxy], title)
 					p.Edges = append(p.Edges, Edge{site.Key, proxy.Key, proof}, Edge{proxy.Key, key, proof})
 				} else {
-					p.Edges = append(p.Edges, Edge{site.Key, key, "systemd-socket"})
+					p.Edges = append(p.Edges, Edge{site.Key, key, proof})
 				}
 				continue
 			}

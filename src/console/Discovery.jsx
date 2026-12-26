@@ -144,7 +144,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         </div>
         <small>
           {cross ? (proof === 'manual:cross-host' ? '跨主机依赖' : envName(proof.slice(14))) + ' · 管理员已确认' : proof
-            ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + ' · 共享网络 ' + proof.split('/')[1]
+            ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + (proof === 'systemd-socket' || proof.includes('/@unix/') ? ' · systemd 套接字' : ' · 共享网络 ' + proof.split('/')[1])
             : '上游待确认'}
         </small>
       </div>

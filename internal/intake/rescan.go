@@ -113,7 +113,7 @@ func scanPayload(s discovery.Snapshot) ([]byte, error) {
 				}
 				return -1
 			}
-			return cmp.Or(cmp.Compare(a.Upstream, b.Upstream), cmp.Compare(a.Unresolved, b.Unresolved), cmp.Compare(a.Redirect, b.Redirect))
+			return cmp.Or(cmp.Compare(a.Upstream, b.Upstream), cmp.Compare(a.Unresolved, b.Unresolved), cmp.Compare(a.Redirect, b.Redirect), cmp.Compare(a.Unit, b.Unit))
 		})
 		s.Routes[i].Bindings = bindings
 	}

@@ -12,6 +12,12 @@ func TestUnitRoute(t *testing.T) {
 	if find(t, p, "systemd", "docs.service").Recommended || len(p.Edges) != 3 || find(t, p, "site", "docs.example").Projects[0] != "docs" {
 		t.Fatal(p)
 	}
+	s.Routes[0].Bindings[0].Conditional = true
+	p = preview(t, s)
+	site := find(t, p, "site", "docs.example")
+	if site.Recommended || site.Evidence != "systemd-conditional" || len(p.Edges) != 3 {
+		t.Fatal(site)
+	}
 	s.Units = nil
 	if s.valid() {
 		t.Fatal("missing unit")

@@ -138,8 +138,8 @@ func parseCaddy(proxy string, data []byte, redirects bool, unit func(string, str
 			if err != nil {
 				return nil, err
 			}
-			if b.Unresolved == "unix" && !b.Conditional && unit != nil {
-				b.Unit = unit(proxy, strings.TrimPrefix(args[0], "unix/"))
+			if b.Unresolved == "unix" && unit != nil {
+				b.Unit = unit(proxy, strings.TrimPrefix(args[len(args)-1], "unix/"))
 			}
 			site.Bindings = append(site.Bindings, b)
 		case "redir":

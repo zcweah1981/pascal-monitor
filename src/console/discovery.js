@@ -36,6 +36,7 @@ const sources = {
   'proxy-routes': '共享网络与转发配置',
   'route-unresolved': '上游缺失或匹配不唯一',
   'systemd-local': '本机 systemd 服务 · 请确认项目归属',
+  'systemd-conditional': '条件路由 · Unix 套接字匹配本机服务，需确认范围',
   'systemd-socket': 'Unix 套接字 · 已匹配 systemd 服务',
   'conditional-only': '仅有条件分支',
   'route-unresolved:redirect': '重定向',
@@ -111,7 +112,7 @@ export function routes(graph, project) {
     let matched = false
     for (const edge of outgoing.get(site.key)?.values() || []) {
       const next = outgoing.get(edge.to)?.get(edge.evidence)
-      if (edge.evidence === 'systemd-socket') {
+      if (edge.evidence === 'systemd-socket' || (edge.evidence.includes('/@unix/') && index.get(edge.to)?.kind === 'systemd')) {
         append([...prefix, index.get(edge.to)], edge.evidence)
         matched = true
         continue

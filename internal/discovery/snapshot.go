@@ -150,7 +150,7 @@ func (s Snapshot) valid() bool {
 			if b.Redirect != "" && (s.Version < 3 || b.Conditional || b.Unresolved != "redirect" || b.Redirect == r.Domain || !slices.ContainsFunc(s.Routes, func(t Route) bool { return t.Domain == b.Redirect && t.Proxy == r.Proxy })) {
 				return false
 			}
-			if b.Unit != "" && (b.Unresolved != "unix" || !units[b.Unit] || b.Conditional || s.Version != 4) {
+			if b.Unit != "" && (b.Unresolved != "unix" || !units[b.Unit] || s.Version != 4) {
 				return false
 			}
 			if b.Unresolved != "" {

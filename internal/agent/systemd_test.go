@@ -19,6 +19,10 @@ func TestNativeSocket(t *testing.T) {
 		t.Fatal("unverified socket")
 	}
 	rs, e := parseCaddy("edge", []byte("docs.example {\n reverse_proxy unix//sockets/app.sock\n}"), true, link)
+	conditional, err := parseCaddy("edge", []byte("docs.example {\n handle /api/* {\n reverse_proxy unix//sockets/app.sock\n }\n}"), true, link)
+	if err != nil || len(conditional) != 1 || len(conditional[0].Bindings) != 1 || !conditional[0].Bindings[0].Conditional || conditional[0].Bindings[0].Unit != "docs.service" {
+		t.Fatal("missing conditional service", err)
+	}
 	b, _ := json.Marshal(rs)
 	if e != nil || !strings.Contains(string(b), "docs.service") || strings.Contains(string(b), "sock/") || strings.Contains(string(b), "app.sock") {
 		t.Fatal(string(b), e)
