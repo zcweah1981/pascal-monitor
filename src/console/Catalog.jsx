@@ -10,7 +10,7 @@ import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
-import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan } from './discovery.js'
+import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
 import { Filter, Monitor, Notifications, Trend, summary } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过', defer: '稍后确认' }
@@ -66,7 +66,7 @@ function Assign({ row, names, save, close, Modal }) {
             placeholder="也可创建一个项目"
           />
         </label>
-        <button className="primary" disabled={!projects.length}>
+        <button className="primary" disabled={(!projects.length && row.node.kind !== 'host') || projects.some(infrastructureName)}>
           保存归属
         </button>
       </form>
@@ -93,7 +93,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
     (r.lifecycle.Status !== 'removed' || data.Role === 'owner') && device?.State === 'online' &&
     scan.received > r.lifecycle.At && Math.floor(Date.parse(scan.graph.collectedAt) / 1000) > r.lifecycle.At
   )
-  const missing = active.filter((r) => !r.projects.length || r.projects.some((p) => Array.from(p).length > 48))
+  const missing = active.filter((r) => (!r.projects.length && r.node.kind !== 'host') || r.projects.some((p) => infrastructureName(p) || Array.from(p).length > 48))
   const names = [
     ...new Set([
       ...catalog.projects.map((p) => p.title),
@@ -142,7 +142,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
     r.node.name,
     kinds[r.node.kind],
     review.initial ? describe(r.node, scan) : r.change + ' · ' + describe(r.node, scan),
-    r.projects.join('、') || '待指定',
+    r.projects.join('、') || (r.node.kind === 'host' ? '独立主机' : '待指定'),
     modes[r.mode],
   ]
   const details = (r) => [
@@ -159,7 +159,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   return (
     <section className="scanPage">
       <div className="between scanGroups">
-        <h2>{plan ? '初始化预览' : '确认归属与监控范围'}</h2>
+        <h2>{plan ? '初始化预览' : '确认归属与监控范围'}{scan.business && ' · ' + scan.business}</h2>
         <div className="row">
           <button disabled={busy} onClick={() => (plan && !changed ? submit('cancel-preview') : exit())}>
             {changed ? '重新核对最新发现' : plan ? '返回修改' : '退出初始化'}
@@ -201,7 +201,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
           </small>
           <Table
             key={'review' + query}
-            items={plan.rows.filter((r) => matches(details(r), query))}
+            items={plan.rows.filter((r) => (!scan.business || included(r)) && matches(details(r), query))}
             columns={['资源名称', '类型', '处理方式', '项目归属', '计划频率']}
             values={details}
           />
@@ -209,7 +209,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       ) : (
         <>
           <small>
-            点击名称修改归属。选择「仅登记」暂停检查，选择「纳入监控」恢复检查，预览确认后生效。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
+            主机可独立监控，Supabase 随业务项目接入。点击名称修改归属。选择「仅登记」暂停检查，选择「纳入监控」恢复检查，预览确认后生效。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
           </small>
           {!!catalog.projects.length && (
             <div className="row scanGroups">
@@ -217,19 +217,24 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
                 <select value="" disabled={busy || !active.some(r => !r.prior && !r.lifecycle)}
                   onChange={e => {
                     const title = e.target.value
-                    if (title) update(rows.map(r => included(r) && !r.prior && !r.lifecycle ? { ...r, projects: [title] } : r))
+                    if (title) update(rows.map(r => {
+                      if (!included(r) || r.lifecycle) return r
+                      if (!r.prior) return { ...r, projects: [title] }
+                      if (!scan.business) return r
+                      return { ...r, projects: [...new Set([...r.prior.projects, title])] }
+                    }))
                   }}>
                   <option value="">选择已有项目</option>
                   {catalog.projects.map(p => <option key={p.id} value={p.title}>{p.title}</option>)}
                 </select>
               </label>
-              <small>应用于全部已选的新资源，包括筛选隐藏项。已登记资源保持原归属。</small>
+              <small>{scan.business ? '已选共享节点保留原有归属，并关联到所选项目。' : '应用于全部已选的新资源，包括筛选隐藏项。已登记资源保持原归属。'}</small>
             </div>
           )}
           {!!missing.length && <p className="warn">{missing.length} 项需要指定有效项目，请点击资源名称修改。</p>}
           <Table
             key={'choose' + query}
-            items={rows.filter((r) => matches(values(r), query))}
+            items={rows.filter((r) => (!scan.business || r.node.kind === 'host' || r.node.projects.includes(scan.business)) && matches(values(r), query))}
             columns={['资源名称', '类型', review.initial ? '采集时状态' : '复扫变化与状态', '项目归属', '处理方式']}
             values={values}
             select={edit}
@@ -266,7 +271,64 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   )
 }
 
-function Library({ catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
+function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }) {
+  const [result, setResult] = useState(null)
+  const sources = JSON.stringify((data.Devices || [])
+    .filter(d => d.Revision && d.State !== 'revoked' && !d.AwaitingScan)
+    .map(d => [d.Host, d.Revision, d.State]))
+  useEffect(() => {
+    let active = true
+    async function load() {
+      const items = [], failed = []
+      const devices = JSON.parse(sources)
+      while (active && devices.length) {
+        await Promise.all(devices.splice(0, 4).map(async ([host, revision, state]) => {
+          try {
+            const { Scan } = await request('discovery', { space: data.Space, host, revision })
+            for (const p of businessCandidates(Scan.graph, catalog))
+              items.push({ ...p, scan: Scan, online: state === 'online' })
+          } catch { failed.push(host) }
+        }))
+      }
+      items.sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title) || a.host.localeCompare(b.host))
+      if (active) setResult({ sources, items, failed })
+    }
+    load()
+    return () => { active = false }
+  }, [data.Space, sources, catalog, request])
+  if (sources === '[]') return null
+  if (result?.sources !== sources) return <small>正在汇总设备发现…</small>
+  const { items, failed } = result
+  const pending = p => data.Devices.some(d => d.Host === p.host && d.Rescan === 'pending')
+  const action = p => {
+    if (!p.online || data.Role === 'viewer') return '查看发现'
+    if (pending(p)) return '复扫中'
+    if (Date.now() / 1000 - p.scan.received > 900 || Date.now() - Date.parse(p.scan.graph.collectedAt) > 900000) return '更新发现'
+    return '核对归属'
+  }
+  const row = p => [
+    p.title, p.sites.length ? '网站路由' : '仅 Compose 线索', p.host,
+    p.sites.join('、') || p.services.join('、'), p.online ? action(p) : '离线快照',
+  ]
+  function open(p) {
+    const next = action(p)
+    if (next === '更新发现') return rescan([p.host])
+    if (next === '查看发现') return go('discovery', p.host)
+    if (next === '核对归属') start({ ...p.scan, business: p.title })
+  }
+  return <>
+    {!!failed.length && <p role="alert" className="warn">未能读取 {failed.join('、')} 的发现记录，请刷新重试。</p>}
+    {!!items.length && <>
+      <h3>待确认的业务线索 · {items.length}</h3>
+      <small>按主机分别列出。核对后可归入已有项目，预览确认前不会新建监控。</small>
+      <Table key={query} items={items.filter(p => matches(row(p), query))} values={row}
+        columns={['建议归属', '来源', '主机', '入口或服务', '操作']} select={open}
+        renderLast={p => <button disabled={pending(p)} onClick={() => open(p)}>{action(p)}</button>} />
+    </>}
+  </>
+}
+
+function Library({ rescan, startReview, catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
   const { resources, projects, edges, generation, inactive = [] } = catalog
   const focus = resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
   const [stage, showStage] = useState(focus?.lifecycle?.Status || 'active')
@@ -322,6 +384,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
   async function save() {
     lock(true)
     try {
+      if (op === 'project-rename' && infrastructureName(title)) return warn('请使用业务项目名称')
       await request(op, { space: data.Space, generation, name: id, title: title.trim() })
       choose()
       reload()
@@ -331,7 +394,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
       lock(false)
     }
   }
-  if (!resources.length && !inactive.length && !(page === 'projects' && projects.length))
+  if (!resources.length && !inactive.length && page !== 'projects')
     return (
       <div className="empty">
         <h3>还没有确认入库的资源</h3>
@@ -362,6 +425,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
           values={projectRow}
           select={choose}
         />
+        <DiscoveredProjects {...{catalog, data, query, request, go, rescan}} start={startReview} />
       </section>
     )
   }
@@ -371,7 +435,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
   ] : [
     n.name,
     kinds[n.kind],
-    n.projects.join('、'),
+    n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '未归类'),
     origin(n),
     describe(n),
     schedule(n.checks),
@@ -409,6 +473,8 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
           </div>
           {data.Role !== 'viewer' && (
             <div className="row">
+              {data.Role === 'owner' && list.length > 0 && list.every(n => n.kind === 'host') &&
+                <button disabled={busy} onClick={() => { action('project-release-hosts'); edit(project.title); warn('') }}>转为独立主机</button>}
               {['project-rename', 'project-merge'].map((k, i) => (
                 <button
                   key={k}
@@ -428,7 +494,9 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
       )}
       {op && data.Role !== 'viewer' && (
         <div className="row scanGroups">
-          {op === 'project-rename' ? (
+          {op === 'project-release-hosts' ? (
+            <small>解散当前纯主机分组，保留主机、检查和历史。存在项目策略时不会执行。</small>
+          ) : op === 'project-rename' ? (
             <input
               aria-label="新项目名"
               placeholder="新项目名"
@@ -451,7 +519,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
           )}
           <button onClick={() => action('')}>取消</button>
           <button className="primary" disabled={busy || !title.trim()} onClick={save}>
-            {op === 'project-rename' ? '确认改名' : '确认合并'}
+            {op === 'project-release-hosts' ? '确认转为独立主机' : op === 'project-rename' ? '确认改名' : '确认合并'}
           </button>
           {error && (
             <span className="red" role="alert">
@@ -588,7 +656,7 @@ export function CatalogPage(props) {
   const [tick, refresh] = useState(0)
   useEffect(() => {
     if (scan && data.Role === 'viewer') start(null)
-    if ((page === 'discovery' && scan) || page === 'policy' || page === 'notifications') return
+    if ((['projects','discovery'].includes(page) && scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
     const scope = page === 'daily' ? { operation: 'daily' }
       : page === 'events' && props.initial ? { operation: 'incident', target: props.initial } : {}
@@ -621,15 +689,16 @@ export function CatalogPage(props) {
     <Initialize
       {...props}
       scan={scan}
+      go={(p) => { start(null); set(null); props.go(p); props.reloadDevices() }}
       catalog={catalog}
       exit={() => {
-        props.go('discovery', scan.graph.host)
+        if (page !== 'projects') props.go('discovery', scan.graph.host)
         props.reloadDevices()
         set(null)
         start(null)
       }}
     />
   ) : (
-    <Library {...props} initial={props.initial} catalog={catalog} reload={() => refresh(tick + 1)} />
+    <Library startReview={start} {...props} initial={props.initial} catalog={catalog} reload={() => refresh(tick + 1)} />
   )
 }

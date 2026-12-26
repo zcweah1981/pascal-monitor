@@ -188,7 +188,7 @@ func sharePublic(tx *sql.Tx, space string, scan *scanView, p *importPlan) error 
 }
 
 func (o *overview) createProject(tx *sql.Tx, title string, now int64) error {
-	if !validProject(title) {
+	if !businessTitle(title) {
 		return badBody
 	}
 	result, err := tx.Exec("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(space,title) DO NOTHING", o.Space, secret()[:24], title)

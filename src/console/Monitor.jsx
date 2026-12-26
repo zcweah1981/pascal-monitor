@@ -413,7 +413,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             {lead
               ? (target?.name || lead.Key) + ' · ' + lead.Message
               : !projects.length
-                ? '接入网址或服务器'
+                ? resources.length ? '尚未关联业务项目' : '接入网址或服务器'
                 : !monitored ? '还未启用监控'
                   : count ? '当前没有活动告警' : '暂无有效读数'}
           </h2>
@@ -421,7 +421,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             {lead
               ? '可能影响 ' + pending[0].projects.size + ' 个项目 · ' + when(lead.Opened)
               : !projects.length
-                ? '输入公网网址，或安装 Agent 发现服务。'
+                ? resources.length ? count + ' 项资源有近期读数，' + unknown + ' 项待验证或状态未知。' : '输入公网网址，或安装 Agent 发现服务。'
                 : count +
                   ' 项监控资源有近期读数，' + unknown + ' 项待验证或状态未知。'}
           </p>

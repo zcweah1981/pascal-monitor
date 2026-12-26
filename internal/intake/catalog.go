@@ -218,6 +218,10 @@ func rules(kind string) []check {
 		return []check{{kind, 30}}
 	}
 }
+func businessTitle(title string) bool {
+	return validProject(title) && !strings.EqualFold(title, "supabase") && title != "主机监控"
+}
+
 func validProject(title string) bool {
 	return validTitle(title) && strings.TrimSpace(title) == title && title != "?" && title != "*" && strings.IndexFunc(title, unicode.IsControl) < 0
 }
@@ -247,13 +251,13 @@ func prepare(scan *scanView, known map[string]bool, choices []choice, now int64)
 				remember = true
 			}
 		case "monitor", "record":
-			if len(v.Projects) == 0 || len(v.Projects) > 1024 {
+			if len(v.Projects) == 0 && kinds[v.Key] != "host" || len(v.Projects) > 1024 {
 				return nil, badBody
 			}
 			slices.Sort(v.Projects)
 			row.Projects = slices.Compact(v.Projects)
 			for _, title := range row.Projects {
-				if !validProject(title) {
+				if !businessTitle(title) {
 					return nil, badBody
 				}
 			}
@@ -329,6 +333,15 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 			return err
 		}
 		return o.changed(tx, op, in.Source+" → "+in.Target, now)
+	}
+	if op == "project-release-hosts" {
+		if o.Role != "owner" || in.Generation != generation {
+			return conflict
+		}
+		if err := releaseHosts(tx, o.Space, in.Name, in.Title, now); err != nil {
+			return err
+		}
+		return o.changed(tx, op, in.Title, now)
 	}
 	if op == "project-rename" || op == "project-merge" {
 		if generation != in.Generation {
@@ -527,8 +540,32 @@ func (o *overview) changed(tx *sql.Tx, op, target string, now int64) error {
 	return audit(tx, now, o.User, o.Space, op, target)
 }
 
+// Dissolve only a confirmed host-only grouping. Never discard policies or checks.
+func releaseHosts(tx *sql.Tx, space, id, title string, now int64) error {
+	var count, hosts int
+	err := tx.QueryRow(`SELECT count(*),coalesce(sum(CASE WHEN json_extract(CAST(r.node AS TEXT),'$.kind')='host' THEN 1 ELSE 0 END),0)
+ FROM projects p JOIN project_resources m ON p.space=m.space AND p.id=m.project
+ JOIN resources r ON r.space=m.space AND r.key=m.resource
+ WHERE p.space=? AND p.id=? AND p.title=?
+ AND NOT EXISTS(SELECT 1 FROM scoped_policies s WHERE s.space=p.space AND s.scope='project' AND s.target=p.id)`, space, id, title).Scan(&count, &hosts)
+	if err != nil {
+		return err
+	}
+	if count == 0 || count != hosts {
+		return conflict
+	}
+	if _, err = tx.Exec("UPDATE topology_versions SET until=? WHERE space=? AND owner=? AND until IS NULL", now, space, id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM project_resources WHERE space=? AND project=?", space, id); err != nil {
+		return err
+	}
+	_, err = tx.Exec("DELETE FROM projects WHERE space=? AND id=?", space, id)
+	return err
+}
+
 func editProject(tx *sql.Tx, space, op, id, title string) error {
-	if !validProject(title) {
+	if !businessTitle(title) {
 		return badBody
 	}
 	var source string

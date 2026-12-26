@@ -98,6 +98,7 @@ const actions = {
   'resource-reactivate': '重新纳管资源',
   'project-rename': '项目改名',
   'project-merge': '合并项目',
+  'project-release-hosts': '转为独立主机',
   create: '创建工作空间',
   rename: '重命名',
   invite: '邀请成员',

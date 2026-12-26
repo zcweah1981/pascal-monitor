@@ -51,6 +51,48 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
+  if (process.env.PM_BUSINESS_FLOW === '1') {
+    stage = 'business grouping'
+    const host = 'west'
+    const { Pairs } = await post('pair-hosts', { hosts: [host] })
+    const { token } = await post('pair', { host }, Pairs[0].Code)
+    await post('heartbeat', {}, token)
+    await post('snapshots', { version: 2, host, docker: 'ok', proxy: 'unchecked',
+      collectedAt: new Date().toISOString(), routes: [],
+      services: [app(host, 'a'), { ...app(host, 'b', 'gallery'), project: 'photos' }] }, token)
+    await page.reload()
+    await nav(page, '项目')
+    await click('全部项目')
+    await page.getByText(/待确认的业务线索 · 2/).waitFor()
+    for (const [width,height] of [[390,844],[1280,850],[1440,900]]) {
+      await page.setViewportSize({width,height})
+      await layout(page)
+    }
+    await click('shop')
+    await click('初始化预览')
+    await page.getByText(/新启用的检查/).waitFor()
+    assert.equal((await catalog()).projects.length,0)
+    await click('确认入库')
+    await page.getByText(/待确认的业务线索 · 1/).waitFor()
+    const c = await catalog()
+    assert.deepEqual(c.projects.map(p=>p.title),['shop'])
+    assert.deepEqual(c.resources.map(n=>n.kind).sort(),['container','host'])
+    assert.deepEqual(c.resources.find(n=>n.kind==='host').projects,['shop'])
+    await click('切换深色')
+    await click('photos')
+    await click('初始化预览')
+    await click('确认入库')
+    await page.locator('.records tbody').getByText('无网站入口',{exact:true}).first().waitFor()
+    await nav(page,'项目')
+    await button(page,'打开项目 photos').waitFor()
+    const after = await catalog()
+    assert.equal(after.resources.length,3)
+    assert.deepEqual(after.resources.find(n=>n.kind==='host').projects.sort(),['photos','shop'])
+    assert.deepEqual(errors,[])
+    console.log('PASS separate businesses, one shared host, preview gate, themes and widths')
+    await ctx.close()
+    return
+  }
   if (process.env.PM_HISTORY_FLOW === '1') {
     const host = 'history-check'
     stage = 'pair and discover'

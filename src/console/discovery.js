@@ -148,7 +148,28 @@ function missingReason(node, graph) {
 
 // Review against the confirmed inventory, not just the immediately preceding
 // scan. Manual projects, ignored keys and check selection are independent.
-export function reviewScan({ graph }, catalog) {
+export const infrastructureName = title => ['supabase', '主机监控'].includes(title.trim().toLowerCase())
+
+// A shared proxy and the machine's union of memberships are not business identities.
+export function businessCandidates(graph, catalog) {
+  const held = new Set([...catalog.resources, ...(catalog.inactive || [])].map(n => n.key).concat(catalog.ignored || []))
+  const groups = new Map()
+  for (const n of graph.candidates) {
+    if (n.excluded || held.has(n.key) || n.projects.length !== 1) continue
+    const title = n.projects[0]
+    if (infrastructureName(title)) continue
+    const site = n.kind === 'site' && (n.evidence.startsWith('route:') || n.evidence.startsWith('systemd-'))
+    const app = n.kind === 'container' && n.evidence.startsWith('compose:')
+    if (!site && !app) continue
+    if (!groups.has(title)) groups.set(title, { title, host: graph.host, sites: [], services: [] })
+    const group = groups.get(title)
+    if (site) group.sites.push(n.name)
+    else group.services.push(n.name)
+  }
+  return [...groups.values()].sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title))
+}
+
+export function reviewScan({ graph, business }, catalog) {
   const { host, candidates } = graph
   const known = new Map(catalog.resources.filter((n) => n.host === host).map((n) => [n.key, n]))
   const inactive = new Map((catalog.inactive || []).filter((n) => n.host === host).map((n) => [n.key, n]))
@@ -172,7 +193,7 @@ export function reviewScan({ graph }, catalog) {
     const prior = known.get(key)
     const row = {
       key, node, prior,
-      projects: prior?.projects || (projects.length ? projects : kind === 'host' ? [host] : []),
+      projects: prior?.projects || (kind === 'host' ? [] : projects.filter(p => !infrastructureName(p))),
     }
     const held = inactive.get(key)
     if (held) {
@@ -182,7 +203,7 @@ export function reviewScan({ graph }, catalog) {
     if (!prior) {
       if (ignored.has(key)) return { ...row, mode: 'ignore', change: '已跳过' }
       if (!initial) return { ...row, mode: 'defer', change: '新增待确认' }
-      return { ...row, mode: node.recommended && !node.excluded ? 'monitor' : 'ignore', change: '首次发现' }
+      return { ...row, mode: node.recommended && kind !== 'systemd' && !node.excluded && (kind === 'host' || row.projects.length) ? 'monitor' : 'ignore', change: '首次发现' }
     }
     const partial = (graph.docker !== 'ok' && ['site', 'certificate', 'domain'].includes(kind)) ||
       (graph.proxy !== 'ok' && prior.evidence === 'proxy-routes')
@@ -196,6 +217,28 @@ export function reviewScan({ graph }, catalog) {
       JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key))) change = '依赖变化'
     return { ...row, mode, change }
   })
+  if (business) {
+    for (const row of rows) {
+      const { node, prior } = row
+      const related = node.kind === 'host' || node.projects.includes(business)
+      if (!related || row.lifecycle || ignored.has(row.key) || node.excluded || row.change === '证据不完整') {
+        row.mode = 'defer'
+        continue
+      }
+      row.projects = [...new Set([...(prior?.projects || []), business])]
+      if (!prior) row.mode = node.recommended ? 'monitor' : 'record'
+    }
+  } else if (initial) {
+    const targets = new Set(rows.filter(r => r.mode === 'monitor' && r.node.kind !== 'host' && r.node.evidence !== 'proxy-routes')
+      .flatMap(r => r.projects))
+    for (const row of rows) {
+      if (row.node.kind === 'host') row.projects = [...targets]
+      if (row.node.evidence === 'proxy-routes') {
+        row.projects = row.projects.filter(p => targets.has(p))
+        if (!row.projects.length && row.mode === 'monitor') row.mode = 'defer'
+      }
+    }
+  }
   const absent = [...known.values()].filter((n) => !seen.has(n.key))
     .map((prior) => ({ key: prior.key, prior, projects: prior.projects, change: missingReason(prior, graph) }))
   return { rows, absent, initial }

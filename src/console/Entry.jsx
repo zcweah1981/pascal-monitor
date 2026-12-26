@@ -2,7 +2,7 @@ import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
 import React, { useState } from 'react'
 import { Globe, HardDrives } from '@phosphor-icons/react'
-import { kinds } from './discovery.js'
+import { infrastructureName, kinds } from './discovery.js'
 
 export function Entry({ page, catalog, data, request, go, Modal, add, reload, initial, schedule }) {
   const [mode, show] = useState('')
@@ -30,6 +30,7 @@ export function Entry({ page, catalog, data, request, go, Modal, add, reload, in
     const space = data.Space
     try {
       if (action === 'project-create') {
+        if (infrastructureName(title)) return warn('请填写业务名称。主机和 Supabase 请作为资源接入。')
         await request(action, { space, title: title.trim(), generation })
         choose(title.trim())
         edit('')
