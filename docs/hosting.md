@@ -58,3 +58,19 @@ A04 仍缺 Cloudflare Pages 权限与 Workers 实例、各平台限流和长周�
 3. 从本地及 SERVERHOST-TEST 复查两条路径的内容。Vercel 请求标识分别以 sfo、cle1 开头，只证明本次走过不同边缘节点。解除平台关联后，三个网址保留独立读数，Chrome 仍可回放原 503 和影响面。
 
 该链路验证生产服务处理请求时的 SQL 故障。临时应用使用平台分配域名及私网 PostgreSQL，不涉及已有 Cloudflare 域名、Supabase 实例或业务数据。与独立工作室的跨机 PostgreSQL 测试分别计证。
+
+### Cloudflare 子域名与 Supabase 登录依赖
+
+2026-12-26 在空白项目 CloudLogin 接入独立首页和登录路径，按实际调用方向确认四段依赖。Cloudflare 只管理临时子域名的 DNS，未代理流量。Railway 部署临时入口，登录路径读取 Supabase Auth 公开的 OpenID Connect 发现文档并校验签发方及授权端点。控制台按公开项目地址对应的项目标识关联 Supabase 管理 API，另关联实际 Cloudflare 区域和 Railway 生产服务。Cloudflare 读取配置后仍显示未知，另看 DNS 与 HTTPS 实测结果。
+
+首次应用误将授权路径写作 `/authorize`，实际文档给出 `/oauth/authorize`，导致登录路径 503。更正后事件在 182 秒关闭。第二次仅将临时应用的发现请求改为不存在的路径，随后还原。首页一直正常，登录故障在 61 秒后关闭。两次均为应用配置故障，未变更 Supabase 项目。未提交用户登录、读取业务表或制造供应商停服。
+
+| UTC 测试时间 | 美西 us-west2 首页 / 登录 | 欧洲西部 europe-west4-drams3a 首页 / 登录 |
+| --- | --- | --- |
+| 15:49:11 | 200 / 200 | 200 / 200 |
+| 15:49:28 | 200 / 503 | 200 / 503 |
+| 15:50:20 | 200 / 200 | 200 / 200 |
+
+两个临时检查服务只接受固定目标。首次配置后读取运行实例的地区发现都在美东，排除该轮。通过 [Railway 多地区配置](https://docs.railway.com/config-as-code/reference) 指定各自单副本，并逐次检查运行时地区和响应正文。SERVERHOST-TEST 的正式网站监控也记录到 200、503 和恢复。这是两个云区域的应用层对照，未把临时检查服务当作已配对的 Pascal 探针或多物理主机 Agent。
+
+Vercel 临时项目要求父域验证，本轮未写入父域记录。改用 [Railway 自定义域名](https://docs.railway.com/integrations/api/manage-domains)，仅在本轮子域名及其验证名称写入 CNAME、TXT。解除三个关联后两条网址仍正常。清理核对项目归属、记录名称、值和标注，再删除本轮记录和项目。
