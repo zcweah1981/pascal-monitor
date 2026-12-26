@@ -44,9 +44,9 @@ func upstream(args []string, conditional bool) (discovery.Binding, error) {
 // match expressions, authentication records, environment variables or TLS data.
 // Only snippets containing non-routing settings may be referenced.
 func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
-	return parseCaddy(proxy, data, false)
+	return parseCaddy(proxy, data, false, nil)
 }
-func parseCaddy(proxy string, data []byte, redirects bool) ([]discovery.Route, error) {
+func parseCaddy(proxy string, data []byte, redirects bool, unit func(string, string) string) ([]discovery.Route, error) {
 	routes := []discovery.Route{}
 	snippets := map[string]bool{}
 	var site discovery.Route
@@ -137,6 +137,9 @@ func parseCaddy(proxy string, data []byte, redirects bool) ([]discovery.Route, e
 			b, err := upstream(args, matched)
 			if err != nil {
 				return nil, err
+			}
+			if b.Unresolved == "unix" && !b.Conditional && unit != nil {
+				b.Unit = unit(proxy, strings.TrimPrefix(args[0], "unix/"))
 			}
 			site.Bindings = append(site.Bindings, b)
 		case "redir":

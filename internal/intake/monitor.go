@@ -89,7 +89,7 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 	}
 	rules := map[string]string{}
 	var watch []string
-	err := scanRows(tx, `SELECT c.resource,c.kind FROM checks c JOIN resources r ON c.space=r.space AND c.resource=r.key WHERE c.space=? AND r.host=? AND c.kind IN ('container','database','host') AND c.since<=?`, func(rows *sql.Rows) error {
+	err := scanRows(tx, `SELECT c.resource,c.kind FROM checks c JOIN resources r ON c.space=r.space AND c.resource=r.key WHERE c.space=? AND r.host=? AND c.kind IN ('container','database','host','systemd') AND c.since<=?`, func(rows *sql.Rows) error {
 		var key, kind string
 		if e := rows.Scan(&key, &kind); e != nil {
 			return e
@@ -125,9 +125,21 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 			if !v.Valid() {
 				return nil, badBody
 			}
+			unitState := v.State == "active" || v.State == "failed" || v.State == "inactive"
+			if unitState && kind != "systemd" || kind == "systemd" && !unitState && v.State != "unknown" {
+				return nil, badBody
+			}
 			p.Instance = v.Instance
 			p.Restarts = v.Restarts
 			switch v.State {
+			case "active":
+				p.Text = "systemd · 已激活"
+			case "inactive":
+				p.Text = "systemd · 未激活"
+				p.State = "bad"
+			case "failed":
+				p.Text = "systemd · 失败"
+				p.State = "bad"
 			case "running":
 				p.Text = "运行中"
 				p.Counter = v.CPU
@@ -288,7 +300,7 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 				return e
 			}
 		}
-		if kind == "host" || kind == "container" || kind == "database" {
+		if kind == "host" || kind == "systemd" || kind == "container" || kind == "database" {
 			if !active {
 				v = point{State: "unknown", Text: "已撤销"}
 			} else if beat == 0 || now-beat >= 90 {
@@ -428,7 +440,7 @@ func (db *Store) checkOffline(now int64) error {
 		offline    bool
 	}
 	var hosts []deviceCheck
-	e = scanRows(tx, `SELECT d.workspace,coalesce(min(CASE WHEN c.kind='host' THEN r.key END),min(r.key)),coalesce(d.heartbeat,d.paired) FROM devices d JOIN resources r ON r.space=d.workspace AND r.host=d.host JOIN checks c ON c.space=r.space AND c.resource=r.key WHERE d.credential IS NOT NULL AND c.kind IN ('host','database','container') GROUP BY d.workspace,d.host`, func(row *sql.Rows) error {
+	e = scanRows(tx, `SELECT d.workspace,coalesce(min(CASE WHEN c.kind='host' THEN r.key END),min(r.key)),coalesce(d.heartbeat,d.paired) FROM devices d JOIN resources r ON r.space=d.workspace AND r.host=d.host JOIN checks c ON c.space=r.space AND c.resource=r.key WHERE d.credential IS NOT NULL AND c.kind IN ('host','database','container','systemd') GROUP BY d.workspace,d.host`, func(row *sql.Rows) error {
 		var space, host string
 		var beat int64
 		if e := row.Scan(&space, &host, &beat); e != nil {

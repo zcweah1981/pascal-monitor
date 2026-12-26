@@ -102,6 +102,9 @@ func (db *Store) handle(action, token string, body io.Reader) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err = resetUnits(tx, space, host); err != nil {
+			return nil, err
+		}
 		if err = audit(tx, db.now().Unix(), "Agent", space, "disconnect", host); err != nil {
 			return nil, err
 		}

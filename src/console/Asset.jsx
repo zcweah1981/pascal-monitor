@@ -12,6 +12,13 @@ const phases = { open: '待处理', ack: '已确认', resolved: '已恢复', dis
 function readings(n, device) {
   const v = n.latest || {}
   switch (n.kind) {
+    case 'systemd':
+      return [
+        ['服务单元', n.name],
+        ['激活状态', v.Text || '待验证'],
+        ['最后心跳', when(device?.Heartbeat)],
+        ['判断范围', '只读检查服务状态。按需启动的服务空闲时可能未激活。'],
+      ]
     case 'platform':
       return [
         ['来源', n.provider],
@@ -394,7 +401,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       {monitored ? (
         <>
           <div className="between">
-            <h3>{n.kind === 'job' ? '任务回执' : ['host', 'database', 'container'].includes(n.kind) ? 'Agent 采样' : '控制台探测'}</h3>
+            <h3>{n.kind === 'job' ? '任务回执' : ['host', 'database', 'container', 'systemd'].includes(n.kind) ? 'Agent 采样' : '控制台探测'}</h3>
             <small>
               {schedule} · 最近采样 {when(n.latest?.At)}
             </small>

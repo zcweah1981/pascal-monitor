@@ -8,6 +8,7 @@ export const kinds = {
   domain: '域名',
   certificate: 'TLS 证书',
   site: '网站',
+  systemd: '系统服务',
   container: '容器',
   database: '数据库',
 }
@@ -34,6 +35,8 @@ const sources = {
   'no-compose-labels': '缺少完整 Compose 标签',
   'proxy-routes': '共享网络与转发配置',
   'route-unresolved': '上游缺失或匹配不唯一',
+  'systemd-local': '本机 systemd 服务 · 请确认项目归属',
+  'systemd-socket': 'Unix 套接字 · 已匹配 systemd 服务',
   'conditional-only': '仅有条件分支',
   'route-unresolved:redirect': '重定向',
   'route-unresolved:unix': '本机套接字 · 请核对本机服务后指定归属',
@@ -108,6 +111,11 @@ export function routes(graph, project) {
     let matched = false
     for (const edge of outgoing.get(site.key)?.values() || []) {
       const next = outgoing.get(edge.to)?.get(edge.evidence)
+      if (edge.evidence === 'systemd-socket') {
+        append([...prefix, index.get(edge.to)], edge.evidence)
+        matched = true
+        continue
+      }
       if (!next) continue
       append([...prefix, index.get(edge.to), index.get(next.to)], edge.evidence)
       matched = true
@@ -128,6 +136,7 @@ export function routes(graph, project) {
 }
 
 function missingReason(node, graph) {
+  if (node.kind === 'systemd') return graph.systemd === 'ok' ? '本次未见' : 'systemd 未检查'
   const source = ['container', 'database'].includes(node.kind)
     ? 'docker'
     : ['site', 'domain', 'certificate'].includes(node.kind) ? 'proxy' : ''
@@ -234,7 +243,7 @@ export function changes(current, prior) {
 export function rankCauses(event, catalog) {
   const target = catalog.resources.find((n) => n.key === event.Key)
   if (!target) return []
-  const internal = ['host', 'container', 'database'].includes(target.kind)
+  const internal = ['host', 'container', 'systemd', 'database'].includes(target.kind)
   const paths =
     event.Rule === 'offline' || event.Rule === 'expiry' || event.Rule === 'tls-expiry' ? new Map() : impactPaths(catalog.edges, event.Key)
   paths.set(target.key, [target.key])

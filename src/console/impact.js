@@ -62,7 +62,7 @@ export function incidentScope(event, catalog, nodes) {
           (n) =>
             n.host === target?.host &&
             n.key !== event.Key &&
-            (event.Rule !== 'offline' || ['host', 'container', 'database'].includes(n.kind)),
+            (event.Rule !== 'offline' || ['host', 'container', 'systemd', 'database'].includes(n.kind)),
         )
       : [...new Set([...affected, ...incoming.keys()])].map((k) => nodes.get(k)).filter(n => n !== undefined)
   return { incoming, target, context, impacted }

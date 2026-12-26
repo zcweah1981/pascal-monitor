@@ -287,6 +287,17 @@ func (db *Store) Revoke(space, host string) error {
 	return tx.Commit()
 }
 
+// Extend the v5 credential boundary to native service checks without replacing
+// existing database triggers.
+func resetUnits(tx *sql.Tx, space, host string) error {
+	now := time.Now().Unix()
+	const keys = `SELECT c.resource FROM checks c JOIN resources r ON r.space=c.space AND r.key=c.resource WHERE c.space=? AND r.host=? AND c.kind='systemd'`
+	if _, e := tx.Exec("UPDATE incidents SET phase='disabled',ended=? WHERE space=? AND ended=0 AND resource IN ("+keys+")", now, space, space, host); e != nil {
+		return e
+	}
+	_, e := tx.Exec("UPDATE checks SET since=? WHERE space=? AND kind='systemd' AND resource IN ("+keys+")", now+1, space, space, host)
+	return e
+}
 func revokeDevice(tx *sql.Tx, space, host string) error {
 	if _, err := tx.Exec("DELETE FROM invitations WHERE workspace=? AND host=?", space, host); err != nil {
 		return err
@@ -294,7 +305,7 @@ func revokeDevice(tx *sql.Tx, space, host string) error {
 	if _, err := tx.Exec("UPDATE devices SET credential=NULL WHERE workspace=? AND host=?", space, host); err != nil {
 		return err
 	}
-	return nil
+	return resetUnits(tx, space, host)
 }
 
 func (db *Store) pair(host, code string) (string, error) {
@@ -313,6 +324,9 @@ func (db *Store) pair(host, code string) (string, error) {
 	_, err = tx.Exec(`INSERT INTO devices VALUES(?,?,?,?,NULL)
  ON CONFLICT(workspace,host) DO UPDATE SET credential=excluded.credential,paired=excluded.paired,heartbeat=NULL`, space, host, digest(token), now)
 	if err != nil {
+		return "", err
+	}
+	if err = resetUnits(tx, space, host); err != nil {
 		return "", err
 	}
 	return token, tx.Commit()

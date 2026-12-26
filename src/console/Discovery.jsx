@@ -26,6 +26,7 @@ const icons = {
   domain: Globe,
   certificate: LockKey,
   site: Pulse,
+  systemd: Pulse,
   container: Cube,
   database: Database,
 }
@@ -437,9 +438,9 @@ export function Discovery({ data, initial, request, query, states, add, initiali
           )}
           {device.State === 'revoked' && <strong>历史发现快照 · 已停止更新</strong>}
           {g && device.State !== 'revoked' &&
-            ['docker', 'proxy'].map((k) => (
+            ['docker', 'proxy', 'systemd'].filter(k => g[k]).map((k) => (
               <small key={k} className={g[k] === 'ok' ? 'good' : 'warn'}>
-                {k === 'docker' ? 'Docker' : '代理'} · {moduleLabel[g[k]]}
+                {k === 'docker' ? 'Docker' : k === 'systemd' ? 'systemd' : '代理'} · {moduleLabel[g[k]]}
               </small>
             ))}
         </div>

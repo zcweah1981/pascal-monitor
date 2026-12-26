@@ -103,6 +103,9 @@ test('managed lifecycle pins the installer without putting a code or a path in t
     hashes: { installer: 'a'.repeat(64) },
     code: 'never-use-this',
   }
+  for (const scope of ['systemd', 'full']) {
+    assert.ok(quickCommand({ ...options, action: 'scope', scope }).includes(' ' + scope))
+  }
   for (const action of ['install', 'check', 'status', 'scope', 'upgrade', 'uninstall', 'enable-tasks', 'disable-tasks']) {
     const cmd = quickCommand({ ...options, action })
     assert.ok(

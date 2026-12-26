@@ -7,10 +7,13 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
 type Snapshot struct {
+	Systemd     string    `json:"systemd,omitempty"`
+	Units       []string  `json:"units,omitempty"`
 	Version     int       `json:"version"`
 	Host        string    `json:"host"`
 	CollectedAt time.Time `json:"collectedAt"`
@@ -45,6 +48,7 @@ type Route struct {
 }
 
 type Binding struct {
+	Unit        string `json:"unit,omitempty"`
 	Redirect    string `json:"redirect,omitempty"`
 	Upstream    string `json:"upstream,omitempty"`
 	Conditional bool   `json:"conditional,omitempty"`
@@ -85,8 +89,21 @@ func (s Snapshot) Validate() error {
 	return nil
 }
 
+func ValidUnit(name string) bool {
+	return ValidIdentifier(name) && strings.HasSuffix(name, ".service") && len(name) > 8
+}
 func (s Snapshot) valid() bool {
-	if (s.Version != 1 && s.Version != 2 && s.Version != 3) || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
+	if s.Version != 4 && (s.Systemd != "" || s.Units != nil) || s.Version == 4 && (!moduleValid(s.Systemd, len(s.Units)) || len(s.Units) > 256) {
+		return false
+	}
+	units := map[string]bool{}
+	for _, name := range s.Units {
+		if !ValidUnit(name) || units[name] {
+			return false
+		}
+		units[name] = true
+	}
+	if (s.Version != 1 && s.Version != 2 && s.Version != 3 && s.Version != 4) || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
 		!moduleValid(s.Docker, len(s.Services)) || !moduleValid(s.Proxy, len(s.Routes)) {
 		return false
 	}
@@ -130,7 +147,10 @@ func (s Snapshot) valid() bool {
 		}
 		defaultSeen := false
 		for _, b := range r.Bindings {
-			if b.Redirect != "" && (s.Version != 3 || b.Conditional || b.Unresolved != "redirect" || b.Redirect == r.Domain || !slices.ContainsFunc(s.Routes, func(t Route) bool { return t.Domain == b.Redirect && t.Proxy == r.Proxy })) {
+			if b.Redirect != "" && (s.Version < 3 || b.Conditional || b.Unresolved != "redirect" || b.Redirect == r.Domain || !slices.ContainsFunc(s.Routes, func(t Route) bool { return t.Domain == b.Redirect && t.Proxy == r.Proxy })) {
+				return false
+			}
+			if b.Unit != "" && (b.Unresolved != "unix" || !units[b.Unit] || b.Conditional || s.Version != 4) {
 				return false
 			}
 			if b.Unresolved != "" {

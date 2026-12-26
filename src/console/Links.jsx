@@ -11,7 +11,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
   const links = catalog.edges.filter(
     (e) => e.evidence.startsWith('manual:') && nodes.has(e.from) && nodes.has(e.to),
   )
-  const sources = list.filter(n => ['site', 'container', 'database', 'job', 'platform'].includes(n.kind))
+  const sources = list.filter(n => ['site', 'container', 'systemd', 'database', 'job', 'platform'].includes(n.kind))
   const mode = editing?.mode
   const sharing = mode === 'share' || mode === 'unshare'
   const options = catalog.resources.filter(n => n.kind !== 'host' && (mode === 'share'

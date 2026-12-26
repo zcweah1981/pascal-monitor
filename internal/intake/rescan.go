@@ -94,6 +94,8 @@ func (db *Store) heartbeat(token string) (map[string]bool, error) {
 // Clone the nested slices: callers may still be using the original snapshot.
 func scanPayload(s discovery.Snapshot) ([]byte, error) {
 	s.CollectedAt = time.Time{}
+	s.Units = slices.Clone(s.Units)
+	slices.Sort(s.Units)
 	s.Services = append([]discovery.Service{}, s.Services...)
 	for i := range s.Services {
 		networks := slices.Clone(s.Services[i].Networks)

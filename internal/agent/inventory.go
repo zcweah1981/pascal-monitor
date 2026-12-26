@@ -52,10 +52,19 @@ func inventory(host, scope string, list, read reader, stat func(string) (os.File
 	if !discovery.ValidIdentifier(host) {
 		return r, invalid
 	}
+	var sockets map[string]string
 	switch scope {
 	case "host":
 		r.Snapshot = s
 		return r, nil
+	case "systemd", "full":
+		s.Version = 4
+		s.Systemd, s.Units, sockets = nativeInventory()
+		if scope == "systemd" {
+			r.Snapshot = s
+			return r, nil
+		}
+		scope = "auto"
 	case "docker", "caddy", "nginx", "auto":
 	default:
 		return r, invalid
@@ -89,7 +98,7 @@ func inventory(host, scope string, list, read reader, stat func(string) (os.File
 		if scope != kind && scope != "auto" {
 			continue
 		}
-		routes, status := detectProxy(kind, containers, read, stat)
+		routes, status := detectProxy(kind, containers, read, stat, unitResolver(containers, sockets))
 		if kind == "caddy" {
 			r.Caddy = status
 		} else {
@@ -133,7 +142,7 @@ func inventory(host, scope string, list, read reader, stat func(string) (os.File
 			if !slices.ContainsFunc(unique, func(t discovery.Route) bool { return t.Proxy == r.Proxy && t.Domain == b.Redirect }) {
 				r.Bindings[k].Redirect = ""
 			} else {
-				s.Version = 3
+				s.Version = max(3, s.Version)
 			}
 		}
 	}
@@ -147,7 +156,7 @@ func inventory(host, scope string, list, read reader, stat func(string) (os.File
 	return r, nil
 }
 
-func detectProxy(kind string, containers []containerInfo, read reader, stat func(string) (os.FileInfo, error)) ([]discovery.Route, string) {
+func detectProxy(kind string, containers []containerInfo, read reader, stat func(string) (os.FileInfo, error), unit func(string, string) string) ([]discovery.Route, string) {
 	file := "/etc/caddy/Caddyfile"
 	if kind == "nginx" {
 		file = "/etc/nginx/nginx.conf"
@@ -172,7 +181,7 @@ func detectProxy(kind string, containers []containerInfo, read reader, stat func
 		}
 		var found []discovery.Route
 		if kind == "caddy" {
-			found, err = parseCaddy(proxy, data, true)
+			found, err = parseCaddy(proxy, data, true, unit)
 		} else {
 			found, err = nginxSites(proxy, data)
 		}
@@ -183,7 +192,9 @@ func detectProxy(kind string, containers []containerInfo, read reader, stat func
 		if proxy == "" {
 			for i := range found {
 				found[i].Proxy = "local-" + kind
-				found[i].Bindings = []discovery.Binding{{Unresolved: "external"}}
+				if len(found[i].Bindings) != 1 || found[i].Bindings[0].Unit == "" {
+					found[i].Bindings = []discovery.Binding{{Unresolved: "external"}}
+				}
 			}
 		}
 		routes = append(routes, found...)

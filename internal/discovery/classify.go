@@ -9,6 +9,7 @@ import (
 )
 
 type Preview struct {
+	Systemd     string      `json:"systemd,omitempty"`
 	Version     int         `json:"version"`
 	Host        string      `json:"host"`
 	CollectedAt time.Time   `json:"collectedAt"`
@@ -110,7 +111,7 @@ func Classify(s Snapshot) (Preview, error) {
 		return Preview{}, invalid
 	}
 	p := Preview{
-		Version: s.Version, Host: s.Host, CollectedAt: s.CollectedAt,
+		Systemd: s.Systemd, Version: s.Version, Host: s.Host, CollectedAt: s.CollectedAt,
 		Docker: s.Docker, Proxy: s.Proxy, Edges: []Edge{},
 	}
 	host := Candidate{
@@ -134,6 +135,11 @@ func Classify(s Snapshot) (Preview, error) {
 		}
 		services[v.Name] = c
 	}
+	for _, unit := range s.Units {
+		title := strings.TrimSuffix(unit, ".service")
+		p.Candidates = append(p.Candidates, Candidate{Key: s.Host + "/systemd/" + unit, Kind: "systemd", Name: unit, Projects: []string{title}, Evidence: "systemd-local", Confidence: "low"})
+		host.Projects = append(host.Projects, title)
+	}
 	proxyTargets := map[string][]string{}
 	for _, r := range s.Routes {
 		site := Candidate{
@@ -147,6 +153,20 @@ func Classify(s Snapshot) (Preview, error) {
 		for _, binding := range bindings {
 			if binding.Unresolved != "" && site.Evidence == "route-unresolved" && len(bindings) == 1 {
 				site.Evidence = "route-unresolved:" + binding.Unresolved
+			}
+			if binding.Unit != "" {
+				title := strings.TrimSuffix(binding.Unit, ".service")
+				site.Projects = append(site.Projects, title)
+				site.Evidence = "systemd-socket"
+				key := s.Host + "/systemd/" + binding.Unit
+				proof := "route:" + r.Proxy + "/unix/" + binding.Unit + "/" + r.Domain + "/default"
+				if proxy := services[r.Proxy]; proxy != nil {
+					proxyTargets[r.Proxy] = append(proxyTargets[r.Proxy], title)
+					p.Edges = append(p.Edges, Edge{site.Key, proxy.Key, proof}, Edge{proxy.Key, key, proof})
+				} else {
+					p.Edges = append(p.Edges, Edge{site.Key, key, "systemd-socket"})
+				}
+				continue
 			}
 			proxy, target, proof, ok := r.match(binding, s.Services)
 			if !ok {
@@ -184,7 +204,7 @@ func Classify(s Snapshot) (Preview, error) {
 		}
 	}
 	// A direct same-proxy redirect suggests ownership, never a forwarding edge.
-	if s.Version == 3 {
+	if s.Version >= 3 {
 		bySite := map[string]Candidate{}
 		for _, n := range p.Candidates {
 			if n.Kind == "site" {

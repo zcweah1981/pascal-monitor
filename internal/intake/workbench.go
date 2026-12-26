@@ -174,7 +174,7 @@ func (b *board) frame(tx *sql.Tx, space, raw string, at int64) error {
 			sec = p.Seconds
 		}
 		switch {
-		case offline && (kind == "host" || kind == "container" || kind == "database"):
+		case offline && (kind == "host" || kind == "systemd" || kind == "container" || kind == "database"):
 			p = point{State: "unknown", Text: "设备离线"}
 		case expiry:
 			p = point{State: "bad", Text: "域名到期告警中"}

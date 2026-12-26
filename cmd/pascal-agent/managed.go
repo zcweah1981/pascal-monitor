@@ -44,6 +44,9 @@ func managed(ctx context.Context, args []string, out io.Writer) error {
 			}
 			return json.NewEncoder(out).Encode(report.Snapshot)
 		}
+		if report.Snapshot.Systemd != "" {
+			fmt.Fprintf(out, "systemd · %s（%d 项服务）\n", report.Snapshot.Systemd, len(report.Snapshot.Units))
+		}
 		fmt.Fprintf(out, "Docker · %s（%d 个容器）\nCaddy · %s\nNginx · %s\n识别到 %d 个站点\n", report.Docker, len(report.Snapshot.Services), report.Caddy, report.Nginx, len(report.Snapshot.Routes))
 		return nil
 	case "resident":

@@ -156,6 +156,7 @@ func TestRescanKeepsCheckAndSampleWindow(t *testing.T) {
 func TestRescanOrderDoesNotCreateRevisions(t *testing.T) {
 	db := fleetStore(t)
 	token, s := scanDevice(t, db, "a", "west")
+	s.Version, s.Systemd, s.Units = 4, "ok", []string{"worker.service", "api.service"}
 	s.Services = append(s.Services, discovery.Service{Name: "edge", Instance: "x", State: "running", Networks: []string{"front"}})
 	s.Routes = []discovery.Route{{Domain: "a.example", Proxy: "edge", Bindings: []discovery.Binding{{Upstream: "web"}, {Upstream: "other", Conditional: true}}}, {Domain: "b.example", Proxy: "edge", Bindings: []discovery.Binding{{Upstream: "web"}}}}
 	if _, err := db.save(token, s); err != nil {
@@ -163,6 +164,7 @@ func TestRescanOrderDoesNotCreateRevisions(t *testing.T) {
 	}
 	s.Services[0].Networks = []string{"back", "front"}
 	s.Services[0], s.Services[1] = s.Services[1], s.Services[0]
+	s.Units[0], s.Units[1] = s.Units[1], s.Units[0]
 	bindings := s.Routes[0].Bindings
 	bindings[0], bindings[1] = bindings[1], bindings[0]
 	s.Routes[0], s.Routes[1] = s.Routes[1], s.Routes[0]

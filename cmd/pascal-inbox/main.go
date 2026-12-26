@@ -59,6 +59,10 @@ func (i *inbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "watch" {
+		watch(os.Args[2])
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "pull" {
 		if err := pull(os.Args[2]); err != nil {
 			os.Exit(1)

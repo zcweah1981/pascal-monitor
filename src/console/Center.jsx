@@ -409,7 +409,7 @@ export function Impact({ event, catalog, go }) {
   const { incoming, target, context, impacted } = incidentScope(event, catalog, nodes)
   const signals = [...context, event.Key].map(k => nodes.get(k)).filter(Boolean)
   const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
-  const internal = ['host','container','database'].includes(target?.kind)
+  const internal = ['host','container', 'systemd','database'].includes(target?.kind)
   const publicSites = internal ? (event.Rule === 'offline'
     ? catalog.resources.filter(n => n.host === target.host && n.kind === 'site')
     : impacted.filter(n => n.kind === 'site')) : []

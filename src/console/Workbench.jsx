@@ -398,7 +398,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const monitored = list.filter((n) => n.checks.length)
   const recent = monitored.filter((n) => n.latest?.At)
   const services = monitored.filter((n) => n.kind === 'site')
-  const inside = monitored.filter((n) => ['container', 'database', 'host'].includes(n.kind))
+  const inside = monitored.filter((n) => ['container', 'systemd', 'database', 'host'].includes(n.kind))
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
   const event = incidents.find((e) => e.ID === fault) || incidents[0]

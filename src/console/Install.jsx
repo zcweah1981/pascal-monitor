@@ -108,6 +108,8 @@ export function Install({ host, code, discovery }) {
                 }}
               >
                 <option value="host">主机指标、版本与心跳</option>
+                <option value="systemd">主机和本机 systemd 服务</option>
+                <option value="full">Docker、Caddy、Nginx 和 systemd 服务</option>
                 <option value="auto">自动检测 Docker、Caddy 和 Nginx</option>
                 <option value="docker">只读 Docker 列表</option>
                 <option value="caddy">Docker 和 Caddy</option>
@@ -131,7 +133,7 @@ export function Install({ host, code, discovery }) {
             }
           </small>
           {scope !== 'host' && (
-            <small>按需启动本机只读助手，读取容器列表及获准的标准代理配置。不会改变容器或代理设置。</small>
+            <small>{['full','systemd'].includes(scope) ? '只读识别本地服务名和激活状态，不读取服务环境、命令或日志。按需激活的服务请先核对运行预期。' : '按需启动本机只读助手，读取容器列表及获准的标准代理配置。不会改变容器或代理设置。'}</small>
           )}
           <strong>在目标服务器的 Bash 终端运行</strong>
         </>

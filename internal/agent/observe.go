@@ -22,6 +22,8 @@ var instanceID = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func (r Reading) Valid() bool {
 	switch r.State {
+	case "active", "failed", "inactive":
+		return r.Instance == "" && r.CPU == nil && r.Memory == nil && r.Restarts == nil && r.Limit == nil
 	case "missing", "unknown":
 		return r.Instance == ""
 	case "running", "stopped", "exited":
@@ -33,12 +35,13 @@ func (r Reading) Valid() bool {
 func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[string]Reading {
 	out := map[string]Reading{}
 	graph, err := discovery.Classify(s)
-	if err != nil || s.Docker != "ok" {
+	if err != nil {
 		for _, key := range watch {
 			out[key] = Reading{State: "unknown"}
 		}
 		return out
 	}
+	out = unitReadings(ctx, s, watch)
 	states := map[string]string{}
 	for _, v := range s.Services {
 		states[v.Instance] = v.State
@@ -53,6 +56,13 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 	defer cancel()
 	jobs := make(chan string, len(watch))
 	for _, key := range watch {
+		if _, ok := out[key]; ok {
+			continue
+		}
+		if s.Docker != "ok" {
+			out[key] = Reading{State: "unknown"}
+			continue
+		}
 		jobs <- key
 	}
 	close(jobs)

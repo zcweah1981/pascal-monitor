@@ -1,6 +1,12 @@
 # Linux Agent 单次只读采集
 
-[入口](../cmd/pascal-agent/main_linux.go) · [采集器](../internal/agent/) · [快照 v1 与 v2](discovery.md)
+[入口](../cmd/pascal-agent/main_linux.go) · [采集器](../internal/agent/) · [快照 v1–v4](discovery.md)
+
+## 本机服务只读接入
+
+在设备的安装或采集范围中选「主机和本机 systemd 服务」或包含容器及代理的完整范围。对应 `systemd` 和 `full`，原 `auto` 不扩权。先预检再复扫。在发现明细中核对同名服务、项目和运行预期，预览确认后才建立检查。无需修改本机服务。回退到旧 Agent 前先把范围恢复至原值。
+
+读取助手仅运行固定的 systemctl 列表查询，识别本地普通单元文件和本地套接字激活目标，不采集环境、命令、描述与日志。未加载且无激活证据的单元及模板实例不在范围内。设备健康沿用原读数映射，服务只上报 active、failed、inactive 和 unknown。持续运行的服务未激活或失败按异常处理，读不到或状态过渡时为未知。按需激活或执行完退出的服务可能正常处于 inactive，建议仅保留候选。撤销、断开与重新配对会重置相关检查起点。
 
 本页描述默认采集路径。构建使用 Go 1.24+。单独的 [ops 本机维护命令](operations.md) 使用独立授权，不参与采样、发现或初始化。
 

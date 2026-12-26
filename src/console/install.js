@@ -118,7 +118,7 @@ export function quickCommand({ origin, host, hashes, scope, action }) {
   if (
     !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||
     !identifier.test(host) ||
-    !['host', 'docker', 'caddy', 'nginx', 'auto'].includes(scope) ||
+    !['host', 'docker', 'caddy', 'nginx', 'auto', 'systemd', 'full'].includes(scope) ||
     !['install', 'scope', 'upgrade', 'uninstall', 'check', 'status', 'enable-tasks', 'disable-tasks'].includes(action) ||
     !/^[a-f0-9]{64}$/.test(hashes?.installer)
   )

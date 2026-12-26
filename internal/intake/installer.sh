@@ -9,7 +9,7 @@ fail() { echo "$1" >&2; exit 1; }
 [ "$#" = 4 ] || fail "安装参数不完整"
 action=$1 origin=$2 host=$3 scope=$4
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ && $origin =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || fail "无效的主机标识或服务地址"
-case $scope in host|docker|caddy|nginx|auto) ;; *) fail "未知采集范围" ;; esac
+case $scope in host|docker|caddy|nginx|auto|systemd|full) ;; *) fail "未知采集范围" ;; esac
 case $action in install|check|scope|upgrade|uninstall|status|enable-tasks|disable-tasks) ;; *) fail "未知操作" ;; esac
 for tool in systemctl systemd-run sha256sum flock getent cmp; do command -v "$tool" >/dev/null || fail "缺少 $tool"; done
 [ -d /run/systemd/system ] || fail "需要 systemd 系统服务"
@@ -135,7 +135,7 @@ EOF
  scope)
    check_units
    old=$(cat "$private/scope")
-   case $old in host|docker|caddy|nginx|auto) ;; *) fail "原采集范围无效" ;; esac
+   case $old in host|docker|caddy|nginx|auto|systemd|full) ;; *) fail "原采集范围无效" ;; esac
    grep -Fxq "ExecStart=$bin inventory $host $old" "$private/$reader" || fail "读取助手配置不匹配"
    preflight "$bin" "$scope"
    [ "$scope" != "$old" ] || exit 0

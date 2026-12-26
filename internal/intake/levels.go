@@ -135,7 +135,7 @@ func devicePolicy(tx *sql.Tx, space, host string) (policy, error) {
 	}
 	// Use a common tick so a 120 s and a 300 s check can both be sampled on time.
 	var tick int
-	e = scanRows(tx, `SELECT DISTINCT c.seconds FROM checks c JOIN resources r ON r.space=c.space AND r.key=c.resource WHERE c.space=? AND r.host=? AND c.kind IN ('host','container','database')`, func(row *sql.Rows) error {
+	e = scanRows(tx, `SELECT DISTINCT c.seconds FROM checks c JOIN resources r ON r.space=c.space AND r.key=c.resource WHERE c.space=? AND r.host=? AND c.kind IN ('host','container','database','systemd')`, func(row *sql.Rows) error {
 		var sec int
 		if err := row.Scan(&sec); err != nil {
 			return err
