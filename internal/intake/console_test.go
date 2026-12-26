@@ -2,8 +2,10 @@ package intake
 
 import (
 	"bytes"
+	"compress/gzip"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,14 +17,61 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
 
+func TestConsoleAssetEncoding(t *testing.T) {
+	h := new(Store).Handler()
+	for _, file := range []string{"app.js", "app.css"} {
+		raw, err := assets.ReadFile("web/" + file)
+		if os.IsNotExist(err) {
+			t.Skip("build the console first")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for accept, compressed := range map[string]bool{
+			"": false, "br": false, "gzip;q=0, br": false, "gzip;q=0.0": false,
+			"gzip, deflate, br": true, "GZip": true, "gzip;q=1": true,
+		} {
+			req := httptest.NewRequest("GET", "https://lab/"+file, nil)
+			req.Header.Set("Accept-Encoding", accept)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != 200 || w.Header().Get("Vary") != "Accept-Encoding" || (w.Header().Get("Content-Encoding") == "gzip") != compressed {
+				t.Fatalf("%s %q: %d %v", file, accept, w.Code, w.Header())
+			}
+			body := w.Body.Bytes()
+			if compressed {
+				if len(body) >= len(raw) {
+					t.Fatal("no reduction", file)
+				}
+				r, err := gzip.NewReader(w.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err = io.ReadAll(r)
+				r.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Equal(body, raw) {
+				t.Fatal("asset mismatch", file)
+			}
+		}
+	}
+}
+
 func TestConsoleScriptPolicy(t *testing.T) {
 	h := new(Store).Handler()
 	var previous string
 	for range 2 {
 		req := httptest.NewRequest("GET", "https://lab/", nil)
 		req.Header.Set("Accept", "text/html")
+		req.Header.Set("Accept-Encoding", "gzip")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
+		if w.Header().Get("Content-Encoding") != "" || w.Header().Get("Vary") != "Accept" {
+			t.Fatal("dynamic page encoding changed")
+		}
 		policy := w.Header().Get("Content-Security-Policy")
 		_, tail, found := strings.Cut(policy, "'nonce-")
 		nonce, _, _ := strings.Cut(tail, "'")

@@ -1,12 +1,15 @@
 package intake
 
 import (
+	"bytes"
+	"compress/gzip"
 	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,11 +43,37 @@ func (a *attempts) allow(now time.Time, user string) bool {
 	return true
 }
 
+func acceptsGzip(header http.Header) bool {
+	for _, line := range header.Values("Accept-Encoding") {
+		for item := range strings.SplitSeq(line, ",") {
+			name, param, weighted := strings.Cut(item, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+				continue
+			}
+			if !weighted {
+				return true
+			}
+			key, value, _ := strings.Cut(strings.TrimSpace(param), "=")
+			q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			return strings.EqualFold(key, "q") && err == nil && q > 0 && q <= 1
+		}
+	}
+	return false
+}
+
 func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 	var limit attempts
 	downloadRoutes(mux)
 	for path, file := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css"} {
 		content, err := assets.ReadFile("web/" + file)
+		var compressed []byte
+		if file != "index.html" && err == nil {
+			var buf bytes.Buffer
+			z := gzip.NewWriter(&buf)
+			if _, e := z.Write(content); e == nil && z.Close() == nil && buf.Len() < len(content) {
+				compressed = buf.Bytes()
+			}
+		}
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -63,6 +92,13 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 			if err != nil {
 				w.WriteHeader(503)
 				return
+			}
+			if compressed != nil {
+				w.Header().Set("Vary", "Accept-Encoding")
+				if acceptsGzip(r.Header) {
+					w.Header().Set("Content-Encoding", "gzip")
+					body = compressed
+				}
 			}
 			w.Header().Set("Content-Type", map[string]string{"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8", "app.css": "text/css; charset=utf-8"}[file])
 			w.Write(body)

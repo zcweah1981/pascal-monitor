@@ -1,5 +1,7 @@
 # M1.3 管理控制台
 
+服务启动时为 app.js 和 app.css 生成 gzip 副本。客户端明确接受 gzip 才返回压缩内容，未声明或指定 gzip;q=0 时返回原文件。保留 no-store，并用 Vary 区分编码。动态首页、API、安装包不参与此压缩。
+
 [默认入口](https://www.biztint.com/) · [接入服务与部署](intake.md) · [控制台源码](../src/console/main.jsx) · [权限测试](../internal/intake/console_test.go)
 
 新工作空间从[接入中心](entry.md)创建项目，可直接接入网址或安装 VPS Agent。通过[托管应用](hosting.md)验证 API 授权、关联环境和域名。在同一入口进行 [Supabase 与数据库检查](databases.md)。
