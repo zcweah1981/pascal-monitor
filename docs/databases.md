@@ -53,7 +53,13 @@ Snapshot.Health 记录对应来源的状态、耗时和汇总数值。约 5 分�
 | --- | --- |
 | Supabase 公开 API | Auth 200，REST 根路径 401，呈现访问受限。当时管理 API 仅验证模拟响应。M1.5.5 使用补充的管理令牌通过独立工作空间列举、预览和确认，REST 和数据库服务均为 ACTIVE_HEALTHY。两个授权对应不同项目，仍缺同项目直连和真实撤权证据 |
 | PostgreSQL 17 | 连接与查询成功，读取 1 个连接和 7771827 字节。取消 LOGIN 后授权被拒，恢复后查询成功 |
-| MySQL 8.4 | 专用测试身份在 information_schema 执行 SELECT 1，读到 1 个连接。锁定账号显示连接失败，暂未精确区分锁定原因。解锁后恢复 |
+| MySQL 8.4 | 专用测试身份在 information_schema 执行 SELECT 1，读到 1 个连接。原版本锁定账号显示连接失败，解锁后恢复。新版本判定见下文 |
 | Redis 7 | PING 与 INFO 成功。取消 INFO 后两项指标未知，取消 PING 后连接正常、查询被拒，恢复后读数重新出现 |
 
 A05 部分通过。自建实例在独立临时网络内验证，未验证生产 CA 与 Supabase 数据库网络，也未在用户项目上撤销真实平台密钥。
+
+### MySQL 登录诊断
+
+托管接口沿用 v1。按 [MySQL 错误编号](https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html)区分管理员锁定（3118，LOCKED）、临时锁定（3955，TEMP_LOCKED）、密码过期（1862，PASSWORD_EXPIRED）和授权被拒（1044、1045，DENIED）。其他连接失败保留 FAILED，不按错误正文猜测原因。旧控制台对新增状态显示未知，整体仍为 DEGRADED，升级时同步替换控制台。
+
+连接未成功时查询与容量未知。先请数据库管理员核对专用账号，在接入中心重新预览，核对项目下独立网站检测。不要据此推断数据库进程已停止或重启服务。监控不会自动解锁或修改凭据。

@@ -3,12 +3,15 @@ package hosting
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 func TestSupabaseIndependent(t *testing.T) {
@@ -101,5 +104,14 @@ func TestDatabaseScope(t *testing.T) {
 	p.DatabaseProfiles(dir, "other")
 	if _, e := p.Snapshot(Choice{ID: row.key(), Env: "postgres"}); e != Missing {
 		t.Fatal("missing")
+	}
+}
+
+func TestMySQLFailureCodes(t *testing.T) {
+	for code, want := range map[uint16]string{3118: "LOCKED", 3955: "TEMP_LOCKED", 1862: "PASSWORD_EXPIRED", 1044: "DENIED", 1045: "DENIED", 1040: "FAILED"} {
+		err := fmt.Errorf("connect: %w", &mysql.MySQLError{Number: code, Message: "private account details"})
+		if got := failure(err); got != want {
+			t.Errorf("%d: got %s, want %s", code, got, want)
+		}
 	}
 }

@@ -30,10 +30,11 @@ function Evidence({ snap, project, resources, go, attach, issue }) {
     const cloud = snap.Env === 'services'
     const external = snap.Env === 'public'
     const http = code => code ? 'HTTP ' + code : '无响应'
-    const signal = key => state[key] || '未知'
+    const signal = key => key === 'FAILED' ? '检查失败' : state[key] || '未知'
+    const accountIssue = { LOCKED: '数据库账号已锁定', TEMP_LOCKED: '数据库账号暂时锁定', PASSWORD_EXPIRED: '数据库密码已过期' }[h.Connection]
     const ms = n => n == null ? '' : ' · ' + n + ' ms'
     const problem = status === 'RESTRICTED' ? '' : external ? [h.AuthCode !== 200 && 'Auth 探测',h.RestCode !== 200 && 'REST 根路径探测'].filter(Boolean).join('、') : cloud ? [h.API === 'UNHEALTHY' && 'REST API', h.Database === 'UNHEALTHY' && '数据库服务'].filter(Boolean).join('、')
-      : h.Connection === 'DENIED' ? '数据库授权' : h.Connection === 'FAILED' ? '数据库连接' : ['FAILED','DENIED'].includes(h.Query) ? '只读查询' : ''
+      : accountIssue ? accountIssue : h.Connection === 'DENIED' ? '数据库授权' : h.Connection === 'FAILED' ? '数据库连接' : ['FAILED','DENIED'].includes(h.Query) ? '只读查询' : ''
     return <>
       <div className="between"><b>{snap.Name} · {snap.Label}</b><span className={problem && !issue ? 'red' : ''}>{issue && '上次记录 · '}{state[status] || '未知'}</span></div>
       {external ? <>
@@ -43,11 +44,11 @@ function Evidence({ snap, project, resources, go, attach, issue }) {
         <span>REST API · {signal(h.API)}　数据库服务 · {signal(h.Database)}</span>
         <small>来源为 Supabase 管理 API。未验证应用凭据或 SQL 查询。</small>
       </> : <>
-        <span>连接 · {signal(h.Connection)}{ms(h.ConnectMS)}　{snap.Env === 'redis' ? 'PING' : 'SELECT 1'} · {signal(h.Query)}{ms(h.QueryMS)}</span>
+        <span>连接 · {accountIssue || signal(h.Connection)}{ms(h.ConnectMS)}　{snap.Env === 'redis' ? 'PING' : 'SELECT 1'} · {signal(h.Query)}{ms(h.QueryMS)}</span>
         <small>{snap.Env === 'postgres' ? '库内连接' : '实例连接'} · {h.Clients ?? '未知'}　{snap.Env === 'redis' ? '内存' : '库大小'} · {h.Bytes == null ? '未知' : (h.Bytes / 1048576).toFixed(2) + ' MiB'}</small>
       </>}
       <small>备份 · 未验证</small>
-      {problem && !issue && <span className="warn">{problem}异常，可能影响「{project?.title}」依赖此服务的功能。请核对下方独立检查。</span>}
+      {problem && !issue && <span className="warn">{problem}{!accountIssue && '异常'}，可能影响「{project?.title}」依赖此服务的功能。请核对下方独立检查。</span>}
       {problem && !issue && (sites.length ? sites.map(n => <button key={n.key} className="between item" disabled={!go} onClick={() => go('resources',n.key)}><span>{n.name}</span><span>{n.latest?.Text || '待验证'}</span></button>) : <small>该项目暂无独立网站检查。</small>)}
     </>
   }

@@ -77,7 +77,20 @@ func elapsed(start time.Time) *int64 { n := time.Since(start).Milliseconds(); re
 func failure(e error) string {
 	var pg *pq.Error
 	var my *mysql.MySQLError
-	if errors.As(e, &pg) && pg.Code.Class() == "28" || errors.As(e, &my) && (my.Number == 1045 || my.Number == 1044) || strings.HasPrefix(e.Error(), "WRONGPASS") || strings.HasPrefix(e.Error(), "NOAUTH") {
+	if errors.As(e, &my) {
+		switch my.Number {
+		case 3118:
+			return "LOCKED"
+		case 3955:
+			return "TEMP_LOCKED"
+		case 1862:
+			return "PASSWORD_EXPIRED"
+		case 1044, 1045:
+			return "DENIED"
+		}
+		return "FAILED"
+	}
+	if errors.As(e, &pg) && pg.Code.Class() == "28" || strings.HasPrefix(e.Error(), "WRONGPASS") || strings.HasPrefix(e.Error(), "NOAUTH") {
 		return "DENIED"
 	}
 	return "FAILED"
