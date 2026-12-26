@@ -46,6 +46,35 @@ func TestNginxCertificateEvidenceIsScopedAndRedacted(t *testing.T) {
 		}
 	}
 }
+func TestNginxForwardedHeaders(t *testing.T) {
+	const common = `proxy_http_version 1.1;
+ proxy_set_header Host $host;
+ proxy_set_header X-Real-IP $remote_addr;
+ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+ proxy_set_header X-Forwarded-Proto $scheme;`
+	for _, tc := range []struct {
+		directives string
+		ok         bool
+	}{
+		{common + " proxy_pass http://app:8080;", true},
+		{"proxy_pass http://app:8080; " + common, true},
+		{common + " proxy_pass http://$target:8080;", false},
+		{common + " proxy_pass http://app:8080; proxy_pass http://other:80;", false},
+		{"proxy_set_header Host other.example; proxy_pass http://app:8080;", false},
+		{"include extra.conf; proxy_pass http://app:8080;", false},
+		{"proxy_set_header Authorization secret; proxy_pass http://app:8080;", false},
+	} {
+		config := "server { listen 443 ssl; server_name demo.example; location / { " + tc.directives + " } }"
+		rows, _ := nginxSites("edge", []byte(config))
+		if !tc.ok && len(rows) != 0 {
+			t.Error("accepted unsupported location")
+		}
+		if tc.ok && (len(rows) != 1 || len(rows[0].Bindings) != 1 || rows[0].Bindings[0].Upstream != "app" || rows[0].Certificate) {
+			t.Error("missing literal root route")
+		}
+	}
+}
+
 func TestInventoryReadOnlyBindings(t *testing.T) {
 	list := func(path string) ([]byte, error) {
 		if path != "/run/docker.sock" {

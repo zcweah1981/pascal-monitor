@@ -67,6 +67,8 @@ server {
 }
 ```
 
+Nginx 根路径允许在唯一静态 proxy_pass 前后配置 proxy_http_version 1.0 或 1.1，以及 `Host $host`、`X-Real-IP $remote_addr`、`X-Forwarded-For $proxy_add_x_forwarded_for`、`X-Forwarded-Proto $scheme` 四类标准 proxy_set_header。动态上游、其他请求头、额外引用和多目标不自动连边。
+
 指定 `-network` 使用 v1 简单模式，支持上方块的重复组合和注释。Nginx 使用 `-format nginx` 且需要指定网络。这些片段用于测试，不用于部署。
 
 Caddy 省略 `-network` 时启用 v2。只读解析单文件、分行书写的具名站点块。支持默认与带匹配器的 reverse_proxy、单层 handle 或 handle_path、redir 及已定义的简单 tls、encode 片段引用。先从只读挂载核对入口容器名，再用 `-proxy` 指定。仅根据 Docker 列表中的网络交集及精确名称判断归属。

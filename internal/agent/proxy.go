@@ -32,7 +32,11 @@ func proxyFile(path string) ([]byte, error) {
 // Only recognize complete, literal HTTPS root blocks. Never load includes,
 // expand placeholders, query a proxy admin API, or read referenced TLS files.
 var caddyBlock = regexp.MustCompile(`^\s*(?:https://)?([A-Za-z0-9.-]+)\s*\{\s*(?:reverse_proxy)\s+(?:https?://)?([A-Za-z0-9_-]+):([0-9]+)\s*\}`)
-var nginxBlock = regexp.MustCompile(`^\s*server\s*\{\s*listen\s+443\s+ssl\s*;\s*server_name\s+([A-Za-z0-9.-]+)\s*;\s*(ssl_certificate\s+/[A-Za-z0-9_./-]+\s*;\s*ssl_certificate_key\s+/[A-Za-z0-9_./-]+\s*;\s*)?location\s+/\s*\{\s*proxy_pass\s+https?://([A-Za-z0-9_-]+):([0-9]+)/?\s*;\s*\}\s*\}`)
+
+// Only allow literal transport settings that leave the single upstream unchanged.
+const nginxForwarding = `(?:(?:proxy_http_version\s+1\.[01]|proxy_set_header\s+(?:Host\s+\$host|X-Real-IP\s+\$remote_addr|X-Forwarded-For\s+\$proxy_add_x_forwarded_for|X-Forwarded-Proto\s+\$scheme))\s*;\s*)*`
+
+var nginxBlock = regexp.MustCompile(`^\s*server\s*\{\s*listen\s+443\s+ssl\s*;\s*server_name\s+([A-Za-z0-9.-]+)\s*;\s*(ssl_certificate\s+/[A-Za-z0-9_./-]+\s*;\s*ssl_certificate_key\s+/[A-Za-z0-9_./-]+\s*;\s*)?location\s+/\s*\{\s*` + nginxForwarding + `proxy_pass\s+https?://([A-Za-z0-9_-]+):([0-9]+)/?\s*;\s*` + nginxForwarding + `\}\s*\}`)
 var comment = regexp.MustCompile(`(?m)#[^\n]*`)
 
 func parseRoutes(cfg Config, data []byte) ([]discovery.Route, error) {
