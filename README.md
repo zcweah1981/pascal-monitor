@@ -22,6 +22,10 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 在仓库根目录执行 `npm ci`、`npm run build:agents`、`npm run build:console`，然后执行 `go build ./cmd/pascal-server`。正式界面随服务端二进制交付。每次前端改动后重新构建，使用 HTTPS 访问。
 
+## Community 内部候选包
+
+完成上述 Agent 和控制台构建后，以 Python 3 执行 `python scripts/community-package.py amd64` 或 `python scripts/community-package.py arm64`。输出位于已忽略的 `.tools/community/`，终端显示包摘要。运行 `python tests/community-package.py <压缩包路径>` 核对内容、校验和与 Compose 约束，需要本机有 Docker Compose。按[隔离安装手册](docs/community.md)从新目录启动。包未签名，不用于公开发布。
+
 ## 交互原型
 
 使用 Node.js 22 或 24 与 npm，在仓库根目录执行。首次检出运行 `npm ci`，已有本项目服务时直接打开页面。

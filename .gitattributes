@@ -1,1 +1,2 @@
 internal/intake/installer.sh text eol=lf
+deploy/community-install.sh text eol=lf
