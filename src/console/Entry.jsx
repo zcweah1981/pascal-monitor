@@ -1,3 +1,4 @@
+import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
 import React, { useState } from 'react'
 import { Globe, HardDrives } from '@phosphor-icons/react'
@@ -70,6 +71,7 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
       </div>
       <Hosted {...{ catalog, data, request, reload, go }}
         attach={(id,domain) => { choose(id); change('https://' + domain); open('web') }} />
+      <JobEntry key={data.Space} {...{ catalog, data, request, reload, current }} />
       {mode && (
         <Modal close={e => {
           e.preventDefault()

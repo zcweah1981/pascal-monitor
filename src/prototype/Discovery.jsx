@@ -1,3 +1,4 @@
+import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
 import React, { useState, useEffect } from 'react'
 import {
@@ -148,6 +149,7 @@ export function Setup({ rows, denied, commit, show, views, go, role, projects, o
         <span className="demoLabel">模拟环境 · 不连接真实主机</span>
       </div>
       {step === 0 && <HostedDemo projects={projects} />}
+      {step === 0 && <JobEntry demo data={{}} catalog={{ projects: projects.map(p => ({id:p.id,title:p.name})) }} />}
       {band}
       {step === 0 && (
         <>

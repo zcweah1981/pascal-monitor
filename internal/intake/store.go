@@ -202,7 +202,13 @@ func migrate(db *sql.DB) (err error) {
 		if _, err = tx.Exec(hostedSchema + "PRAGMA user_version=14;"); err != nil {
 			return err
 		}
+		fallthrough
 	case 14:
+		if _, err = tx.Exec(jobSchema + "PRAGMA user_version=15;"); err != nil {
+			return err
+		}
+		fallthrough
+	case 15:
 	default:
 		return invalid
 	}

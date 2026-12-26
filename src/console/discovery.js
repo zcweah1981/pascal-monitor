@@ -1,4 +1,5 @@
 export const kinds = {
+  job: '任务回执',
   host: '宿主机',
   domain: '域名',
   certificate: 'TLS 证书',
@@ -24,6 +25,7 @@ const reasons = {
   'one-off': '一次性任务',
 }
 const sources = {
+  receipt: '主动回执',
   host: '设备身份',
   'no-compose-labels': '缺少完整 Compose 标签',
   'proxy-routes': '共享网络与转发配置',

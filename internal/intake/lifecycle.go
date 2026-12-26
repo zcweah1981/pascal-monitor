@@ -75,6 +75,9 @@ func (o *overview) lifecycleAction(tx *sql.Tx, op string, in input, now int64) e
 		if _, e = tx.Exec("INSERT INTO resource_lifecycle VALUES(?,?,'archived',?,?,?)", o.Space, in.Target, now, o.User, watched); e != nil {
 			return e
 		}
+		if _, e = tx.Exec("DELETE FROM job_monitors WHERE space=? AND resource=?", o.Space, in.Target); e != nil {
+			return e
+		}
 		if _, e = tx.Exec("DELETE FROM checks WHERE space=? AND resource=?", o.Space, in.Target); e != nil {
 			return e
 		}

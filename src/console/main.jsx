@@ -66,6 +66,7 @@ const actions = {
   'project-create': '创建项目',
   'web-confirm': '接入网址',
   protocol: '修改网站协议',
+  'job-create': '接入任务',
   'hosted-bind': '关联托管应用',
   'hosted-revoke': '断开托管应用',
   assertion: '修改网站断言',

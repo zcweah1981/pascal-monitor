@@ -47,6 +47,7 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
+	Job          *jobState      `json:"job,omitempty"`
 	Lifecycle    *lifecycle     `json:"lifecycle,omitempty"`
 	Vantages     []vantage      `json:"vantages,omitempty"`
 	DNS          *point         `json:"dns,omitempty"`
@@ -299,6 +300,12 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	if err := tx.QueryRow("SELECT generation FROM spaces WHERE id=?", o.Space).Scan(&generation); err != nil {
 		return err
 	}
+	if op == "job-create" {
+		if in.Generation != generation {
+			return conflict
+		}
+		return o.createJob(tx, in, now)
+	}
 	if op == "link" || op == "unlink" {
 		if generation != in.Generation {
 			return conflict
@@ -497,7 +504,7 @@ func (o *overview) changed(tx *sql.Tx, op, target string, now int64) error {
 	if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
 		return err
 	}
-	if op == "web-confirm" || op == "resource-archive" || op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
+	if op == "job-create" || op == "web-confirm" || op == "resource-archive" || op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
 		if err := captureVersions(tx, o.Space, op, now); err != nil {
 			return err
 		}

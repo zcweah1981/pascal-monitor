@@ -25,7 +25,7 @@ func (db *Store) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /ready", ready)
 	consoleRoutes(db, mux, ready)
-	for _, action := range []string{"pair", "heartbeat", "snapshots", "disconnect", "health", "tasks", "probe-pair", "probe-pull", "probe-report"} {
+	for _, action := range []string{"pair", "heartbeat", "snapshots", "disconnect", "health", "tasks", "probe-pair", "probe-pull", "probe-report", "receipt"} {
 		mux.HandleFunc("POST /api/pascal/v1/"+action, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
@@ -39,7 +39,7 @@ func (db *Store) Handler() http.Handler {
 				return
 			}
 			limit := int64(4 << 20)
-			if strings.HasPrefix(action, "probe-") {
+			if action == "receipt" || strings.HasPrefix(action, "probe-") {
 				limit = 4096
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -67,6 +67,8 @@ var badBody = errors.New("invalid input")
 
 func (db *Store) handle(action, token string, body io.Reader) (any, error) {
 	switch action {
+	case "receipt":
+		return db.receipt(token, body)
 	case "probe-pair", "probe-pull", "probe-report":
 		return db.probeExchange(action, token, body)
 	case "health", "tasks":

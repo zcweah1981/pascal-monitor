@@ -170,6 +170,9 @@ func refreshChecks(tx *sql.Tx, space string) error {
 		return e
 	}
 	for _, r := range items {
+		if r.kind == "job" {
+			continue
+		}
 		sec := l.resolve(r.key, r.names).seconds(r.kind)
 		if sec != r.seconds {
 			if _, e = tx.Exec("UPDATE checks SET seconds=? WHERE space=? AND resource=? AND kind=?", sec, space, r.key, r.kind); e != nil {

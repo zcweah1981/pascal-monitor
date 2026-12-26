@@ -153,7 +153,7 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 	}()
 	for _, work := range []func(){
 		func() {
-			if db.checkOffline(db.now().Unix()) == nil {
+			if db.checkOffline(db.now().Unix()) == nil && db.expireJobs() == nil {
 				db.checked.Store(db.now().Unix())
 			}
 		},

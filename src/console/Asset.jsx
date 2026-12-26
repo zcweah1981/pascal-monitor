@@ -12,6 +12,13 @@ const phases = { open: '待处理', ack: '已确认', resolved: '已恢复', dis
 function readings(n, device) {
   const v = n.latest || {}
   switch (n.kind) {
+    case 'job':
+      return [
+        ['执行结果', v.Text || '待验证'],
+        ['最近心跳', n.job?.Beat ? when(n.job.Beat) : '未收到'],
+        ['开始时间', n.job?.Run ? when(n.job.Run) : '未收到'],
+        ['下一期限', n.job?.Due ? when(n.job.Due) : '—'],
+      ]
     case 'host':
       return [
         ['CPU', percent(v.CPU)],
@@ -270,7 +277,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       <div className="between">
         <div>
           <small>
-            {kinds[n.kind]} · {n.host || '公网直连'} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
+            {kinds[n.kind]} · {n.host || (n.kind === 'job' ? '主动回执' : '公网直连')} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
           </small>
           <h2>{n.name}</h2>
         </div>
@@ -353,7 +360,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       {monitored ? (
         <>
           <div className="between">
-            <h3>{['host', 'database', 'container'].includes(n.kind) ? 'Agent 采样' : '控制台探测'}</h3>
+            <h3>{n.kind === 'job' ? '任务回执' : ['host', 'database', 'container'].includes(n.kind) ? 'Agent 采样' : '控制台探测'}</h3>
             <small>
               {schedule} · 最近采样 {when(n.latest?.At)}
             </small>

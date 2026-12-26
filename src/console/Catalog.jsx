@@ -1,3 +1,4 @@
+import { JobStatus } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { Entry } from './Entry.jsx'
 import { Lifecycle } from './Lifecycle.jsx'
@@ -366,7 +367,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
     n.name,
     kinds[n.kind],
     n.projects.join('、'),
-    n.host || '公网直连',
+    n.host || (n.kind === 'job' ? '主动回执' : '公网直连'),
     describe(n),
     schedule(n.checks),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
@@ -446,6 +447,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
           )}
         </div>
       )}
+      {project && view === '概览' && <JobStatus {...{ catalog, project }} />}
       {project && view === '概览' && <Hosted {...{ catalog, data, project, go }} />}
       {project && (
         <Workbench

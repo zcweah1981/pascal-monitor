@@ -220,7 +220,7 @@ func TestLifecycle(t *testing.T) {
 	if err != nil || restored.Topology.Candidates[0].Instance != "old" {
 		t.Fatal("restore failed")
 	}
-	if _, err = copyDB.Exec("PRAGMA user_version=15"); err != nil {
+	if _, err = copyDB.Exec("PRAGMA user_version=16"); err != nil {
 		t.Fatal(err)
 	}
 	copyDB.Close()

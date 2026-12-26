@@ -1,0 +1,269 @@
+package intake
+
+import (
+	"database/sql"
+	"encoding/json"
+	"io"
+
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
+)
+
+const jobSchema = `CREATE TABLE job_monitors(
+ space TEXT NOT NULL,resource TEXT NOT NULL,credential BYTEA NOT NULL UNIQUE,
+ due BIGINT NOT NULL,payload BYTEA NOT NULL,PRIMARY KEY(space,resource),
+ FOREIGN KEY(space,resource) REFERENCES resources(space,key));
+ CREATE INDEX job_deadlines ON job_monitors(due) WHERE due>0;`
+
+type evidenceFlags struct{ Model, Tool, Channel string }
+type jobReceipt struct {
+	Event string
+	Run   int64
+	evidenceFlags
+}
+type jobState struct {
+	Source, Phase, Fault                                string
+	Created, Interval, Timeout, Run, Beat, Due, Updated int64
+	evidenceFlags
+}
+
+func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
+	switch in.Operation {
+	case "worker", "hermes", "openclaw", "n8n":
+	default:
+		return badBody
+	}
+	if !validProject(in.Title) || in.Revision < 10 || in.Revision > 2592000 || in.Cursor < 5 || in.Cursor > 604800 {
+		return badBody
+	}
+	var title string
+	if err := tx.QueryRow("SELECT title FROM projects WHERE space=? AND id=?", o.Space, in.Name).Scan(&title); err == sql.ErrNoRows {
+		return invalid
+	} else if err != nil {
+		return err
+	}
+	key := "@web/job/" + secret()[:24]
+	node, _ := json.Marshal(discovery.Candidate{Key: key, Kind: "job", Name: in.Title, Evidence: "receipt", Confidence: "confirmed", Recommended: true})
+	if _, err := tx.Exec("INSERT INTO resources VALUES(?,?,'',NULL,?)", o.Space, key, node); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("INSERT INTO project_resources VALUES(?,?,?)", o.Space, in.Name, key); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,'job',?,?)", o.Space, key, in.Revision, now); err != nil {
+		return err
+	}
+	j := jobState{Source: in.Operation, Created: now, Updated: now, Interval: in.Revision, Timeout: in.Cursor, Due: now + in.Revision, Phase: "waiting"}
+	data, _ := json.Marshal(j)
+	o.Code = secret()
+	if _, err := tx.Exec("INSERT INTO job_monitors VALUES(?,?,?,?,?)", o.Space, key, digest(o.Code), j.Due, data); err != nil {
+		return err
+	}
+	return o.changed(tx, "job-create", key, now)
+}
+
+func (j jobState) point() point {
+	p := point{At: j.Updated, Seconds: j.Interval, State: "unknown", Text: "等待首次开始"}
+	if j.Phase == "running" {
+		p.Text = "执行中"
+	}
+	if j.Phase == "success" {
+		p.State = "ok"
+		p.Text = "任务成功"
+	}
+	if j.Fault != "" {
+		p.State = "bad"
+		p.Text = j.Fault
+	}
+	return p
+}
+
+func readJobs(tx *sql.Tx, space string, c *catalog) error {
+	idx := map[string]*resource{}
+	for _, r := range c.Resources {
+		if r.Kind == "job" {
+			idx[r.Key] = r
+		}
+	}
+	if len(idx) == 0 {
+		return nil
+	}
+	return scanRows(tx, "SELECT resource,payload FROM job_monitors WHERE space=?", func(row *sql.Rows) error {
+		var key string
+		var raw []byte
+		if err := row.Scan(&key, &raw); err != nil {
+			return err
+		}
+		if r := idx[key]; r != nil {
+			var j jobState
+			if err := json.Unmarshal(raw, &j); err != nil {
+				return err
+			}
+			p := j.point()
+			r.Latest = &p
+			r.Job = &j
+		}
+		return nil
+	}, space)
+}
+
+func (db *Store) receipt(token string, body io.Reader) (any, error) {
+	var r jobReceipt
+	d := json.NewDecoder(body)
+	d.DisallowUnknownFields()
+	if d.Decode(&r) != nil || d.Decode(new(any)) != io.EOF {
+		return nil, badBody
+	}
+	switch r.Event {
+	case "heartbeat":
+		if r.Run != 0 {
+			return nil, badBody
+		}
+	case "start", "success", "failure":
+		if r.Run <= 0 {
+			return nil, badBody
+		}
+	default:
+		return nil, badBody
+	}
+	for _, v := range []string{r.Model, r.Tool, r.Channel} {
+		if v != "" && ((r.Event != "success" && r.Event != "failure") || (v != "ok" && v != "failed")) {
+			return nil, badBody
+		}
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var space, key string
+	var raw []byte
+	// Acquire the same row lock as expiry before evaluating the deadline.
+	err = tx.QueryRow("UPDATE job_monitors SET due=due WHERE credential=? RETURNING space,resource,payload", digest(token)).Scan(&space, &key, &raw)
+	if err != nil {
+		return nil, err
+	}
+	now := db.now().Unix()
+	var j jobState
+	if err = json.Unmarshal(raw, &j); err != nil {
+		return nil, err
+	}
+	if err = db.expireJob(tx, space, key, &j, now); err != nil {
+		return nil, err
+	}
+	ok := map[string]bool{"ok": true}
+	if r.Event == "heartbeat" {
+		j.Beat = now
+	} else {
+		if r.Run == j.Run && (r.Event == "start" || r.Event == j.Phase && r.evidenceFlags == j.evidenceFlags) {
+			return ok, tx.Commit()
+		}
+		if r.Event == "start" {
+			// Allow small clock differences without extending the server deadline.
+			if r.Run <= j.Run || r.Run < j.Updated-5 || r.Run > now+5 || now-r.Run >= j.Timeout || j.Phase == "running" {
+				return nil, stale
+			}
+			j.Run = r.Run
+			j.Phase = "running"
+			j.Due = min(now, r.Run) + j.Timeout
+			j.evidenceFlags = evidenceFlags{}
+		} else {
+			if r.Run != j.Run || j.Phase != "running" {
+				if err = tx.Commit(); err != nil {
+					return nil, err
+				}
+				return nil, stale
+			}
+			j.Phase = r.Event
+			j.Due = now + j.Interval
+			j.evidenceFlags = r.evidenceFlags
+			j.Fault = ""
+			if r.Event == "failure" {
+				j.Fault = "任务失败"
+			}
+		}
+		if err = db.jobChange(tx, space, key, &j, now); err != nil {
+			return nil, err
+		}
+	}
+	if err = saveJob(tx, space, key, j); err != nil {
+		return nil, err
+	}
+	return ok, tx.Commit()
+}
+
+func saveJob(tx *sql.Tx, space, key string, j jobState) error {
+	data, _ := json.Marshal(j)
+	_, err := tx.Exec("UPDATE job_monitors SET due=?,payload=? WHERE space=? AND resource=?", j.Due, data, space, key)
+	return err
+}
+
+func (db *Store) jobChange(tx *sql.Tx, space, key string, j *jobState, now int64) error {
+	j.Updated = now
+	p := j.point()
+	raw, _ := json.Marshal(p)
+	if _, err := tx.Exec(`INSERT INTO samples VALUES(?,?,?,?,?) ON CONFLICT(space,resource,at) DO UPDATE SET payload=excluded.payload`, space, key, now, now, raw); err != nil {
+		return err
+	}
+	if p.State == "unknown" {
+		return nil
+	}
+	if j.Phase != "running" {
+		if err := rollup(tx, space, key, p); err != nil {
+			return err
+		}
+	}
+	return db.incident(tx, space, key, "check", p.State == "bad", p.Text, now)
+}
+
+func (db *Store) expireJob(tx *sql.Tx, space, key string, j *jobState, now int64) error {
+	if j.Due == 0 || now < j.Due {
+		return nil
+	}
+	if j.Phase == "running" {
+		j.Phase = "timeout"
+		j.Fault = "执行超时"
+	} else {
+		j.Phase = "missed"
+		j.Fault = "未按时开始"
+	}
+	j.Due = 0
+	if err := db.jobChange(tx, space, key, j, now); err != nil {
+		return err
+	}
+	return saveJob(tx, space, key, *j)
+}
+
+func (db *Store) expireJobs() error {
+	now := db.now().Unix()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	type item struct {
+		space, key string
+		raw        []byte
+	}
+	var items []item
+	err = scanRows(tx, `UPDATE job_monitors SET due=due WHERE due>0 AND due<=? RETURNING space,resource,payload`, func(row *sql.Rows) error {
+		var i item
+		if e := row.Scan(&i.space, &i.key, &i.raw); e != nil {
+			return e
+		}
+		items = append(items, i)
+		return nil
+	}, now)
+	if err != nil {
+		return err
+	}
+	for _, i := range items {
+		var j jobState
+		if err = json.Unmarshal(i.raw, &j); err != nil {
+			return err
+		}
+		if err = db.expireJob(tx, i.space, i.key, &j, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

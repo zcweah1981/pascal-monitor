@@ -335,6 +335,14 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	if _, e = db.manage("hosted-bind", session, input{Space: ov.Space, Name: web.Name, Generation: rule.Generation + 1, Target: "pine", Operation: "production", Access: &hostedAccess{Provider: "vercel", Token: "test-fixture"}}); e != nil {
 		t.Fatal("bind", e)
 	}
+	before, e := db.manage("catalog", session, input{Space: ov.Space})
+	if e != nil {
+		t.Fatal(e)
+	}
+	job, e := db.manage("job-create", session, input{Space: ov.Space, Name: web.Name, Title: "Backup check", Operation: "worker", Revision: 3600, Cursor: 30, Generation: before.Catalog.Generation})
+	if e != nil {
+		t.Fatal(e)
+	}
 	if e := db.daily(context.Background()); e != nil {
 		t.Fatal("automatic backup", e)
 	}
@@ -353,7 +361,7 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	defer local.Close()
 	verify := func(store *Store) {
 		v, e := store.manage("catalog", session, input{Space: ov.Space})
-		if e != nil || len(v.Catalog.Resources) != 4 || len(v.Catalog.Inactive) != 1 || v.Catalog.Inactive[0].Key != key || len(v.Catalog.Projects) != 1 {
+		if e != nil || len(v.Catalog.Resources) != 5 || len(v.Catalog.Inactive) != 1 || v.Catalog.Inactive[0].Key != key || len(v.Catalog.Projects) != 1 {
 			t.Fatal("catalog after restore", e)
 		}
 		scanCount(t, store, 1, "SELECT count(*) FROM incidents WHERE initial='original' AND message='later' AND phase='disabled'")
@@ -361,8 +369,9 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 		scanCount(t, store, 1, "SELECT count(*) FROM http_assertions WHERE status=200 AND expected='ready'")
 		scanCount(t, store, 1, "SELECT count(*) FROM samples")
 		scanCount(t, store, 3, "SELECT count(*) FROM aggregates")
-		scanCount(t, store, 3, "SELECT count(*) FROM topology_versions")
-		scanCount(t, store, 3, "SELECT count(*) FROM resources WHERE host='' AND revision IS NULL")
+		scanCount(t, store, 1, "SELECT count(*) FROM job_monitors WHERE credential=?", digest(job.Code))
+		scanCount(t, store, 4, "SELECT count(*) FROM topology_versions")
+		scanCount(t, store, 4, "SELECT count(*) FROM resources WHERE host='' AND revision IS NULL")
 		if replay, e := store.manage("web-confirm", session, web); e != nil || !replay.Plan.replayed {
 			t.Fatal("website receipt", e)
 		}
@@ -482,7 +491,7 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	if _, e = db.Exec("DROP TABLE hosted_apps;DROP TABLE http_assertions;DROP VIEW active_resources;DROP TABLE resource_lifecycle;UPDATE pascal_meta SET version=10;CREATE TABLE active_resources(guard INT)"); e != nil {
+	if _, e = db.Exec("DROP TABLE job_monitors;DROP TABLE hosted_apps;DROP TABLE http_assertions;DROP VIEW active_resources;DROP TABLE resource_lifecycle;UPDATE pascal_meta SET version=10;CREATE TABLE active_resources(guard INT)"); e != nil {
 		t.Fatal(e)
 	}
 	if next, e := OpenPostgres(dir, path); e == nil {
@@ -499,15 +508,15 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer next.Close()
-	scanCount(t, next, 14, "SELECT version FROM pascal_meta")
-	if _, e = db.Exec("UPDATE pascal_meta SET version=15"); e != nil {
+	scanCount(t, next, 15, "SELECT version FROM pascal_meta")
+	if _, e = db.Exec("UPDATE pascal_meta SET version=16"); e != nil {
 		t.Fatal(e)
 	}
 	if future, e := OpenPostgres(dir, path); e == nil {
 		future.Close()
 		t.Fatal("future schema accepted")
 	}
-	if _, e = db.Exec("UPDATE pascal_meta SET version=14"); e != nil {
+	if _, e = db.Exec("UPDATE pascal_meta SET version=15"); e != nil {
 		t.Fatal(e)
 	}
 	a, e := db.beginWrite(true)
