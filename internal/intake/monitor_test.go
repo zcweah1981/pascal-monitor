@@ -24,6 +24,72 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/webprobe"
 )
 
+func TestSingleAgentOutageInSharedProject(t *testing.T) {
+	db := fleetStore(t)
+	now := fleetNow
+	db.now = func() time.Time { return time.Unix(now, 0) }
+	tokens := map[string]string{}
+	for i, host := range []string{"alpha", "beta"} {
+		token, snap := scanDevice(t, db, "a", host)
+		tokens[host] = token
+		confirmScan(t, db, scanDraft(t, db, token, snap, int64(i)))
+	}
+	send := func(host string) {
+		t.Helper()
+		if _, err := db.heartbeat(tokens[host]); err != nil {
+			t.Fatal(err)
+		}
+		key := host + "/compose/shop/web/1"
+		data, err := json.Marshal(operations.Health{
+			Version: secret(), Arch: "amd64", At: now,
+			Containers: map[string]agent.Reading{key: {State: "running", Instance: strings.Repeat("a", 64)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.handle("health", tokens[host], bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(alpha string, phase string) {
+		t.Helper()
+		if err := db.checkOffline(now); err != nil {
+			t.Fatal(err)
+		}
+		out, err := db.manage("catalog", "viewer", input{Space: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, n := range out.Catalog.Resources {
+			if n.Kind == "container" && n.Latest != nil {
+				got[n.Host] = n.Latest.State
+			}
+		}
+		if got["alpha"] != alpha || got["beta"] != "ok" {
+			t.Fatalf("unexpected readings at %d: %v", now, got)
+		}
+		events := out.Catalog.Events
+		if phase == "" && len(events) == 0 {
+			return
+		}
+		if len(events) != 1 || events[0].Rule != "offline" || !strings.HasPrefix(events[0].Key, "alpha/") || events[0].Phase != phase {
+			t.Fatalf("unexpected incidents at %d: %+v", now, events)
+		}
+	}
+	send("alpha")
+	now += 89
+	send("beta")
+	check("ok", "")
+	now++
+	check("unknown", "open")
+	now += 30
+	send("beta")
+	check("unknown", "open")
+	send("alpha")
+	check("ok", "resolved")
+}
+
 func TestMonitorLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)

@@ -60,6 +60,9 @@ async function flow(browser) {
       access:{Provider:'vercel',Scope:'team',Token:'test-fixture'},generation:c.generation})
     const original = (await catalog()).hosted[0].ID
     await nav(page,'安装与集成')
+    const help = page.locator('details').filter({has:page.getByText('如何选择接入方式和授权范围？',{exact:true})}).first()
+    await help.locator('summary').first().click()
+    assert.match(await help.innerText(), /原关联.*更新授权/)
     await page.locator('.hosted summary').filter({hasText:'Pine'}).click()
     await page.getByText('更新授权',{exact:true}).click()
     const token = page.getByLabel('新 API Token')
