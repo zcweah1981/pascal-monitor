@@ -282,7 +282,7 @@ const tone = (text) =>
 import { useTable } from '../prototype/Table.jsx'
 import { briefing } from './briefing.js'
 
-function Filter({ label, value, options, change }) {
+export function Filter({ label, value, options, change }) {
   return (
     <select aria-label={'筛选' + label} value={value} onChange={(e) => change(e.target.value)}>
       <option value="">全部{label}</option>

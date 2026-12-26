@@ -10,8 +10,8 @@ import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
-import { origin, kinds, describe, evidence, routes, projectNames, reviewScan } from './discovery.js'
-import { Monitor, Notifications, Trend, summary } from './Monitor.jsx'
+import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan } from './discovery.js'
+import { Filter, Monitor, Notifications, Trend, summary } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过', defer: '稍后确认' }
 const included = (r) => r.mode === 'monitor' || r.mode === 'record'
@@ -284,8 +284,17 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
   const [key, select] = useState(focus?.key || '')
   const [view, switchView] = useState(start && focus ? '拓扑图' : page === 'projects' ? '概览' : '明细表')
+  const [kind, setKind] = useState('')
+  const [status, setStatus] = useState('')
+  const [owner, setOwner] = useState('')
+  function resetFilters() {
+    setKind('')
+    setStatus('')
+    setOwner('')
+  }
   const graph = view === '拓扑图'
   function openView(next, n) {
+    resetFilters()
     if (n) {
       select(n.key)
       if (next === '明细表') filter(n.host)
@@ -301,11 +310,12 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
   const list = project ? members(project) : groups[stage]
   const hosts = [...new Set(list.map((n) => n.host).filter(Boolean))]
-  const current = hosts.includes(host) ? host : ''
-  const scan = { graph: { candidates: list.filter((n) => !current || n.host === current), edges } }
+  const unbound = hosts.length > 0 && list.some((n) => !n.host)
+  const deviceFilter = hosts.length > 1 || unbound
+  const current = hosts.includes(host) || (unbound && host === '?') ? host : ''
+  const scan = { graph: { candidates: list.filter((n) => !current || (n.host || '?') === current), edges } }
   const model = routes(scan.graph, '')
-  const selected = model.nodes.find((n) => n.key === key)
-  const node = selected || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
+  const node = model.nodes.find((n) => n.key === key) || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
     go('projects', p?.id || '')
   }
@@ -367,13 +377,21 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
     schedule(n.checks),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
   ]
+  const visible = view !== '明细表' ? [] : model.nodes.filter((n) =>
+    (!kind || n.kind === kind) &&
+    inGroup(n, owner) &&
+    (!status || summary([n]) === status) &&
+    matches(values(n), query),
+  )
+  const selected = visible.find((n) => n.key === key)
+  const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '仅登记']
   return (
     <section className="scanPage">
       {page === 'resources' && (
         <>
           <div className="scanTabs" role="group" aria-label="资源生命周期">
             {Object.entries({ active: '在管', dormant: '待核对', archived: '已归档', removed: '已移除' }).map(([k, label]) => (
-              <button key={k} aria-pressed={k === stage} onClick={() => { showStage(k); select(''); filter('') }}>
+              <button key={k} aria-pressed={k === stage} onClick={() => { showStage(k); select(''); filter(''); resetFilters() }}>
                 {label} · {groups[k].length}
               </button>
             ))}
@@ -453,10 +471,11 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
       )}
       {(graph || view === '明细表') && (
         <>
-          {(hosts.length > 1 || (graph && project && data.Role !== 'viewer')) && (
+          {(deviceFilter || (graph && project && data.Role !== 'viewer')) && (
             <div className="between scanGroups">
-            {hosts.length > 1 && <select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
+            {deviceFilter && <select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
               <option value="">全部设备</option>
+              {unbound && <option value="?">未绑定设备</option>}
               {hosts.map((h) => (
                 <option key={h}>{h}</option>
               ))}
@@ -476,7 +495,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
               set={select}
               detail={() => {
                 select(node.key)
-                switchView('明细表')
+                openView('明细表')
               }}
             >
               {!!node.vantages?.length && node.checks.length > 0 && (
@@ -498,6 +517,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
                   {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
                     changed={(next) => {
+                      resetFilters()
                       if (!project) showStage(next)
                       select('')
                       reload()
@@ -539,8 +559,15 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
                 </Asset>
               )}
               <Table
-                key={stage + query + current}
-                items={model.nodes.filter((n) => matches(values(n), query))}
+                items={visible}
+                filterKey={JSON.stringify([stage, query, current, kind, owner, status])}
+                filters={<>
+                  <Filter label="类型" value={kind} options={kinds} change={setKind} />
+                  {!project && <Filter label="项目归属" value={owner} change={setOwner}
+                    options={{ ...Object.fromEntries([...projectNames({ candidates: list }), owner].filter(Boolean).map((name) => [name, name])), '*': '多个项目共享', '?': '未归类' }} />}
+                  {!archived && <Filter label="监控状态" value={status} change={setStatus}
+                    options={Object.fromEntries(statuses.map((s) => [s, s]))} />}
+                </>}
                 columns={['资源名称', '类型', '项目归属', '设备', '状态', ...(archived ? ['操作人', '操作时间'] : ['检查计划', '最近采样'])]}
                 values={values}
                 select={(n) => select(n.key)}
