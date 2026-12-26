@@ -85,3 +85,17 @@ Vercel 临时项目要求父域验证，本轮未写入父域记录。改用 [Ra
 | 运维侧尝试上传仅返回静态内容的独立测试脚本 | HTTP 403 | 未创建脚本，未添加路由 |
 
 接入时使用对应账号的 Pages Read 和 Workers Scripts Read，分别核对列表及详情的实际响应。需要账号中存在独立测试项目和脚本。新建测试资源的编辑权限不应交给 Pascal。已增加 TestCloudflarePartialAccess，模拟脚本部署可读但域名被拒绝的情况，不能抵扣真实联调。要求见 [Pages REST API](https://developers.cloudflare.com/pages/configuration/api/) 和 [Workers 部署列表](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/list/)。
+
+## 2026-12-27 连续刷新与重启验证
+
+SERVERHOST-TEST 独立空间，使用 SIGN 同摘要服务。只读关联指定 Vercel 项目生产环境、Railway 两项生产服务、同一 Supabase 项目的管理 API 和公开接口。账号、域名、项目标识和表名不入库到验收文档。首检后保持正式轮询，第二轮后重启隔离控制台进程，第三轮核对相同关联 ID、成功时间、样本和通知。停止条件为五个关联均有重启后首次读数。
+
+| 来源 | 首检与三次刷新，Unix 秒 | 末次状态 |
+| --- | --- | --- |
+| Vercel | 1798308831 / 1798309133 / 1798309436 / 1798309740 | READY |
+| Railway 服务一 | 1798308850 / 1798309153 / 1798309456 / 1798309760 | SUCCESS |
+| Railway 服务二 | 1798308851 / 1798309154 / 1798309457 / 1798309760 | SUCCESS |
+| Supabase 管理 | 1798308830 / 1798309131 / 1798309434 / 1798309738 | HEALTHY |
+| Supabase 公开 | 1798308830 / 1798309132 / 1798309435 / 1798309739 | HEALTHY |
+
+首检到末次每项 908–910 秒，间隔 301–304 秒。没有重复样本或关联丢失。额外接入的公开发现网址末次 HTTP 200。未通过大量请求诱发供应商限流。TestHostedIndependentPolling 在 SQLite 与 PostgreSQL 17 使用模拟时钟和 Vercel 测试响应，核对生产环境 429 后退避 900 秒、预览继续检查、同一时刻重复调用不新增采样，再推进 288 轮，两个关联共 576 条新增样本。该测试不折算为真实 24 小时运行。

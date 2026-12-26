@@ -226,6 +226,74 @@ func TestDeploymentFailureRuns(t *testing.T) {
 		})
 	}
 }
+
+// A rate limit on one binding must not stall the other bindings in the same workspace.
+func TestHostedIndependentPolling(t *testing.T) {
+	db := fleetStore(t)
+	db.channelKey = make([]byte, 32)
+	now := int64(fleetNow)
+	db.now = func() time.Time { return time.Unix(now, 0) }
+	upstream := &platformTransport{t: t, status: 200}
+	db.hostingClient.Transport = upstream
+	in := input{Space: "a", Title: "Continuous"}
+	run := func(op string) overview {
+		o, err := db.manage(op, "admin", in)
+		if err != nil {
+			t.Fatal(op, err)
+		}
+		return o
+	}
+	run("project-create")
+	in.Name = run("catalog").Catalog.Projects[0].ID
+	for _, env := range []string{"production", "preview"} {
+		in.Generation = run("catalog").Catalog.Generation
+		in.Access = &hostedAccess{Provider: "vercel", Scope: "team", Token: "test-fixture"}
+		in.Target, in.Operation = "pine", env
+		run("hosted-bind")
+		now++
+	}
+	// Only production is due. Its next attempt must wait 900 seconds.
+	now = fleetNow + 300
+	upstream.status = 429
+	db.pollHosted(t.Context())
+	upstream.status = 200
+	for _, offset := range []int64{301, 601, 901, 1200, 1201} {
+		now = fleetNow + offset
+		db.pollHosted(t.Context())
+		calls := upstream.calls
+		db.pollHosted(t.Context())
+		if calls != upstream.calls {
+			t.Fatal("repeat poll")
+		}
+		apps := run("catalog").Catalog.Hosted
+		if len(apps) != 2 {
+			t.Fatal("binding lost")
+		}
+		for _, a := range apps {
+			checked := int64(fleetNow)
+			issue := "limited"
+			if a.Snapshot.Env == "preview" {
+				checked += 1 + (offset-1)/300*300
+				issue = ""
+			} else if offset >= 1200 {
+				checked += 1200
+				issue = ""
+			}
+			if a.Checked != checked || a.Issue != issue {
+				t.Fatalf("offset %d env %s checked %d issue %s", offset, a.Snapshot.Env, a.Checked, a.Issue)
+			}
+		}
+	}
+	// Advance a full day in the store clock only. Both bindings are now due
+	// on each tick, although their last successful reads were a second apart.
+	for tick := 1; tick <= 288; tick++ {
+		now += 300
+		db.pollHosted(t.Context())
+		scanCount(t, db, 2, "SELECT count(*) FROM hosted_apps WHERE space='a' AND checked=? AND attempted=? AND issue=''", now, now)
+	}
+	scanCount(t, db, 2*288, "SELECT count(*) FROM samples WHERE space='a' AND at>?", fleetNow+1201)
+}
+
 func TestHostedLifecycle(t *testing.T) {
 	db := fleetStore(t)
 	db.channelKey = make([]byte, 32)
