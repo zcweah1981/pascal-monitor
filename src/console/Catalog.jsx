@@ -209,7 +209,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       ) : (
         <>
           <small>
-            点击名称修改归属。仅登记会停用检查。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
+            点击名称修改归属。选择「仅登记」暂停检查，选择「纳入监控」恢复检查，预览确认后生效。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
           </small>
           {!!catalog.projects.length && (
             <div className="row scanGroups">
@@ -612,7 +612,7 @@ export function CatalogPage(props) {
   if (!catalog) return <p>正在读取项目…</p>
   const entry = data.Role !== 'viewer' && <Entry {...props} catalog={catalog} schedule={schedule} reload={() => refresh(t => t + 1)} />
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))
-    return <>{entry}{(data.Devices?.length || !entry) ? <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} /> : null}</>
+    return <>{entry}{(data.Devices?.some(d => d.State !== 'revoked' || d.Host === props.initial) || !entry) ? <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} /> : null}</>
   if (page === 'daily' && entry && !catalog.resources.length) return <div className="dailyMonitor">{entry}</div>
   if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
   if (['daily', 'events'].includes(page))

@@ -51,6 +51,72 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
+  if (process.env.PM_HISTORY_FLOW === '1') {
+    const host = 'history-check'
+    stage = 'pair and discover'
+    await nav(page, '设备管理')
+    await click('添加设备')
+    await page.locator('dialog [name=host]').fill(host)
+    await click('确定')
+    const code = (await page.locator('dialog code').first().innerText()).trim()
+    const { token } = await post('pair', { host }, code)
+    await post('heartbeat', {}, token)
+    await post('snapshots', { version: 2, host, services: [app(host, 'a')], routes: [], docker: 'ok', proxy: 'unchecked', collectedAt: new Date().toISOString() }, token)
+    await page.reload()
+    await nav(page, '设备管理')
+    await click('查看发现')
+    await page.getByText(/已登记 0 · 已配置监控 0/).waitFor()
+    assert.equal((await catalog()).resources.length, 0)
+    stage = 'archive'
+    await nav(page, '设备管理')
+    await click('撤销')
+    await click('确认撤销设备')
+    await page.getByText('还没有接入设备').waitFor()
+    await nav(page, '安装与集成')
+    await page.locator('.entry').first().waitFor()
+    assert.equal(await page.locator('.scanCanvas').count(), 0)
+    await nav(page, '设备管理')
+    await click('已撤销 · 1')
+    await click('查看历史快照')
+    await page.getByText('历史发现快照 · 已停止更新').waitFor()
+    assert.equal(await button(page,'选择资源并初始化').count(), 0)
+    await nav(page, '设备管理')
+    await click('已撤销 · 1')
+    await click('重新配对')
+    await click('确认重新配对')
+    const renewed = (await page.locator('dialog code').first().innerText()).trim()
+    const paired = await post('pair', { host }, renewed)
+    await post('heartbeat', {}, paired.token)
+    await page.reload()
+    await nav(page, '设备管理')
+    await button(page, '撤销').waitFor()
+    assert.equal(await button(page,'永久删除设备').count(),0)
+    await click('撤销')
+    await click('确认撤销设备')
+    await click('已撤销 · 1')
+    for (const theme of ['浅色','深色']) {
+      await page.setViewportSize({width:1440,height:900})
+      if (theme === '深色') await click('切换深色')
+      for (const [width,height] of [[1440,900],[1280,850],[390,844]]) {
+      await page.setViewportSize({width,height})
+      await click('永久删除设备')
+      await layout(page)
+      await click('取消')
+    }
+    }
+    stage = 'clear and forget'
+    await click('清除发现历史')
+    await click('确认清除发现历史')
+    await button(page, '查看历史快照').waitFor({state:'hidden'})
+    assert.equal((await post('overview')).Devices[0].Revision,0)
+    await click('永久删除设备')
+    await click('确认永久删除设备')
+    await button(page, '永久删除设备').waitFor({state:'hidden'})
+    assert.equal((await post('overview')).Devices?.length || 0,0)
+    assert.deepEqual(errors,[])
+    console.log('PASS device history')
+    return
+  }
   if (process.env.PM_HOSTED_FLOW === '1') {
     assert.equal(process.env.PM_LOCAL_CLOCK, '1')
     stage = 'hosted renewal'

@@ -115,6 +115,8 @@ const actions = {
   unlink: '移除项目依赖',
   rotate: '重新配对',
   revoke: '撤销设备',
+  'clear-discovery': '清除发现历史',
+  'delete-device': '永久删除设备',
   'cancel-pair': '取消配对',
   password: '修改密码',
   'owner-code': '签发所有者激活码',
@@ -327,7 +329,9 @@ function Form({ item, data, close, run, busy, error, discover }) {
     )
   const confirm = {
     remove: '移除后，该成员将失去本空间的访问权限。',
-    revoke: '当前设备凭据和待用配对码将立即失效，保留历史快照。',
+    revoke: '撤销后立即停止接收心跳和采集数据，配对码失效。设备自动归档至「已撤销」，正式资源和历史记录保留。',
+    'clear-discovery': '永久清除全部发现快照和复扫记录，保留已撤销设备及操作记录。',
+    'delete-device': '永久删除设备、分组标签及全部发现快照，保留操作记录。',
     rotate: '旧配对码将失效。新设备配对成功后，原凭据停止工作。',
     cancel: '此邀请码将立即失效。',
     'cancel-pair': '未使用的配对码将失效，已连接设备不受影响。',
@@ -338,12 +342,13 @@ function Form({ item, data, close, run, busy, error, discover }) {
         className="fields"
         onSubmit={(e) => {
           e.preventDefault()
-          run(action, { space: data.Space, name, host, ...Object.fromEntries(new FormData(e.currentTarget)) })
+          run(action, { space: data.Space, name, host, revision: item.history?.Revision, target: item.history?.HistoryKey, ...Object.fromEntries(new FormData(e.currentTarget)) })
         }}
       >
         <h2>{actions[action]}</h2>
         {(name || host) && <strong>{name || host}</strong>}
         {confirm[action] && <p>{confirm[action]}</p>}
+        {item.history && <p>涉及 {item.history.Revision} 版快照。仅允许清理未纳管且无任务历史的设备，操作不可撤销。</p>}
         {['rename', 'create'].includes(action) && (
           <label>
             工作空间名称
@@ -417,16 +422,23 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
   const act = (action, item, text = actions[action]) => (
     <button onClick={() => open({ action, ...item })}>{text}</button>
   )
+  const history = filter === states.revoked
+  const archived = (d) => d.State === 'revoked' && !d.Expires
   const list = {
     devices: {
       columns: ['设备', '状态', '分组与标签', '监控 / 资源', '最后心跳', '最近快照'],
-      rows: data.Devices,
-      values: (d) => [d.Host, states[d.State], [d.Group || '未分组', ...d.Tags].join(' · '),
+      rows: (data.Devices || []).filter((d) => history === archived(d)),
+      values: (d) => [d.Host, states[d.State === 'revoked' && d.Expires ? 'pending' : d.State], [d.Group || '未分组', ...d.Tags].join(' · '),
         d.Monitored + ' / ' + d.Resources, date(d.Heartbeat), date(d.Received)],
       buttons: (d) =>
         edit && (
           <>
-            {d.State !== 'pending' && act('maintenance', { host: d.Host }, '管理 Agent')}
+            {owner && archived(d) && !d.HistoryKey && <small>有关联资源或历史任务，保留记录</small>}
+            {owner && d.HistoryKey && !d.Resources && <>
+              {!!d.Revision && act('clear-discovery', { host: d.Host, history: d })}
+              {act('delete-device', { host: d.Host, history: d })}
+            </>}
+            {!['pending','revoked'].includes(d.State) && act('maintenance', { host: d.Host }, '管理 Agent')}
             {act('rotate', { host: d.Host }, '重新配对')}
             {!!d.Expires && act('cancel-pair', { host: d.Host })}
             {!['pending', 'revoked'].includes(d.State) && act('revoke', { host: d.Host }, '撤销')}
@@ -474,7 +486,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
     },
   }[page]
   const rows = list.rows || []
-  const choices = [...new Set(rows.map((x) => list.values(x)[1]))]
+  const choices = fleet ? Object.values(states) : [...new Set(rows.map((x) => list.values(x)[1]))]
   const shown = rows.filter(
     (x) =>
       (!group || (x.Group || '-') === group) &&
@@ -493,7 +505,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
       {page === 'devices' && (
         <section className="metrics">
           {[
-            ['全部设备', null, HardDrives],
+            ['当前设备', null, HardDrives],
             ['在线', 'online', Pulse],
             ['离线', 'offline', DesktopTower],
             ['待配对', 'pending', Key],
@@ -505,15 +517,19 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
             >
               <Icon />
               <span>{label}</span>
-              <b>{state ? rows.filter((x) => x.State === state).length : rows.length}</b>
+              <b>{(data.Devices || []).filter(d => !archived(d) && (!state || d.State === state || (state === 'pending' && d.State === 'revoked'))).length}</b>
             </button>
           ))}
         </section>
       )}
       <div className="between recordTools">
+        {fleet && (data.Devices || []).some(archived) && <button className="border" onClick={() => {
+          set(history ? '' : states.revoked)
+          setGroup(''); setTag(''); setResult(''); check([])
+        }}>{history ? '返回当前设备' : '已撤销 · ' + data.Devices.filter(archived).length}</button>}
         <div className="row">
           <select aria-label="筛选" value={filter} onChange={(e) => set(e.target.value)}>
-            <option value="">全部{list.columns[1]}</option>
+            <option value="">{fleet ? '当前设备' : '全部' + list.columns[1]}</option>
             {[...new Set([...choices, ...(filter ? [filter] : [])])].map((x) => (
               <option key={x}>{x}</option>
             ))}
@@ -595,7 +611,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
                         )}
                         {!j && x.Expires && x.Host ? <small>配对码有效至 {date(x.Expires)}</small> : null}
                         {fleet && j === 5 && x.Revision > 0 && <small>第 {x.Revision} 版</small>}
-                        {fleet && j === 5 && scanStatus(x) && <small>{scanStatus(x)}</small>}
+                        {fleet && j === 5 && x.State !== 'revoked' && scanStatus(x) && <small>{scanStatus(x)}</small>}
                       </td>
                     ))}
                     {ops && (
@@ -604,7 +620,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
                           {page === 'devices' &&
                             x.State !== 'pending' &&
                             act('device', { host: x.Host }, '设备详情')}
-                          {page === 'devices' && <button onClick={() => discover(x.Host)}>查看发现</button>}
+                          {fleet && !!x.Revision && !x.Expires && <button onClick={() => discover(x.Host)}>{archived(x) ? '查看历史快照' : '查看发现'}</button>}
                           {list.buttons(x)}
                         </div>
                       </td>
@@ -620,7 +636,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
         <div className="empty">
           {!rows.length && page === 'devices' && <Network mark={mark} />}
           <h3>{query || filter || secondary || group || tag || result ? '没有匹配的记录' : page === 'devices' ? '还没有接入设备' : '暂无记录'}</h3>
-          {!rows.length && page === 'devices' && (
+          {!rows.length && fleet && !history && (
             <p>
               {edit
                 ? '添加设备并生成配对码，Agent 连接后可在这里查看心跳和快照。'

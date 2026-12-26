@@ -255,6 +255,7 @@ function Result({ scan, prior, query, review }) {
   const [project, pick] = useState('')
   const [tab, view] = useState(0)
   const [selected, set] = useState('')
+  const formal = new Map((review?.rows || []).filter(r => r.prior).map(r => [r.key, r.prior]))
   const projects = projectNames(g)
   const model = routes(g, project)
   const nodes = model.nodes
@@ -291,7 +292,7 @@ function Result({ scan, prior, query, review }) {
       <div className="between scanGroups">
         <div className="row">
           <select value={project} aria-label="项目归类筛选" onChange={(e) => group(e.target.value)}>
-            <option value="">全部项目 · {projects.length}</option>
+            <option value="">全部候选项目 · {projects.length}</option>
             {groups.map(({ p, title }) => (
               <option key={p} value={p}>
                 {title}
@@ -299,8 +300,8 @@ function Result({ scan, prior, query, review }) {
             ))}
             {g.candidates.some((n) => n.projects.length > 1) && <option value="*">共享资源</option>}
           </select>
-          <span>{nodes.length} 项资源</span>
-          <small>发现快照 · 归属以入库为准</small>
+          <span>{nodes.length} 项候选资源</span>
+          <small>{review ? '已登记 ' + nodes.filter(n => formal.has(n.key)).length + ' · 已配置监控 ' + nodes.filter(n => formal.get(n.key)?.checks.length).length : '历史快照'} · 正式归属以入库为准</small>
         </div>
         <small>采集于 {new Date(g.collectedAt).toLocaleString('zh-CN', { hour12: false })}</small>
       </div>
@@ -324,12 +325,13 @@ function Result({ scan, prior, query, review }) {
       {tab === 1 && (
         <Table
           key={project + query}
-          columns={['资源名称', '类型', '项目归属', '采集时状态', '识别依据']}
+          columns={['资源名称', '类型', '候选归属', '正式纳管', '采集时状态', '识别依据']}
           items={nodes.filter((n) => matches(n, query))}
           values={(n) => [
             n.name,
             kinds[n.kind],
             n.projects.join('、') || '待确认',
+            !review ? '历史快照' : formal.has(n.key) ? (formal.get(n.key).checks.length ? '已配置监控' : '仅登记') : '未纳管',
             describe(n, scan),
             evidence(n),
           ]}
@@ -369,7 +371,7 @@ function Result({ scan, prior, query, review }) {
 }
 
 export function Discovery({ data, initial, request, query, states, add, initialize, catalog, rescan, busy }) {
-  const devices = data.Devices || []
+  const devices = (data.Devices || []).filter(d => d.State !== 'revoked' || d.Host === initial)
   const [choice, choose] = useState(initial)
   const device = devices.find((d) => d.Host === choice) || devices.find((d) => d.Revision) || devices[0]
   const [rev, version] = useState(0)
@@ -433,7 +435,8 @@ export function Discovery({ data, initial, request, query, states, add, initiali
               <ArrowsClockwise />{waiting ? '复扫中' : '立即复扫'}
             </button>
           )}
-          {g &&
+          {device.State === 'revoked' && <strong>历史发现快照 · 已停止更新</strong>}
+          {g && device.State !== 'revoked' &&
             ['docker', 'proxy'].map((k) => (
               <small key={k} className={g[k] === 'ok' ? 'good' : 'warn'}>
                 {k === 'docker' ? 'Docker' : '代理'} · {moduleLabel[g[k]]}
@@ -462,7 +465,7 @@ export function Discovery({ data, initial, request, query, states, add, initiali
           </div>
         )}
       </div>
-      {scanStatus(device) && (
+      {device.State !== 'revoked' && scanStatus(device) && (
         <p role="status" className={device.Rescan === 'expired' ? 'warn' : ''}>
           {scanStatus(device)}
           {waiting ? ' · 由 Agent 在下次心跳按原授权范围采集，等待最多 2 分钟。'
@@ -472,7 +475,7 @@ export function Discovery({ data, initial, request, query, states, add, initiali
       )}
       {!latest ? (
         <div className="empty">
-          {device.State === 'pending' ? '等待配对，配对后将自动刷新。' : '尚未收到快照，请检查 Agent 连接。'}
+          {device.State === 'revoked' ? '没有保留的历史快照。' : device.State === 'pending' ? '等待配对，配对后将自动刷新。' : '尚未收到快照，请检查 Agent 连接。'}
         </div>
       ) : !loaded ? (
         <p>正在读取发现结果…</p>
