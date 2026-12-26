@@ -519,6 +519,14 @@ async function flow(browser) {
   await layout(page)
   await page.reload()
   await page.getByLabel('当前工作空间').waitFor({state:'attached'})
+  stage = 'domain registration coverage'
+  const domain = confirmedWeb.resources.find(n => n.kind === 'domain')
+  await page.evaluate(hash => { location.hash = hash }, new URLSearchParams({space:website,page:'resources',id:domain.key}).toString())
+  await page.locator('.deviceStats').getByText('注册状态',{exact:true}).waitFor()
+  await page.locator('.deviceStats').getByText('注册局查询（RDAP）',{exact:true}).waitFor()
+  await layout(page)
+  await page.evaluate(() => { location.hash = '' })
+  await page.locator('.dailyMonitor').waitFor()
   stage = 'website assertions'
   await nav(page, '资源')
   await click('www.biztint.com/ready')

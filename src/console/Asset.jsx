@@ -60,9 +60,10 @@ function readings(n, device) {
     case 'domain':
       return [
         ['DNS 检查', n.dns?.Text || '待验证'],
-        ['注册域名', n.registration?.Domain || '等待查询'],
-        ['注册到期', when(n.registration?.Expires)],
-        ['上次注册查询', when(n.registration?.Checked)],
+        ['注册域名', n.registration?.Domain || (n.registration ? '无法识别注册域' : '等待查询')],
+        ['注册状态', n.registration?.Text || '等待查询'],
+        ['注册到期', n.registration?.State === 'unknown' ? '未知' : when(n.registration?.Expires)],
+        ['注册局查询（RDAP）', when(n.registration?.Checked)],
       ]
     default:
       return []

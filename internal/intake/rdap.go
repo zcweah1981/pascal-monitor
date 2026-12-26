@@ -71,7 +71,11 @@ func lookupExpiry(ctx context.Context, c *http.Client, base, domain string) int6
 func (r *registration) describe(now int64, days int) {
 	r.State = "unknown"
 	r.Text = "注册到期时间未知"
-	if r.Expires <= 0 || now-r.Checked > 2*86400 {
+	if r.Checked <= 0 || r.Checked > now || now-r.Checked > 2*86400 {
+		r.Text = "注册查询时间无效或已过期"
+		return
+	}
+	if r.Expires <= 0 {
 		return
 	}
 	left := (r.Expires - now) / 86400
@@ -82,6 +86,8 @@ func (r *registration) describe(now int64, days int) {
 	}
 	if r.Expires <= now {
 		r.Text = "域名已到期"
+	} else if left == 0 {
+		r.Text = "域名将在 24 小时内到期"
 	}
 }
 
@@ -125,7 +131,7 @@ func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now
 	if e != nil {
 		return e
 	}
-	return scanRows(tx, registrationQuery, func(row *sql.Rows) error {
+	e = scanRows(tx, registrationQuery, func(row *sql.Rows) error {
 		var key string
 		var r registration
 		if e := row.Scan(&key, &r.Domain, &r.Checked, &r.Expires); e != nil {
@@ -134,12 +140,26 @@ func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now
 		n := index[key]
 		r.describe(now, policies.resolve(key, n.Projects).Domain)
 		n.Registration = &r
-		if r.State == "bad" && n.Latest != nil && n.Latest.State == "ok" {
-			n.Latest.State = "bad"
-			n.Latest.Text = r.Text
-		}
 		return nil
 	}, space)
+	if e != nil {
+		return e
+	}
+	// DNS evidence remains independent for comparisons with external probes.
+	for _, n := range index {
+		if n.DNS == nil || n.DNS.State != "ok" {
+			continue
+		}
+		switch r := n.Registration; {
+		case r == nil:
+			n.Latest.State, n.Latest.Text = "unknown", "DNS 正常，等待注册到期查询"
+		case r.State == "unknown":
+			n.Latest.State, n.Latest.Text = "unknown", "DNS 正常，"+r.Text
+		case r.State == "bad":
+			n.Latest.State, n.Latest.Text = "bad", r.Text
+		}
+	}
+	return nil
 }
 
 // A single worker shares the public IANA bootstrap between checks. No contact

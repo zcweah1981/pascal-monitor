@@ -150,7 +150,8 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0 }
           <small className={'signal-' + resource.registration?.State}>
             {resource.registration?.Text || '等待查询'} · {resource.registration?.Domain || resource.name}
           </small>
-          {!!resource.registration?.Expires && <small>到期 {when(resource.registration.Expires)}</small>}
+          {!!resource.registration?.Expires && resource.registration.State !== 'unknown' && <small>到期 {when(resource.registration.Expires)}</small>}
+          {!!resource.registration?.Checked && <small>RDAP 查询于 {when(resource.registration.Checked)}</small>}
         </div>
       )}
       <div className="between">

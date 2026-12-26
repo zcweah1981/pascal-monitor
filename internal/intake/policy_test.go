@@ -230,3 +230,51 @@ func TestRegistrationAndBots(t *testing.T) {
 		}
 	}
 }
+
+func TestDomainRegistrationCoverage(t *testing.T) {
+	db := probeStore(t)
+	now := int64(fleetNow)
+	dns := func(state string) {
+		raw, _ := json.Marshal(point{At: now, State: state, Text: "DNS " + state})
+		if _, err := db.Exec("INSERT INTO samples VALUES('a','dns',?,?,?) ON CONFLICT(space,resource,at) DO UPDATE SET payload=excluded.payload", now, now, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want, dnsState string) {
+		t.Helper()
+		o, err := db.manage("catalog", "viewer", input{Space: "a", Operation: "daily"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range o.Catalog.Resources {
+			if n.Key != "dns" {
+				continue
+			}
+			if n.Latest == nil || n.DNS == nil || n.Latest.State != want || n.DNS.State != dnsState {
+				t.Fatalf("want %s DNS %s, got %+v %+v", want, dnsState, n.Latest, n.DNS)
+			}
+			return
+		}
+		t.Fatal("domain missing")
+	}
+	dns("ok")
+	check("unknown", "ok")
+	for _, tc := range []struct {
+		checked, expires int64
+		want             string
+	}{
+		{now, 0, "unknown"}, {now - 172801, now + 90*86400, "unknown"}, {now + 1, now + 90*86400, "unknown"},
+		{now, now + 90*86400, "ok"}, {now, now + 3600, "bad"}, {now, now - 1, "bad"},
+	} {
+		if _, err := db.Exec("INSERT INTO registrations VALUES('a','dns','app.example',?,?) ON CONFLICT(space,resource) DO UPDATE SET checked=excluded.checked,expires=excluded.expires", tc.checked, tc.expires); err != nil {
+			t.Fatal(err)
+		}
+		check(tc.want, "ok")
+	}
+	dns("bad")
+	check("bad", "bad")
+	if _, err := db.Exec("DELETE FROM registrations WHERE space='a'"); err != nil {
+		t.Fatal(err)
+	}
+	check("bad", "bad")
+}
