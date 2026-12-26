@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -14,6 +15,7 @@ import (
 type platformTransport struct {
 	t             *testing.T
 	status, calls int
+	deployments   string
 }
 
 func (p *platformTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -27,12 +29,86 @@ func (p *platformTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = `{"projects":[{"id":"pine","name":"Pine","env":["not-shared"]}]}`
 	case "/v7/deployments":
 		body = `{"deployments":[{"uid":"preview","state":"ERROR","target":null,"url":"preview.example","created":1700000000000},{"uid":"prod","target":"production","readyState":"READY","created":1700000000000}]}`
+		if p.deployments != "" {
+			body = p.deployments
+		}
 	case "/v9/projects/pine/domains":
 		body = `{"domains":[{"name":"pine.example","verified":true},{"name":"branch.example","verified":true,"gitBranch":"test"}]}`
 	default:
 		p.t.Fatal("unknown endpoint")
 	}
 	return &http.Response{StatusCode: p.status, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestDeploymentFailureRuns(t *testing.T) {
+	// Reproduce the two observed sequences independently. Time and IDs are synthetic.
+	for _, tc := range []struct {
+		env, sequence string
+		incidents     int
+	}{{"production", "RERRER", 2}, {"preview", "REEERR", 1}} {
+		t.Run(tc.env, func(t *testing.T) {
+			db := fleetStore(t)
+			db.channelKey = make([]byte, 32)
+			api := &platformTransport{t: t, status: 200}
+			db.hostingClient.Transport = api
+			now := int64(fleetNow)
+			db.now = func() time.Time { return time.Unix(now, 0) }
+			in := input{Space: "a", Title: "Shop"}
+			call := func(op string) overview {
+				t.Helper()
+				out, err := db.manage(op, "admin", in)
+				if err != nil {
+					t.Fatal(op, err)
+				}
+				return out
+			}
+			call("project-create")
+			c := call("catalog").Catalog
+			in.Name = c.Projects[0].ID
+			in.Access = &hostedAccess{Provider: "vercel", Scope: "team", Token: "test-fixture"}
+			in.Target = "pine"
+			for i, state := range tc.sequence {
+				prod, preview := "READY", "READY"
+				if state == 'E' {
+					if tc.env == "production" {
+						prod = "ERROR"
+					} else {
+						preview = "ERROR"
+					}
+				}
+				api.deployments = fmt.Sprintf(`{"deployments":[{"uid":"pre-%d","state":"%s","target":null},{"uid":"prod-%d","readyState":"%s","target":"production"}]}`, i, preview, i, prod)
+				if i == 0 {
+					for _, env := range []string{"production", "preview"} {
+						in.Generation = call("catalog").Catalog.Generation
+						in.Operation = env
+						call("hosted-bind")
+					}
+				} else {
+					now += 301
+					db.pollHosted(context.Background())
+				}
+				c = call("catalog").Catalog
+				if len(c.Hosted) != 2 {
+					t.Fatal("missing environment")
+				}
+				for _, app := range c.Hosted {
+					failing := app.Snapshot.Env == tc.env && state == 'E'
+					open := 0
+					for _, e := range c.Events {
+						if e.Key == platformPrefix+app.ID && e.Ended == 0 {
+							open++
+						}
+					}
+					if app.Checked != now || (app.Snapshot.State == "ERROR") != failing || open > 1 || (open == 1) != failing {
+						t.Fatalf("step %d %s: checked %d open %d", i, app.Snapshot.Env, app.Checked, open)
+					}
+				}
+			}
+			if len(c.Events) != tc.incidents {
+				t.Fatalf("got %d incidents, want %d", len(c.Events), tc.incidents)
+			}
+		})
+	}
 }
 func TestHostedLifecycle(t *testing.T) {
 	db := fleetStore(t)
