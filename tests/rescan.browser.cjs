@@ -66,6 +66,26 @@ async function flow(browser) {
     await page.getByText(/已设监控 · 1\/1 个项目/).waitFor()
     await page.getByText(/未启用可用渠道/).waitFor()
     await layout(page)
+    if (process.env.PM_BRIEF_OVERFLOW === '1') {
+      stage = 'daily overflow'
+      const id = (await catalog()).events[0].ID
+      assert.equal((await ctx.request.post(url+'/test/overflow')).status(),204)
+      await page.reload()
+      await page.getByText('待处理 · 1002 组').waitFor()
+      await click('下一页')
+      await page.getByText('2 / 101 · 共 1002 项').waitFor()
+      await page.setViewportSize({width:390,height:844})
+      await layout(page)
+      await click('上一页')
+      await click('查看影响路径')
+      await page.locator('.impactPanel').waitFor()
+      assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('id'),id)
+      await page.reload()
+      await page.locator('.impactPanel').waitFor()
+      assert.deepEqual(errors, [])
+      await ctx.close()
+      return
+    }
     stage = 'event drilldown'
     await click('查看影响路径')
     await page.locator('.impactPanel').waitFor()

@@ -52,3 +52,22 @@ test('统计使用服务端全量计数，覆盖按项目去重，未知读数�
   assert.deepEqual([b.monitored,b.covered,b.unknown],[2,2,1])
   assert.equal(briefing({resources:[],events:[{Phase:'disabled',Opened:50,Ended:90}]},100).recovered,0)
 })
+
+test('跨越明细上限的组先合并再排名，同主机离线与性能告警分别计算影响', () => {
+  const resources = [
+    {key:'h', kind:'host', host:'vps', projects:['主机']},
+    {key:'s', kind:'site', host:'vps', projects:['网站']},
+    {key:'j', kind:'job', projects:['任务']},
+  ]
+  const events = Array.from({length:1001}, (_, i) => ({
+    ID:String(i), Key:'h', Rule:'probe:'+i, Phase:'open', Opened:2000-i, Cluster:i ? '' : 'shared',
+  }))
+  events.push({ID:'old', Key:'j', Rule:'check', Phase:'open', Opened:1, Cluster:'shared'},
+    {ID:'lost', Key:'h', Rule:'offline', Phase:'open', Opened:2})
+  const {pending} = briefing({resources,events}, 3000)
+  assert.equal(pending.length,1002)
+  assert.equal(pending[0].event.ID,'old')
+  assert.equal(pending[0].count,2)
+  assert.deepEqual(pending[0].projects,new Set(['主机','网站','任务']))
+  assert.deepEqual(pending[1].projects,new Set(['主机']))
+})

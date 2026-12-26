@@ -278,6 +278,7 @@ export function summary(nodes) {
 const tone = (text) =>
   text === '正常' ? 'good' : text === '异常' || text === '外部异常' ? 'red' : text === '有风险' ? 'warn' : 'unknown'
 
+import { useTable } from '../prototype/Table.jsx'
 import { briefing } from './briefing.js'
 
 export function Monitor({ initial, catalog, data, query, request, page, go, Table, reload }) {
@@ -313,6 +314,8 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       wait(false)
     }
   }
+  const daily = page === 'daily' ? briefing(catalog, time) : null
+  const groupsPage = useTable(daily?.pending || [], [], null, data.Space)
   if (page === 'events')
     return (
       <div className="scanPage">
@@ -370,7 +373,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const groups = projects
     .map((p) => ({ p, nodes: resources.filter((n) => n.projects.includes(p.title)) }))
     .filter(({ p, nodes }) => search([p.title, ...nodes.map((n) => n.name)], query))
-  const { pending, opened, recovered, ongoing, expiry, monitored, covered, unknown } = briefing(catalog, time)
+  const { pending, opened, recovered, ongoing, expiry, monitored, covered, unknown } = daily
   const coverage = edit && catalog.brief?.Notifications
   const lead = pending[0]?.event
   const target = index.get(lead?.Key)
@@ -455,7 +458,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             </button>
           </div>
           {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
-          {pending.slice(0, 8).map(({ event: e, projects: affected, count }) => (
+          {groupsPage.items.map(({ event: e, projects: affected, count }) => (
             <button key={e.ID} className="item between" onClick={() => go('events', e.ID)}>
               <span>
                 <b>{e.Message}</b>
@@ -466,6 +469,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
               <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
             </button>
           ))}
+          {groupsPage.pager}
           {!pending.length && <small>没有待处理事件</small>}
         </section>
       </div>

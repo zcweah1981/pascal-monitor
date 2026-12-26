@@ -16,6 +16,8 @@ function compare(a, b) {
 export function briefing(catalog, now) {
   const nodes = new Map(catalog.resources.map(n => [n.key, n]))
   const groups = new Map()
+  // Only device-offline incidents use a narrower impact scope on the same resource.
+  const scopes = new Map()
   const since = now - 86400
   let opened = 0, recovered = 0, ongoing = 0, expiry = 0
   for (const event of catalog.events || []) {
@@ -26,9 +28,12 @@ export function briefing(catalog, now) {
     }
     if (event.Opened < since) ongoing++
     if (event.Rule === 'expiry') expiry++
-    const { target, impacted } = incidentScope(event, catalog, nodes)
-    const projects = new Set([target, ...impacted].flatMap(n => n?.projects || []))
-    const candidate = { event, projects, priority: priority(event, target) }
+    const scopeKey = (event.Rule === 'offline' ? 'offline:' : 'resource:') + event.Key
+    if (!scopes.has(scopeKey)) {
+      const { target, impacted } = incidentScope(event, catalog, nodes)
+      scopes.set(scopeKey, new Set([target, ...impacted].flatMap(n => n?.projects || [])))
+    }
+    const candidate = { event, projects: scopes.get(scopeKey), priority: priority(event, nodes.get(event.Key)) }
     const key = event.Cluster || event.ID
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(candidate)

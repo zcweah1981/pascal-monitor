@@ -44,6 +44,16 @@ func TestRescanBrowser(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", db.Handler())
+	if os.Getenv("PM_BRIEF_OVERFLOW") == "1" {
+		mux.HandleFunc("POST /test/overflow", func(w http.ResponseWriter, r *http.Request) {
+			if err := seedBriefOverflow(db); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	mux.HandleFunc("POST /test/advance-session", func(w http.ResponseWriter, r *http.Request) {
 		expired.Store(true)
 		w.WriteHeader(http.StatusNoContent)

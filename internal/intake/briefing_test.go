@@ -60,4 +60,35 @@ func TestDailyBrief(t *testing.T) {
 	if len(history) != 1001 || history[1000].ID != "old" || len(read("admin", "b", "incident", "old").Events) != 0 || len(read("admin", "a", "incident", "a1").Events) != 1000 {
 		t.Fatal("history lookup")
 	}
+	if err := seedBriefOverflow(db); err != nil {
+		t.Fatal(err)
+	}
+	c = read("viewer", "a", "daily", "")
+	if len(c.Events) != 1003 || c.Brief.Groups != 1002 || c.Events[1002].ID != "a1" || c.Brief.Notifications != nil {
+		t.Fatalf("overflow %d %+v", len(c.Events), c.Brief)
+	}
+	if len(read("admin", "a", "", "").Events) != 1000 || len(read("admin", "b", "daily", "").Events) != 0 {
+		t.Fatal("overflow leaked into normal catalog or another space")
+	}
+}
+
+// Use the fixture's one active check as the older, higher-priority failure.
+func seedBriefOverflow(db *Store) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var space, key string
+	var opened int64
+	if err := tx.QueryRow("SELECT space,resource,opened FROM incidents WHERE ended=0 AND rule='check'").Scan(&space, &key, &opened); err != nil {
+		return err
+	}
+	for i := 0; i < 1001; i++ {
+		id := fmt.Sprintf("probe:%04d", i)
+		if _, err := tx.Exec("INSERT INTO incidents(id,space,resource,rule,message,opened) VALUES(?,?,?,?,?,?)", id, space, key, id, id, opened+1); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
