@@ -1,6 +1,6 @@
 # Pascal Monitor 交付台账
 
-[产品范围与执行顺序](../PLAN.md) · [验收编号](acceptance.md) · [上线手册](launch.md)
+[产品范围与执行顺序](../PLAN.md) · [执行计划](closure-plan.md) · [未完成工作](backlog.md) · [验收编号](acceptance.md) · [上线手册](launch.md)
 
 基线日期 2026-12-23。双入口代码 `4ab2984`，折叠导航 `06e803c`。本页记录状态，产品优先级只在 PLAN.md 维护。每次实际交付更新相应行，不按聊天次数或耗时计算进度。
 
