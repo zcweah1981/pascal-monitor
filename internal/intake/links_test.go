@@ -6,6 +6,30 @@ import (
 	"time"
 )
 
+func TestSiteHostLink(t *testing.T) {
+	db := fleetStore(t)
+	_, e := db.Exec(db.fixtureSQL(`INSERT INTO devices VALUES('a','A',NULL,1,1);
+ INSERT INTO scans VALUES('a','A',1,1,1,'{}','{}');
+ INSERT INTO resources VALUES('a','host','A',1,'{"key":"host","name":"A","kind":"host"}'),('a','@web/site','',NULL,'{"key":"@web/site","name":"shop.example","kind":"site"}');
+ INSERT INTO projects VALUES('a','proj','Shop');
+ INSERT INTO project_resources VALUES('a','proj','@web/site'),('a','proj','host');`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	in := input{Space: "a", Name: "proj", Source: "@web/site", Target: "host"}
+	if _, e = db.manage("link", "admin", in); e != conflict {
+		t.Fatal(e)
+	}
+	in.Operation = "production"
+	if _, e = db.manage("link", "admin", in); e != nil {
+		t.Fatal(e)
+	}
+	in.Generation = 1
+	in.Operation = ""
+	if _, e = db.manage("unlink", "admin", in); e != nil {
+		t.Fatal(e)
+	}
+}
 func TestCrossHostDependencies(t *testing.T) {
 	db := fleetStore(t)
 	_, err := db.Exec(db.fixtureSQL(`INSERT INTO devices VALUES('a','A',NULL,1,1),('a','B',NULL,1,1);

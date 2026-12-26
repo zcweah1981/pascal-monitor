@@ -64,9 +64,9 @@ function readings(n, device) {
         ['DNS 检查', n.dns?.Text || '待验证'],
         ['注册域名', n.registration?.Domain || (n.registration ? '无法识别注册域' : '等待查询')],
         ['注册状态', n.registration?.Text || '等待查询'],
-        ['注册到期', n.registration?.State === 'unknown' ? '未知' : when(n.registration?.Expires)],
-        ['到期依据', {manual:'手填日期', rdap:'注册局 RDAP'}[n.registration?.Source] || '等待有效日期'],
-        ['注册局查询（RDAP）', when(n.registration?.Checked)],
+        ['注册到期', n.registration?.Source === 'provider' ? '由供应商管理' : n.registration?.State === 'unknown' ? '未知' : when(n.registration?.Expires)],
+        ['到期依据', {manual:'手填日期', rdap:'注册局 RDAP', provider:'托管子域名'}[n.registration?.Source] || '等待有效日期'],
+        ['注册局查询（RDAP）', n.registration?.Source === 'provider' ? '无需查询' : when(n.registration?.Checked)],
         ...(n.registration?.ManualExpires ? [
           ['手填日期（UTC）', new Date(n.registration.ManualExpires * 1000).toISOString().slice(0,10)],
           ['注册局到期日期（UTC）', n.registration.AutomaticExpires ? new Date(n.registration.AutomaticExpires * 1000).toISOString().slice(0,10) : '未知'],
@@ -236,6 +236,7 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
   const current = node.assertion
   const [status, setStatus] = useState(current?.Status || '')
   const [content, setContent] = useState(current?.Contains || '')
+  const redirect = [301, 308].includes(Number(status))
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
   const readOnly = data.Role === 'viewer'
@@ -250,24 +251,24 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
       })
       reload()
     } catch (err) {
-      warn(err.status === 409 ? '资源已变更，请刷新后核对。' : err.status === 400 ? '请检查状态码和匹配内容，不支持跳转或纯空白。' : err.message)
+      warn(err.status === 409 ? '资源已变更，请刷新后核对。' : err.status === 400 ? '请检查状态码和匹配内容，301、308 需填写无端口、查询参数及片段的完整 HTTPS 目标。' : err.message)
     } finally {
       lock(false)
     }
   }
   return (
     <details>
-      <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && ' · 匹配内容'}</summary>
+      <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && ([301, 308].includes(current.Status) ? ' · 核对目标' : ' · 匹配内容')}</summary>
       <form className="taskSummary" onSubmit={save}>
         <label>期望状态码
           <input type="number" min="200" max="599" placeholder="默认 2xx 或 304" value={status}
             disabled={readOnly || busy} onChange={e => setStatus(e.target.value)} />
         </label>
-        <label>响应包含
-          <input maxLength={128} placeholder="可选，例如 healthy" value={content}
+        <label>{redirect ? '预期 HTTPS 目标' : '响应包含'}
+          <input maxLength={128} required={redirect} placeholder={redirect ? 'https://example.com/' : '可选，例如 healthy'} value={content}
             disabled={readOnly || busy} onChange={e => setContent(e.target.value)} />
         </label>
-        <small>控制台检查前 64 KiB，区分大小写，不跟随跳转。匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
+        <small>{redirect ? '仅接受指定状态码与目标地址，重新核验公网地址后检查最终 2xx，不再跳转。' : '检查前 64 KiB，区分大小写。指定 301 或 308 可验证跳转。'}匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
         {!readOnly && <>
           <small>保存后对所有关联项目生效，重新累计连续次数。清空两项可恢复默认。</small>
           <button className="primary" disabled={busy || (Number(status) === (current?.Status || 0) && content === (current?.Contains || ''))}>保存断言</button>

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,7 +26,12 @@ type Assertion struct {
 	Contains string
 }
 
+func (a Assertion) redirect() bool { return a.Status == 301 || a.Status == 308 }
 func (a Assertion) Valid() bool {
+	if a.redirect() {
+		u, e := url.Parse(a.Contains)
+		return e == nil && len(a.Contains) <= 128 && u.User == nil && a.Contains == "https://"+u.Host+u.EscapedPath() && u.Path == u.EscapedPath() && !strings.Contains(u.Path, "//") && strings.HasPrefix(u.Path, "/") && (Target{"http", "https", u.Host}).Valid()
+	}
 	return (a.Status == 0 || a.Status >= 200 && a.Status <= 599 && (a.Status < 300 || a.Status == 304 || a.Status >= 400)) && utf8.RuneCountInString(a.Contains) <= 128 && !strings.ContainsAny(a.Contains, "\x00\r\n") && (a.Contains == "" || strings.TrimSpace(a.Contains) != "")
 }
 
@@ -89,6 +95,12 @@ func (r Result) Describe(q Target) (string, string) {
 		return "bad", fmt.Sprintf("HTTP %d · 内容断言失败", r.Code)
 	case "status":
 		return "bad", fmt.Sprintf("HTTP %d · 状态码不符", r.Code)
+	case "location":
+		return "bad", fmt.Sprintf("HTTP %d · 跳转目标或状态码不符", r.Code)
+	case "final":
+		return "bad", fmt.Sprintf("HTTP %d · 目标未返回 2xx", r.Code)
+	case "redirect":
+		return "ok", fmt.Sprintf("HTTP %d · 目标返回 2xx · %d ms", r.Code, *r.MS)
 	case "matched":
 		return "ok", fmt.Sprintf("HTTP %d · 断言通过 · %d ms", r.Code, *r.MS)
 	case "http":
@@ -191,6 +203,22 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	defer resp.Body.Close()
 	ms := int(time.Since(start).Milliseconds())
 	p.MS = &ms
+	if q.Kind == "http" && a.redirect() {
+		p.Code, p.Outcome = resp.StatusCode, "location"
+		locations := resp.Header.Values("Location")
+		if !a.Valid() || p.Code != a.Status || len(locations) != 1 || locations[0] != a.Contains {
+			return p
+		}
+		// Only probe the configured destination, with a fresh public DNS check in the same deadline.
+		u, _ := url.Parse(a.Contains)
+		final := MeasurePath(ctx, Target{"http", "https", u.Host}, u.Path)
+		ms = int(time.Since(start).Milliseconds())
+		p.Outcome = "final"
+		if final.Outcome == "http" && final.Code >= 200 && final.Code < 300 {
+			p.Outcome = "redirect"
+		}
+		return p
+	}
 	if q.Kind == "http" && resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != 304 {
 		return Result{Outcome: "blocked"}
 	}

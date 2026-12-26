@@ -89,13 +89,15 @@ export function Install({ host, code, discovery }) {
                   <option value="status">检查状态与版本</option>
                   <option value="enable-tasks">启用已授权的远程任务</option>
                   <option value="disable-tasks">关闭远程任务</option>
+                  <option value="check">预检采集权限</option>
+                  <option value="scope">调整只读采集范围</option>
                   <option value="upgrade">升级到当前版本</option>
                   <option value="uninstall">卸载并撤销设备</option>
                 </>
               )}
             </select>
           </label>
-          {code && (
+          {(code || action === 'scope' || action === 'check') && (
             <label>
               授权范围
               <select
@@ -122,6 +124,7 @@ export function Install({ host, code, discovery }) {
                 'enable-tasks':
                   '仅适用于新版快捷安装。先按设备详情准备本机策略。独立的维护服务将以管理员身份拉取白名单内的操作。',
                 'disable-tasks': '停止拉取新任务，保留本机策略、审计和备份。',
+                scope: '预检后更新读取助手，保留配对和历史。执行后请复扫。',
                 upgrade: '保留配对和采集范围。首次上报失败时回退原版本。',
                 uninstall: '核对主机标识后撤销凭据并卸载。保留已登记资源和历史记录。',
               }[action]

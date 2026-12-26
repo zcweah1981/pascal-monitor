@@ -12,7 +12,6 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
     (e) => e.evidence.startsWith('manual:') && nodes.has(e.from) && nodes.has(e.to),
   )
   const sources = list.filter(n => ['site', 'container', 'database', 'job', 'platform'].includes(n.kind))
-  const targets = sources
   const mode = editing?.mode
   const sharing = mode === 'share' || mode === 'unshare'
   const options = catalog.resources.filter(n => n.kind !== 'host' && (mode === 'share'
@@ -20,6 +19,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
     : nodes.has(n.key) && n.projects.length > 1 && !catalog.hosted?.some(a => a.Project === project.id && n.key === '@web/platform/' + a.ID)))
   const shared = options.find(n => n.key === editing?.target)
   const from = nodes.get(editing?.source)
+  const targets = from?.kind === 'site' && !from.host ? [...sources, ...list.filter(n => n.kind === 'host')] : sources
   const to = nodes.get(editing?.target)
   const linked = links.find((e) => e.from === from?.key && e.to === to?.key)
   const environment = from?.environment || to?.environment || editing?.env

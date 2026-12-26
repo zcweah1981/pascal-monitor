@@ -15,7 +15,9 @@ func editDependency(tx *sql.Tx, space, op string, in input) error {
  JOIN active_resources dst ON dst.space=b.space AND dst.key=b.resource
  WHERE a.space=? AND a.project=? AND a.resource=? AND b.resource=? AND src.key<>dst.key AND (src.host<>dst.host OR src.host='')
  AND json_extract(CAST(src.node AS TEXT),'$.kind') IN ('site','container','database','platform','job')
- AND json_extract(CAST(dst.node AS TEXT),'$.kind') IN ('container','database','site','platform','job'))`, space, in.Name, in.Source, in.Target).Scan(&valid)
+ AND (json_extract(CAST(dst.node AS TEXT),'$.kind') IN ('container','database','site','platform','job')
+ OR (? AND src.host='' AND json_extract(CAST(src.node AS TEXT),'$.kind')='site' AND dst.host<>''
+ AND json_extract(CAST(dst.node AS TEXT),'$.kind')='host')))`, space, in.Name, in.Source, in.Target, op == "unlink" || in.Operation != "").Scan(&valid)
 	if err != nil {
 		return err
 	}

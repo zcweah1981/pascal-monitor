@@ -10,7 +10,7 @@ fail() { echo "$1" >&2; exit 1; }
 action=$1 origin=$2 host=$3 scope=$4
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ && $origin =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || fail "无效的主机标识或服务地址"
 case $scope in host|docker|caddy|nginx|auto) ;; *) fail "未知采集范围" ;; esac
-case $action in install|check|upgrade|uninstall|status|enable-tasks|disable-tasks) ;; *) fail "未知操作" ;; esac
+case $action in install|check|scope|upgrade|uninstall|status|enable-tasks|disable-tasks) ;; *) fail "未知操作" ;; esac
 for tool in systemctl systemd-run sha256sum flock getent cmp; do command -v "$tool" >/dev/null || fail "缺少 $tool"; done
 [ -d /run/systemd/system ] || fail "需要 systemd 系统服务"
 ver=$(systemctl --version | awk 'NR==1 {print $2}')
@@ -132,6 +132,30 @@ EOF
    remove_install
    echo "已卸载"
    ;;
+ scope)
+   check_units
+   old=$(cat "$private/scope")
+   case $old in host|docker|caddy|nginx|auto) ;; *) fail "原采集范围无效" ;; esac
+   grep -Fxq "ExecStart=$bin inventory $host $old" "$private/$reader" || fail "读取助手配置不匹配"
+   preflight "$bin" "$scope"
+   [ "$scope" != "$old" ] || exit 0
+   stage=$(mktemp -d "$base/.scope.XXXXXXXX")
+   trap 'rm -f "$stage/old" "$stage/new"; rmdir "$stage"' EXIT
+   cp "$private/$reader" "$stage/old"
+   sed "s/^\(ExecStart=.* inventory .* \)$old$/\1$scope/" "$stage/old" > "$stage/new"
+   grep -Fxq "ExecStart=$bin inventory $host $scope" "$stage/new" || fail "范围未更新"
+   apply_scope() {
+     install -m 0644 "$1" "$units/$reader" &&
+     cp "$1" "$private/$reader" &&
+     printf '%s\n' "$2" > "$private/scope" &&
+     systemctl daemon-reload
+   }
+   if ! apply_scope "$stage/new" "$scope"; then
+     apply_scope "$stage/old" "$old" || fail "请手动核对读取助手"
+     fail "范围更新失败，已回退"
+   fi
+   echo "范围已更新，请在控制台复扫"
+   exit 0 ;;
  upgrade)
    current=$(sha256sum "$bin" | cut -d' ' -f1)
    if [ "$current" = "$sha" ]; then echo "已是当前版本"; exit 0; fi

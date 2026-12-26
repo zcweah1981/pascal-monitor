@@ -47,7 +47,7 @@ func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
 	routes := []discovery.Route{}
 	snippets := map[string]bool{}
 	var site discovery.Route
-	var snippet bool
+	var snippet, plainHTTP bool
 	depth := 0
 	handleDepth := 0
 	matched := false
@@ -66,7 +66,7 @@ func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
 				matched = false
 			}
 			depth--
-			if depth == 0 && len(site.Bindings) > 0 {
+			if depth == 0 && !plainHTTP && len(site.Bindings) > 0 {
 				routes = append(routes, site)
 			}
 			continue
@@ -80,7 +80,7 @@ func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
 				return nil, invalid
 			}
 			site = discovery.Route{Proxy: proxy}
-			snippet = false
+			snippet, plainHTTP = false, false
 			if len(fields) == 1 {
 				key := fields[0]
 				if strings.HasPrefix(key, "(") && strings.HasSuffix(key, ")") {
@@ -91,7 +91,13 @@ func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
 					snippet = true
 					snippets[key] = true
 				} else {
-					site.Domain = strings.ToLower(strings.TrimPrefix(key, "https://"))
+					// An HTTP listener redirecting to the HTTPS site is not a second TLS route.
+					plainHTTP = strings.HasPrefix(key, "http://") || strings.HasSuffix(key, ":80") || key == ":443"
+					key = strings.TrimPrefix(strings.TrimPrefix(key, "http://"), "https://")
+					if key == ":80" || key == ":443" {
+						key = "catchall.invalid"
+					}
+					site.Domain = strings.ToLower(strings.TrimSuffix(key, ":80"))
 					if !discovery.ValidDomain(site.Domain) {
 						return nil, invalid
 					}
@@ -119,6 +125,9 @@ func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
 			handleDepth = depth + 1
 			matched = len(args) != 0 || op == "handle_path"
 		case "reverse_proxy":
+			if plainHTTP {
+				return nil, invalid
+			}
 			if site.Domain == "" || (depth != 1 && depth != handleDepth) {
 				return nil, invalid
 			}

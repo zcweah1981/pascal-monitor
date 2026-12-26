@@ -156,3 +156,19 @@ func TestInheritedSourceOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestCaddySkipNonTLSRedirectBlocks(t *testing.T) {
+	sites := `http://shop.example {
+ redir https://shop.example{uri} permanent
+}
+shop.example:80 {
+ redir https://shop.example{uri} permanent
+}
+shop.example {
+ reverse_proxy web:80
+}`
+	v, e := caddySites("edge", []byte(sites))
+	if e != nil || len(v) != 1 || v[0].Domain != "shop.example" || v[0].Bindings[0].Upstream != "web" {
+		t.Fatal(e, v)
+	}
+}

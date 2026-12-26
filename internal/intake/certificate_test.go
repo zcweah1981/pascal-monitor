@@ -95,3 +95,18 @@ func TestCertificateEvidence(t *testing.T) {
 		t.Fatal("expiry lost")
 	}
 }
+
+func TestManagedDomain(t *testing.T) {
+	r := registration{Domain: "project.supabase.co"}
+	r.resolve(123, policy{})
+	if r.Source != "provider" || r.State == "unknown" || r.Expires != 0 {
+		t.Fatal(r)
+	}
+	for _, name := range []string{"supabase.co", "not-supabase.co", "project.supabase.co.example"} {
+		r = registration{Domain: name}
+		r.resolve(123, policy{})
+		if r.State != "unknown" {
+			t.Fatal(name)
+		}
+	}
+}

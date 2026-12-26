@@ -22,7 +22,20 @@ type registration struct {
 	State, Text                     string
 }
 
+func providerDomain(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, suffix := range []string{".supabase.co", ".vercel.app", ".up.railway.app", ".pages.dev", ".workers.dev"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func registeredName(host string) string {
+	if providerDomain(host) {
+		return ""
+	}
 	host = strings.ToLower(host)
 	_, ok := publicsuffix.PublicSuffix(host)
 	if !ok {
@@ -72,6 +85,14 @@ func lookupExpiry(ctx context.Context, c *http.Client, base, domain string) int6
 	return 0
 }
 func (r *registration) resolve(now int64, p policy) {
+	if name := registeredName(r.Domain); name != "" {
+		r.Domain = name
+	}
+	if providerDomain(r.Domain) && p.manualExpiry == 0 {
+		r.Source, r.State, r.Text = "provider", "managed", "供应商管理 · 仅检查 DNS，不提醒注册续费"
+		r.Expires = 0
+		return
+	}
 	r.ManualExpires = p.manualExpiry
 	if r.Checked > 0 && r.Checked <= now && now-r.Checked <= 2*86400 && r.Expires > 0 {
 		r.AutomaticExpires = r.Expires
@@ -115,7 +136,7 @@ func (r *registration) describe(now int64, days int) {
 	}
 }
 
-const registrationQuery = `SELECT c.resource,coalesce(nullif(r.domain,''),json_extract(CAST(n.node AS TEXT),'$.name')),coalesce(r.checked,0),coalesce(r.expires,0)
+const registrationQuery = `SELECT c.resource,coalesce(json_extract(CAST(n.node AS TEXT),'$.name'),r.domain,''),coalesce(r.checked,0),coalesce(r.expires,0)
  FROM checks c JOIN resources n ON n.space=c.space AND n.key=c.resource
  LEFT JOIN registrations r ON r.space=c.space AND r.resource=c.resource AND r.checked>=c.since
  WHERE c.space=? AND c.kind='dns'`
@@ -166,7 +187,7 @@ func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now
 		}
 		n := index[key]
 		pol := policies.resolve(key, n.Projects)
-		if r.Checked == 0 && pol.manualExpiry == 0 {
+		if r.Checked == 0 && pol.manualExpiry == 0 && !providerDomain(r.Domain) {
 			return nil
 		}
 		r.resolve(now, pol)

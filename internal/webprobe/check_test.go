@@ -104,3 +104,23 @@ func TestPathScopeAndDistinctReadings(t *testing.T) {
 		t.Fatal("path result lost")
 	}
 }
+
+func TestExpectedPermanentRedirect(t *testing.T) {
+	a := Assertion{Status: 308, Contains: "https://shop.example/"}
+	if !a.Valid() {
+		t.Fatal("expected https target")
+	}
+	for _, u := range []string{"", "http://shop.example/", "https://127.0.0.1/", "https://site.example:123/", "https://shop.example/?token=x", "https://user@shop.example/"} {
+		if (Assertion{Status: 301, Contains: u}).Valid() {
+			t.Fatal(u)
+		}
+	}
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "https://different.example/", 308) }))
+	defer receiver.Close()
+	client := receiver.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	q := Target{"http", "http", strings.TrimPrefix(receiver.URL, "http://")}
+	if r := checkResponse(context.Background(), q, client, "/", a); r.Outcome != "location" {
+		t.Fatal(r)
+	}
+}
