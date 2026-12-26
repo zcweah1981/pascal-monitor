@@ -88,6 +88,32 @@ func TestSingleAgentOutageInSharedProject(t *testing.T) {
 	check("unknown", "open")
 	send("alpha")
 	check("ok", "resolved")
+
+	// Reinstalling with a new identity ends the old incident without
+	// reporting a recovery. The other host must keep its current reading.
+	now += 91
+	send("beta")
+	if err := db.checkOffline(now); err != nil {
+		t.Fatal(err)
+	}
+	scanCount(t, db, 1, "SELECT count(*) FROM incidents WHERE phase='open' AND rule='offline' AND resource LIKE 'alpha/%'")
+	old := tokens["alpha"]
+	tokens["alpha"], _ = scanDevice(t, db, "a", "alpha")
+	if _, err := db.heartbeat(old); err == nil {
+		t.Fatal("old credentials accepted after reinstall")
+	}
+	now++
+	send("alpha")
+	if err := db.checkOffline(now); err != nil {
+		t.Fatal(err)
+	}
+	scanCount(t, db, 1, "SELECT count(*) FROM incidents WHERE phase='disabled' AND rule='offline' AND resource LIKE 'alpha/%'")
+	scanCount(t, db, 1, "SELECT count(*) FROM incidents WHERE phase='resolved' AND rule='offline'")
+	scanCount(t, db, 0, "SELECT count(*) FROM incidents WHERE ended=0")
+	for _, host := range []string{"alpha", "beta"} {
+		scanCount(t, db, 1, "SELECT count(*) FROM samples WHERE resource=? AND at BETWEEN ? AND ?", host+"/compose/shop/web/1", fleetNow, fleetNow+89)
+		scanCount(t, db, 1, "SELECT count(*) FROM samples WHERE resource=? AND at>=?", host+"/compose/shop/web/1", now-1)
+	}
 }
 
 func TestMonitorLifecycle(t *testing.T) {
