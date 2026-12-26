@@ -8,6 +8,9 @@ test('多点判断只使用在线的新读数，离线和证书风险不等于�
   const sample = (state, value = 'online') => ({ Host: 'east', State: value, Latest: point(state) })
   const site = { kind: 'site', checks: [{ kind: 'http', seconds: 60 }], latest: point('ok') }
   assert.equal(compareChecks(site), '')
+  const pending = { State: 'online', Latest: null }
+  assert.equal(compareChecks({ ...site, vantages: [pending] }), '外部读数不足')
+  assert.equal(compareChecks({ ...site, vantages: [pending, sample('ok')] }), '部分探针无同期读数')
   assert.equal(compareChecks({ ...site, vantages: [sample('bad', 'offline')] }), '外部探针离线')
   assert.equal(compareChecks({ ...site, vantages: [sample('unknown')] }), '外部读数不足')
   assert.equal(compareChecks({ ...site, vantages: [sample('ok')] }), '多点正常')

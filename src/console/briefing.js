@@ -1,22 +1,30 @@
-import { incidentScope } from './discovery.js'
+// @ts-check
+/** @import { Catalog, Incident, Resource } from './monitoring' */
+/** @typedef {{event: Incident, projects: Set<string>, priority: number}} Candidate */
+import { incidentScope } from './impact.js'
 
+/** @param {Incident} event @param {Resource | undefined} resource */
 function priority(event, resource) {
-  if (event.Rule === 'check' && ['site', 'job'].includes(resource?.kind)) return 3
+  if (event.Rule === 'check' && resource && ['site', 'job'].includes(resource.kind)) return 3
   if (event.Rule === 'expiry') return 0
   if (event.Rule.startsWith('probe:')) return 1
   return 2
 }
 
+/** @param {Candidate} a @param {Candidate} b */
 function compare(a, b) {
   return b.priority - a.priority || b.projects.size - a.projects.size ||
     Number(b.event.Phase === 'open') - Number(a.event.Phase === 'open') ||
     a.event.Opened - b.event.Opened || a.event.ID.localeCompare(b.event.ID)
 }
 
+/** @param {Catalog} catalog @param {number} now */
 export function briefing(catalog, now) {
   const nodes = new Map(catalog.resources.map(n => [n.key, n]))
+  /** @type {Map<string, Candidate[]>} */
   const groups = new Map()
   // Only device-offline incidents use a narrower impact scope on the same resource.
+  /** @type {Map<string, Set<string>>} */
   const scopes = new Map()
   const since = now - 86400
   let opened = 0, recovered = 0, ongoing = 0, expiry = 0
@@ -29,14 +37,17 @@ export function briefing(catalog, now) {
     if (event.Opened < since) ongoing++
     if (event.Rule === 'expiry') expiry++
     const scopeKey = (event.Rule === 'offline' ? 'offline:' : 'resource:') + event.Key
-    if (!scopes.has(scopeKey)) {
+    let projects = scopes.get(scopeKey)
+    if (!projects) {
       const { target, impacted } = incidentScope(event, catalog, nodes)
-      scopes.set(scopeKey, new Set([target, ...impacted].flatMap(n => n?.projects || [])))
+      projects = new Set([target, ...impacted].flatMap(n => n?.projects || []))
+      scopes.set(scopeKey, projects)
     }
-    const candidate = { event, projects: scopes.get(scopeKey), priority: priority(event, nodes.get(event.Key)) }
+    const candidate = { event, projects, priority: priority(event, nodes.get(event.Key)) }
     const key = event.Cluster || event.ID
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(candidate)
+    const members = groups.get(key)
+    if (members) members.push(candidate)
+    else groups.set(key, [candidate])
   }
   const pending = Array.from(groups.values(), members => ({
     ...members.sort(compare)[0],
@@ -54,11 +65,12 @@ export function briefing(catalog, now) {
   }
 }
 
+/** @param {string} hash @param {string} space */
 export function consoleLink(hash, space) {
   const params = new URLSearchParams(hash.slice(1))
   const page = params.get('page')
   const focus = params.get('id')
-  if (space && params.get('space') === space && ['projects', 'resources', 'events'].includes(page) &&
+  if (space && params.get('space') === space && page && ['projects', 'resources', 'events'].includes(page) &&
       focus && focus.length <= 1024) return { page, focus }
   return { page: 'daily', focus: '' }
 }

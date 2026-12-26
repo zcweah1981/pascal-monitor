@@ -53,6 +53,10 @@ npm test
 
 在「资源」可筛选在管、待核对、已归档和已移除的资源。归档前核对影响，恢复时需要新发现和明确选择。详见[资源生命周期](docs/lifecycle.md)。
 
+## 正式控制台类型检查
+
+运行 `npm run typecheck`。TypeScript 仅作为开发依赖，使用 `src/console/monitoring.ts` 描述当前用到的目录字段。首批开启严格检查的模块为今日简报与链接、项目影响路径、探针结果对照。现有 JavaScript 使用 JSDoc 引用类型，保留 Node.js 22 与 24 直接执行测试的入口。其他 JSX、发现归类、安装命令与根因排序仍未纳入。类型检查不验证线上响应，修改接口还需要 Go 契约测试和浏览器验证。
+
 ## 发现预览
 
 使用 Go 1.24 或更高版本。预览命令与 Agent 仅依赖标准库，服务端和联调测试使用 modernc.org/sqlite 及 github.com/lib/pq。以下为 PowerShell 命令，若 Go 未在 PATH 中，可用本机 Go 可执行文件路径代替 `go`。

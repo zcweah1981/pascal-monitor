@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": true,
+    "strict": true,
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src/console/**/*.ts", "src/console/briefing.js", "src/console/vantage.js", "src/console/impact.js"]
+}

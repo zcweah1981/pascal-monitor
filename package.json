@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "inventory": "node scripts/release-inventory.mjs",
     "build:console": "node scripts/build-console.mjs",
     "build:agents": "node scripts/build-agents.mjs",
@@ -23,5 +24,8 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "vite": "6.4.6"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }

@@ -1,3 +1,6 @@
+import { impactPaths } from './impact.js'
+export { impactPaths, incidentScope, websiteSignals } from './impact.js'
+
 export const kinds = {
   platform: '托管服务',
   job: '任务回执',
@@ -226,46 +229,6 @@ export function changes(current, prior) {
   return result
 }
 
-// Traverse each direction independently. Crossing a proxy must retain route proof.
-// Public entry edges follow browsing order. A page failure alone does not break DNS.
-export function websiteSignals(edges, target) {
-  const publicEdges = edges.filter(e => ['route-domain', 'tls-domain', 'tls-site'].includes(e.evidence))
-  const context = new Set()
-  const affected = new Set()
-  for (const { from, to } of publicEdges) {
-    if (to === target) context.add(from)
-    if (from === target) affected.add(to)
-  }
-  return { context, affected }
-}
-
-export function impactPaths(edges, start, reverse = false) {
-  const adjacent = new Map()
-  for (const { from, to, evidence } of edges) {
-    const key = reverse ? to : from
-    if (!adjacent.has(key)) adjacent.set(key, [])
-    adjacent.get(key).push({ next: reverse ? from : to, evidence })
-  }
-  const paths = new Map()
-  const queue = [{ key: start, path: [start], proof: '', environment: '' }]
-  const seen = new Set()
-  for (const { key, path, proof, environment } of queue) {
-    for (const { next, evidence } of adjacent.get(key) || []) {
-      if (path.includes(next)) continue
-      if (proof.startsWith('route:') && evidence.startsWith('route:') && evidence !== proof) continue
-      const env = evidence.startsWith('manual:source:') ? evidence.slice(14) : environment
-      if (environment && environment !== env) continue
-      const id = JSON.stringify([next, evidence, env])
-      if (seen.has(id)) continue
-      seen.add(id)
-      const chain = [...path, next]
-      if (!paths.has(next)) paths.set(next, chain)
-      queue.push({ key: next, path: chain, proof: evidence, environment: env })
-    }
-  }
-  return paths
-}
-
 // This is an investigation order, not a probability. Only follow confirmed routes.
 export function rankCauses(event, catalog) {
   const target = catalog.resources.find((n) => n.key === event.Key)
@@ -325,22 +288,4 @@ export function rankCauses(event, catalog) {
     (a, b) =>
       b.score - a.score || (a.opened ?? Infinity) - (b.opened ?? Infinity) || a.node.key.localeCompare(b.node.key),
   )
-}
-
-export function incidentScope(event, catalog, nodes) {
-  const { resources } = catalog
-  const edges = catalog.edges || []
-  const incoming = impactPaths(edges.filter(e => !['route-domain', 'tls-domain', 'tls-site'].includes(e.evidence)), event.Key, true)
-  const target = nodes.get(event.Key)
-  const { context, affected } = websiteSignals(edges, event.Key)
-  const impacted =
-    target && (event.Rule === 'offline' || target.kind === 'host')
-      ? resources.filter(
-          (n) =>
-            n.host === target?.host &&
-            n.key !== event.Key &&
-            (event.Rule !== 'offline' || ['host', 'container', 'database'].includes(n.kind)),
-        )
-      : [...new Set([...affected, ...incoming.keys()])].map((k) => nodes.get(k)).filter(Boolean)
-  return { incoming, target, context, impacted }
 }
