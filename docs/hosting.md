@@ -74,3 +74,14 @@ A04 仍缺 Cloudflare Pages 权限与 Workers 实例、各平台限流和长周�
 两个临时检查服务只接受固定目标。首次配置后读取运行实例的地区发现都在美东，排除该轮。通过 [Railway 多地区配置](https://docs.railway.com/config-as-code/reference) 指定各自单副本，并逐次检查运行时地区和响应正文。SERVERHOST-TEST 的正式网站监控也记录到 200、503 和恢复。这是两个云区域的应用层对照，未把临时检查服务当作已配对的 Pascal 探针或多物理主机 Agent。
 
 Vercel 临时项目要求父域验证，本轮未写入父域记录。改用 [Railway 自定义域名](https://docs.railway.com/integrations/api/manage-domains)，仅在本轮子域名及其验证名称写入 CNAME、TXT。解除三个关联后两条网址仍正常。清理核对项目归属、记录名称、值和标注，再删除本轮记录和项目。
+
+### 2026-12-27 Cloudflare 权限复查
+
+| 操作 | 实际结果 | 可判定的范围 |
+| --- | --- | --- |
+| Pages 项目列表 | HTTP 403，10000 | Pascal 返回 denied，不能判定账号没有项目 |
+| Workers 脚本列表 | HTTP 200，空数组 | Pascal 无候选，不代表域名及部署接口可读 |
+| Workers 指定测试名的部署、域名 | HTTP 403 | 未验证真实运行版本和自定义域名 |
+| 运维侧尝试上传仅返回静态内容的独立测试脚本 | HTTP 403 | 未创建脚本，未添加路由 |
+
+接入时使用对应账号的 Pages Read 和 Workers Scripts Read，分别核对列表及详情的实际响应。需要账号中存在独立测试项目和脚本。新建测试资源的编辑权限不应交给 Pascal。已增加 TestCloudflarePartialAccess，模拟脚本部署可读但域名被拒绝的情况，不能抵扣真实联调。要求见 [Pages REST API](https://developers.cloudflare.com/pages/configuration/api/) 和 [Workers 部署列表](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/list/)。

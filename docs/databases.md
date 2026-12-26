@@ -75,3 +75,12 @@ Supabase 公开探测遇到 HTTP 429 时按[平台限流](hosting.md)处理，Au
 托管接口沿用 v1。按 [MySQL 错误编号](https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html)区分管理员锁定（3118，LOCKED）、临时锁定（3955，TEMP_LOCKED）、密码过期（1862，PASSWORD_EXPIRED）和授权被拒（1044、1045，DENIED）。其他连接失败保留 FAILED，不按错误正文猜测原因。旧控制台对新增状态显示未知，整体仍为 DEGRADED，升级时同步替换控制台。
 
 连接未成功时查询与容量未知。先请数据库管理员核对专用账号，在接入中心重新预览，核对项目下独立网站检测。不要据此推断数据库进程已停止或重启服务。监控不会自动解锁或修改凭据。
+
+### 2026-12-27 Supabase 同项目 SQL 检测
+
+在 SERVERHOST-TEST 的独立状态目录中使用指定测试项目 SUPABASE_PROJECT_REF。管理 API 按该标识核对 REST 服务与数据库服务。数据库配置使用管理接口返回的同项目主库连接池主机，以 PostgreSQL 协议、会话模式 5432 端口和对应项目限定的只读身份访问。未混入指向另一项目的公开密钥。这里的直连指 Pascal 连接 PostgreSQL 执行固定查询，传输经过 Supavisor。原生 db 主机只有 IPv6，测试机没有 IPv6 默认路由，未验证绕过连接池的路径。
+
+1. 系统默认证书库无法验证数据库证书。在隔离进程专用的 SSL_CERT_FILE 中保留系统根并加入 Supabase 提供的 CA。TLS 1.3 握手和主机名验证通过，连接保持 verify-full。不要关闭证书校验。见 [Supabase SSL](https://supabase.com/docs/guides/platform/ssl-enforcement)。
+2. 确认专用临时只读登录角色没有有效租期后，通过 [临时登录接口](https://supabase.com/docs/reference/api/v1-create-login-role) 申请 read_only 身份。仅用于本轮验证。此管理操作需要额外权限，Pascal 本身不调用该接口。长期接入使用运维提供的独立只读账号。未重设项目密码或查询业务表。
+3. 从空库激活，分别预览、确认两项关联。连接、SELECT 1、两项耗时、当前库连接数与容量均有真实结果。临时密码自然过期后的下一次正式轮询返回 DENIED，查询和指标留空，管理 API 的两项服务保持 ACTIVE_HEALTHY。Chrome 双主题三尺寸确认授权被拒、查询未知与服务正常可以同时显示。
+4. 确认告警，使用新的临时只读密码替换私有配置，其他字段不变。预览再次通过时，历史告警仍保持已确认。下一次正式采样连接和查询均恢复为 OK，原事件 300 秒后关闭。HTTPS 收件端核对试发、告警、恢复各一次。两条关联均已解除，临时配置已清除，复查只读临时角色租期已结束。

@@ -46,6 +46,24 @@ test('多点判断只使用在线的新读数，离线和证书风险不等于�
   )
 })
 
+test('双区实测时序：仅美国路径连续 503，欧洲与控制台正常，恢复后不沿用旧故障', () => {
+  const point = (At, Code = 200) => ({ At, Code, Days: 59, State: Code === 200 ? 'ok' : 'bad' })
+  const compare = (local, us, eu) => compareChecks({
+    kind: 'site', checks: [{ kind: 'http', seconds: 60 }], latest: point(local),
+    vantages: [
+      { Host: 'us', State: 'online', Latest: us },
+      { Host: 'eu', State: 'online', Latest: eu },
+    ],
+  })
+  // 首次三点正常时控制台采样记为第 1 秒，保留实际采样间隔。
+  assert.equal(compare(1, point(7), point(7)), '多点正常')
+  assert.equal(compare(62, point(68, 503), point(70)), '各地结果不一致')
+  assert.equal(compare(122, point(129, 503), point(133)), '各地结果不一致')
+  assert.equal(compare(182, point(129, 503), point(133)), '各地结果不一致')
+  assert.equal(compare(182, point(189), point(196)), '多点正常')
+  assert.equal(compare(242, point(129, 503), point(196)), '部分探针无同期读数')
+})
+
 test('简报单列探针状态和控制台连通性，区分待配对与失联', () => {
   const active = { State: 'online', Control: 'ready' }
   assert.equal(probeOverview(), '')

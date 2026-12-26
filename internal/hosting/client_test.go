@@ -12,6 +12,39 @@ import (
 type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCloudflarePartialAccess(t *testing.T) {
+	c := Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Host != "api.cloudflare.com" {
+			t.Fatal("unexpected request")
+		}
+		status, body := 403, `{"success":false,"errors":[{"code":10000}]}`
+		switch r.URL.Path {
+		case "/client/v4/accounts/team/pages/projects":
+		case "/client/v4/accounts/team/workers/scripts":
+			status, body = 200, `{"success":true,"result":[]}`
+		case "/client/v4/accounts/team/workers/scripts/previous/deployments":
+			status, body = 200, `{"success":true,"result":{"deployments":[{"id":"example"}]}}`
+		case "/client/v4/accounts/team/workers/domains":
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	pages := c.Open(context.Background(), Access{"pages", "team", "fixture-only"})
+	if rows, err := pages.List(); err != Denied || len(rows) != 0 {
+		t.Fatalf("pages denial: %v, %v", rows, err)
+	}
+	workers := c.Open(context.Background(), Access{"workers", "team", "fixture-only"})
+	if rows, err := workers.List(); err != nil || len(rows) != 0 {
+		t.Fatalf("empty workers list: %v, %v", rows, err)
+	}
+	// A prior binding may retain deployment access but lose domain access.
+	if _, err := workers.Snapshot(Choice{ID: "previous", Env: "production"}); err != Denied {
+		t.Fatalf("partial worker read: %v", err)
+	}
+}
+
 func TestHostingProviders(t *testing.T) {
 	for _, test := range []struct{ platform, env, state, domain string }{
 		{"railway", "east", "SUCCESS", "app.example"},
