@@ -14,16 +14,19 @@
 | 平台及说明 | 表单范围 | 读取内容与限制 |
 | --- | --- | --- |
 | [Vercel](https://vercel.com/docs/accounts/access-tokens) | 团队填 Team ID，个人可留空 | 项目、生产或预览部署、已验证生产域名。排除自定义环境 |
-| [Railway](https://docs.railway.com/integrations/api) | Viewer 账号或工作空间 API Token，Project ID 可选 | GraphQL 查询服务、实际环境、最近部署和域名。Project ID 仅过滤结果，单环境 Project Token 不适用 |
+| [Railway · 单环境](https://docs.railway.com/integrations/api) | 项目的 Project ID 与指定环境的 Project Token | 只列出令牌绑定环境。该令牌可能拥有写权限，Pascal 仅使用固定查询。需要最小只读权限时优先使用 Viewer 账号 |
+| [Railway](https://docs.railway.com/integrations/api) | Viewer 账号或工作空间 API Token，Project ID 可选 | GraphQL 查询服务、实际环境、最近部署和域名。Project ID 仅过滤结果。单环境令牌使用下方入口 |
 | [Cloudflare Pages](https://developers.cloudflare.com/pages/configuration/api/) | Account ID，Cloudflare Pages Read | 生产和预览环境分别读取 |
 | [Cloudflare Workers](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/list/) | Account ID，Workers Scripts Read | 当前流量部署与自定义域名，无独立预览环境推断 |
 | [Cloudflare DNS](https://developers.cloudflare.com/api/dns/records/methods/list/) | Zone ID，Zone Read 与 DNS Read | A、AAAA、CNAME 主机名，不把 DNS 当作部署证据 |
 
 ## 接口和数据保护
 
+单环境接入时，在 Railway 项目设置创建指定环境的独立令牌。选择「Railway · 单环境」，填写 Project ID 和令牌。核对项目、服务和环境后再确认。撤权后 Pascal 保留上次成功证据，当前状态未知，停止轮询并产生独立授权事件。恢复时在原关联使用同一项目和环境的新令牌。更新授权不能证明之前的部署故障也已恢复。独立网址继续检查。
+
 沿用控制台 v1 的会话、工作空间和 POST 请求。只读成员通过 catalog 的 hosted 查看结果。旧客户端可以忽略新增字段。管理接口均要求所有者或管理员，服务端在平台调用后复核身份。
 
-- `hosted-list` 接收 space 和 access（Provider、Scope、Token），返回 Hosted.Choices。Provider 为 vercel、railway、pages、workers 或 dns。
+- `hosted-list` 接收 space 和 access（Provider、Scope、Token），返回 Hosted.Choices。Provider 为 vercel、railway、pages、workers 或 dns。Railway 的 Scope 使用 `project:<项目 ID>` 时仅发 Project-Access-Token，先核对 projectToken 的项目和环境，再查服务实例。普通 ID 或空值仍用 Bearer。服务端只对单环境令牌的确切撤权错误、HTTP 401/403 或明确拒绝码判定 denied，普通内部错误不等于撤权。旧服务端不支持新格式。
 - `hosted-preview` 追加 target（平台服务或项目标识）、operation（环境）和 name（Pascal 项目标识），返回 Hosted.Snapshot。列举和预览不保存令牌。
 - `hosted-bind` 追加预览时的 generation，重新查询授权范围和部署。按工作空间、平台、远端项目、对象和环境去重。每空间最多 50 个关联。使用 channels.key 加密并绑定空间与关联 ID。与数据库配套保护和恢复。
 - `hosted-renew` 传 space、name（Pascal 项目标识）、target（关联 ID）、generation 和 access（仅 Provider、Token）。旧客户端不调用。服务端从已有密文和快照解析范围、对象及环境，重新列举并读取，提交前复核角色和目录版本。授权或读取失败时原记录保持不变。公开 Supabase 要求 Auth 与 REST 均通过。成功后仅替换本关联的加密凭据和最新证据，追加审计并恢复轮询。监控点沿用原采样间隔，不强制提前关闭告警。供应商端权限没有变化。
@@ -38,4 +41,10 @@ SERVERHOST-TEST 使用同版本临时容器、内存状态目录与回环隧道�
 
 2026-12-26 在 SERVERHOST-TEST 只读查询指定 Vercel 项目，最近 100 条中生产 90 条含 2 次 ERROR，预览 10 条含 3 次 ERROR，最新均 READY。测试 TestDeploymentFailureRuns 分别取两种状态片段，使用合成时间、项目名及部署标识，每轮只让一个环境变化。生产两次间隔失败形成两个事件，预览连续三次失败只形成一个事件，各自恢复，另一环境未误报。该测试不能证明平台上每次短暂失败均会被五分钟轮询捕获。
 
-A04 部分通过。Pages 返回权限不足，Workers 无可选脚本，Railway 缺独立预览环境。现有授权未确认全为独立测试账号。未对用户项目制造失败、吊销供应商令牌或改变部署。平台故障、限流与授权过期仍需在独立测试项目补齐实证，未验证长周期真实轮询。
+### 临时项目实测
+
+2026-12-26 在授权工作空间另建临时 Vercel 与 Railway 项目，使用 SERVERHOST-TEST 隔离控制台。Vercel 生产与预览均先部署成功，只使预览构建退出失败。Railway 仅在临时 preview 部署独立服务，用不存在的健康检查路径使部署失败。正式轮询分别捕获 ERROR 与 FAILED，两个事件分别确认后再次部署成功，Chrome 回放定位到各自失败的部署。Vercel 生产实例未变，公网检查连续 13 次返回 200。Railway 验证的是部署健康检查失败，未把它视为所有业务请求中断。
+
+在另两个空库分别验证 Vercel 项目限定令牌自然过期和 Railway 单环境令牌由平台撤销。授权事件规则为 `authorization`，不合并到部署失败事件。确认后更新原关联，检查资源键、告警和恢复收件。Railway 只对项目令牌模式的 `INTERNAL_SERVER_ERROR` 加精确消息 `Project Token not found` 作撤权判断，不持久化错误正文。项目授权、API 令牌均由服务器处理，产品不调用平台部署、撤权或删除接口。旧版回退前先处理新接入的单环境关联，旧版不能解析新范围。
+
+A04 仍缺 Cloudflare Pages 权限与 Workers 实例、各平台限流和长周期轮询实证。已有 Cloudflare、Supabase 配置仅用于读取，与临时应用无真实流量依赖。
