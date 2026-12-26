@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"time"
 )
 
 type overrides map[string]int
@@ -15,6 +17,14 @@ func (p *policy) fields() map[string]*int {
 func (p *policy) apply(changes overrides) bool {
 	fields := p.fields()
 	for k, v := range changes {
+		if k == "ManualExpiry" {
+			date, e := time.Parse("20060102", strconv.Itoa(v))
+			if e != nil || date.Year() < 2000 || date.Year() > 2199 {
+				return false
+			}
+			p.manualExpiry = date.Unix()
+			continue
+		}
 		if fields[k] == nil {
 			return false
 		}
@@ -216,6 +226,18 @@ func (db *Store) saveScope(tx *sql.Tx, o *overview, in input, now int64) error {
 	}
 	if generation != in.Generation {
 		return conflict
+	}
+	if _, ok := in.Overrides["ManualExpiry"]; ok {
+		if in.Operation != "resource" {
+			return badBody
+		}
+		var dns bool
+		if e := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM checks WHERE space=? AND resource=? AND kind='dns')", o.Space, in.Target).Scan(&dns); e != nil {
+			return e
+		}
+		if !dns {
+			return badBody
+		}
 	}
 	raw, _ := json.Marshal(in.Overrides)
 	if len(in.Overrides) == 0 {

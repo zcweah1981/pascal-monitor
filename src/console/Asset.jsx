@@ -63,11 +63,35 @@ function readings(n, device) {
         ['注册域名', n.registration?.Domain || (n.registration ? '无法识别注册域' : '等待查询')],
         ['注册状态', n.registration?.Text || '等待查询'],
         ['注册到期', n.registration?.State === 'unknown' ? '未知' : when(n.registration?.Expires)],
+        ['到期依据', {manual:'手填日期', rdap:'注册局 RDAP'}[n.registration?.Source] || '等待有效日期'],
         ['注册局查询（RDAP）', when(n.registration?.Checked)],
+        ...(n.registration?.ManualExpires ? [
+          ['手填日期（UTC）', new Date(n.registration.ManualExpires * 1000).toISOString().slice(0,10)],
+          ['注册局到期日期（UTC）', n.registration.AutomaticExpires ? new Date(n.registration.AutomaticExpires * 1000).toISOString().slice(0,10) : '未知'],
+        ] : []),
       ]
     default:
       return []
   }
+}
+
+function WebsiteQuality({ report }) {
+  const count = report.OK + report.Warn + report.Failed + report.Unknown
+  return (
+    <section>
+      <h3>网站质量日检 · 近 24 小时</h3>
+      {count ? <>
+        <small>控制台实际采样 {count} 次 · {when(report.First)} 至 {when(report.Last)}</small>
+        <div className="deviceStats">
+          <div><small>正常 / 超限</small><b>{report.OK} / {report.Warn}</b></div>
+          <div><small>异常 / 未知</small><b>{report.Failed} / {report.Unknown}</b></div>
+          <div><small>最慢响应 · {report.Timed} 次计时</small><b>{unit(report.PeakMS, ' ms')}</b></div>
+        </div>
+        {!!report.LastFailure && <p className="red">最近异常 · {when(report.LastFailure)} · {report.LastFailureText}</p>}
+      </> : <p>暂无当前规则下的检测结果。</p>}
+      <small>仅统计当前检查规则下保留的原始读数。未采样时段不计入正常次数。</small>
+    </section>
+  )
 }
 
 function Related({ n, catalog, go }) {
@@ -380,6 +404,13 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
               </div>
             ))}
           </div>
+          {n.kind === 'site' && !failed && info?.Quality && <WebsiteQuality report={info.Quality} />}
+          {n.kind === 'domain' && (
+            <small className={n.registration?.Conflict ? 'warn' : ''}>
+              {n.registration?.Conflict && '日期不一致，已按较早日期提醒。请核对注册商记录。'}
+              在项目的「分级策略」中选择此域名可设置手填到期日。
+            </small>
+          )}
           {!!n.vantages?.length && <ProbeReadings node={n} request={request} space={data.Space} />}
           {policy && (
             <small>

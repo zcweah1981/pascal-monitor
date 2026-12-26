@@ -87,6 +87,15 @@ function Strategy({ board, project, list, data, request, reload }) {
           {!n.checks.length ? ' · 仅登记，设置不会启动采集' : ''}
         </p>
       )}
+      {n?.kind === 'domain' && n.checks.some(c => c.kind === 'dns') && (
+        <label>
+          手填注册到期日（UTC）
+          <input type="date" min="2000-01-01" max="2199-12-31" disabled={!editable}
+            value={String(patch.ManualExpiry || '').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')}
+            onChange={e => change('ManualExpiry', e.target.value.replaceAll('-', ''))} />
+          <small>按所填日期的 UTC 零点提醒。与有效注册局日期不同时取较早的一天，同日以注册局为准。留空并保存可清除。</small>
+        </label>
+      )}
       {inherited && (
         <div className="fields policyFields">
           {groups

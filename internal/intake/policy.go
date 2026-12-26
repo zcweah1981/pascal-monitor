@@ -23,6 +23,7 @@ CREATE INDEX sample_space_age ON samples(space,received);
 PRAGMA user_version=6;`
 
 type policy struct {
+	manualExpiry                                                    int64
 	Interval, Website, DNS, CPU, Memory, Disk, Latency, TLS, Domain int
 	Failures, Pressure, Recoveries, Repeat                          int
 	Start, End                                                      int64

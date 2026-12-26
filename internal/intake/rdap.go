@@ -14,9 +14,12 @@ import (
 )
 
 type registration struct {
-	Domain           string
-	Checked, Expires int64
-	State, Text      string
+	Source                          string
+	ManualExpires, AutomaticExpires int64
+	Conflict                        bool
+	Domain                          string
+	Checked, Expires                int64
+	State, Text                     string
 }
 
 func registeredName(host string) string {
@@ -68,10 +71,31 @@ func lookupExpiry(ctx context.Context, c *http.Client, base, domain string) int6
 	}
 	return 0
 }
+func (r *registration) resolve(now int64, p policy) {
+	r.ManualExpires = p.manualExpiry
+	if r.Checked > 0 && r.Checked <= now && now-r.Checked <= 2*86400 && r.Expires > 0 {
+		r.AutomaticExpires = r.Expires
+		r.Source = "rdap"
+	} else {
+		r.Expires = 0
+	}
+	if p.manualExpiry > 0 {
+		r.Conflict = r.AutomaticExpires > 0 && r.AutomaticExpires/86400 != p.manualExpiry/86400
+		if r.AutomaticExpires == 0 || p.manualExpiry/86400 < r.AutomaticExpires/86400 {
+			r.Expires = p.manualExpiry
+			r.Source = "manual"
+		}
+	}
+	r.describe(now, p.Domain)
+	if r.Source == "manual" {
+		r.Text += "（手填）"
+	}
+}
+
 func (r *registration) describe(now int64, days int) {
 	r.State = "unknown"
 	r.Text = "注册到期时间未知"
-	if r.Checked <= 0 || r.Checked > now || now-r.Checked > 2*86400 {
+	if r.Source != "manual" && (r.Checked <= 0 || r.Checked > now || now-r.Checked > 2*86400) {
 		r.Text = "注册查询时间无效或已过期"
 		return
 	}
@@ -91,7 +115,10 @@ func (r *registration) describe(now int64, days int) {
 	}
 }
 
-const registrationQuery = `SELECT r.resource,r.domain,r.checked,r.expires FROM registrations r JOIN checks c ON r.space=c.space AND r.resource=c.resource WHERE r.space=? AND c.kind='dns' AND r.checked>=c.since`
+const registrationQuery = `SELECT c.resource,coalesce(nullif(r.domain,''),json_extract(CAST(n.node AS TEXT),'$.name')),coalesce(r.checked,0),coalesce(r.expires,0)
+ FROM checks c JOIN resources n ON n.space=c.space AND n.key=c.resource
+ LEFT JOIN registrations r ON r.space=c.space AND r.resource=c.resource AND r.checked>=c.since
+ WHERE c.space=? AND c.kind='dns'`
 
 func (db *Store) evaluateDomains(tx *sql.Tx, space string, p policy, now int64) error {
 	type entry struct {
@@ -115,7 +142,7 @@ func (db *Store) evaluateDomains(tx *sql.Tx, space string, p policy, now int64) 
 		if e != nil {
 			return e
 		}
-		r.describe(now, pol.Domain)
+		r.resolve(now, pol)
 		if r.State != "unknown" {
 			if e := db.incident(tx, space, r.key, "expiry", r.State == "bad", r.Domain+" · "+r.Text, now); e != nil {
 				return e
@@ -138,7 +165,11 @@ func readRegistrations(tx *sql.Tx, space string, index map[string]*resource, now
 			return e
 		}
 		n := index[key]
-		r.describe(now, policies.resolve(key, n.Projects).Domain)
+		pol := policies.resolve(key, n.Projects)
+		if r.Checked == 0 && pol.manualExpiry == 0 {
+			return nil
+		}
+		r.resolve(now, pol)
 		n.Registration = &r
 		return nil
 	}, space)
@@ -215,8 +246,11 @@ func (db *Store) registerDomains(ctx context.Context) {
 	if e != nil {
 		return
 	}
-	reg.describe(now, p.Domain)
-	if reg.State != "unknown" && db.incident(tx, space, key, "expiry", reg.State == "bad", name+" · "+reg.Text, now) != nil {
+	if reg.Domain == "" {
+		reg.Domain = host
+	}
+	reg.resolve(now, p)
+	if reg.State != "unknown" && db.incident(tx, space, key, "expiry", reg.State == "bad", reg.Domain+" · "+reg.Text, now) != nil {
 		return
 	}
 	tx.Commit()
@@ -226,14 +260,19 @@ func (db *Store) registerDomains(ctx context.Context) {
 func domainReminder(tx *sql.Tx, space, key string, p policy, last, now int64) (string, error) {
 	var r registration
 	var resource string
-	err := tx.QueryRow(registrationQuery+" AND r.resource=?", space, key).Scan(&resource, &r.Domain, &r.Checked, &r.Expires)
+	err := tx.QueryRow(registrationQuery+" AND c.resource=?", space, key).Scan(&resource, &r.Domain, &r.Checked, &r.Expires)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if last != 0 {
+	pol, err := resolveResource(tx, space, key, p)
+	if err != nil {
+		return "", err
+	}
+	r.resolve(now, pol)
+	if p.DomainMilestones && last != 0 {
 		due := false
 		for _, days := range []int64{7, 3, 1, 0} {
 			at := r.Expires - days*86400
@@ -246,11 +285,6 @@ func domainReminder(tx *sql.Tx, space, key string, p policy, last, now int64) (s
 			return "", nil
 		}
 	}
-	pol, err := resolveResource(tx, space, key, p)
-	if err != nil {
-		return "", err
-	}
-	r.describe(now, pol.Domain)
 	if r.State != "bad" {
 		return "", nil
 	}

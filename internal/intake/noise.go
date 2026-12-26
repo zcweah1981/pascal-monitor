@@ -116,7 +116,7 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 	if e = tx.QueryRow("SELECT resource,message FROM incidents WHERE space=? AND cluster=? AND phase='open' ORDER BY opened,id LIMIT 1", space, cluster).Scan(&key, &msg); e != nil {
 		return e
 	}
-	if staged {
+	if rule == "expiry" {
 		msg, e = domainReminder(tx, space, key, p, last, now)
 		if e != nil || msg == "" {
 			return e

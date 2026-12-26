@@ -8,6 +8,7 @@ import (
 )
 
 type assetView struct {
+	Quality            *siteQuality `json:",omitempty"`
 	Instances          []instancePeriod
 	MoreInstances      bool `json:",omitempty"`
 	Revision, Received int64
@@ -93,6 +94,17 @@ func readAsset(tx *sql.Tx, space, key string, now int64, history bool) (*assetVi
 		return nil, e
 	}
 	d.Policy = visibleFields(p)
+	var since int64
+	e = tx.QueryRow("SELECT since FROM checks WHERE space=? AND resource=? AND kind='http'", space, key).Scan(&since)
+	if e == nil {
+		q := &siteQuality{Since: max(now-86400, since), Until: now}
+		if err := q.read(tx, space, key); err != nil {
+			return nil, err
+		}
+		d.Quality = q
+	} else if e != sql.ErrNoRows {
+		return nil, e
+	}
 	e = scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents
  WHERE space=? AND resource=? AND (ended=0 OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 100`, func(row *sql.Rows) error {
 		var i incident
@@ -103,4 +115,46 @@ func readAsset(tx *sql.Tx, space, key string, now int64, history bool) (*assetVi
 		return nil
 	}, space, key, now-30*86400)
 	return &d, e
+}
+
+type siteQuality struct {
+	Since, Until, First, Last, LastFailure int64
+	OK, Warn, Failed, Unknown, Timed       int
+	PeakMS                                 *int
+	LastFailureText                        string
+}
+
+func (q *siteQuality) read(tx *sql.Tx, space, key string) error {
+	return scanRows(tx, "SELECT at,payload FROM samples WHERE space=? AND resource=? AND at>=? AND at<=? AND received>=? ORDER BY at", func(row *sql.Rows) error {
+		var raw []byte
+		if err := row.Scan(&q.Last, &raw); err != nil {
+			return err
+		}
+		if q.First == 0 {
+			q.First = q.Last
+		}
+		var v point
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		switch v.State {
+		case "ok":
+			q.OK++
+		case "warn":
+			q.Warn++
+		case "bad":
+			q.Failed++
+			q.LastFailure = q.Last
+			q.LastFailureText = v.Text
+		default:
+			q.Unknown++
+		}
+		if v.MS != nil {
+			q.Timed++
+			if q.PeakMS == nil || *v.MS > *q.PeakMS {
+				q.PeakMS = v.MS
+			}
+		}
+		return nil
+	}, space, key, q.Since, q.Until, q.Since)
 }

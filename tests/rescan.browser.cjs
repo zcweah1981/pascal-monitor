@@ -510,6 +510,18 @@ async function flow(browser) {
   await page.evaluate(() => { location.hash = 'space=other&page=events&id=x' })
   await page.locator('.dailyMonitor').waitFor()
   assert.equal(new URL(page.url()).hash, '')
+  stage = 'manual expiry'
+  const domain = confirmedWeb.resources.find(n => n.kind === 'domain')
+  await nav(page,'项目')
+  await click('打开项目 独立官网')
+  await click('分级策略')
+  await page.getByLabel('策略作用范围').selectOption(domain.key)
+  const manual = page.getByLabel(/手填注册到期日/)
+  await manual.fill('2032-02-29')
+  await click('保存分级策略')
+  await page.getByText('分级策略已保存').waitFor()
+  assert.equal((await readWeb()).resources.find(n=>n.key===domain.key).registration.Source,'manual')
+  await layout(page)
   stage = 'probe path approval'
   await nav(page,'外部探针')
   await click('添加外部探针')
@@ -524,8 +536,8 @@ async function flow(browser) {
   await page.reload()
   await page.getByLabel('当前工作空间').waitFor({state:'attached'})
   stage = 'domain registration coverage'
-  const domain = confirmedWeb.resources.find(n => n.kind === 'domain')
   await page.evaluate(hash => { location.hash = hash }, new URLSearchParams({space:website,page:'resources',id:domain.key}).toString())
+  await page.getByText('2032-02-29',{exact:true}).waitFor()
   await page.locator('.deviceStats').getByText('注册状态',{exact:true}).waitFor()
   await page.locator('.deviceStats').getByText('注册局查询（RDAP）',{exact:true}).waitFor()
   await layout(page)
@@ -534,6 +546,7 @@ async function flow(browser) {
   stage = 'website assertions'
   await nav(page, '资源')
   await click('www.biztint.com/ready')
+  await page.getByText('网站质量日检 · 近 24 小时').waitFor()
   await page.getByText('网站断言', {exact:false}).first().click()
   await page.getByLabel('期望状态码').fill('200')
   await page.getByLabel('响应包含').fill('ready')
