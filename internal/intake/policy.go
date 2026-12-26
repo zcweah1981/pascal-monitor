@@ -26,7 +26,7 @@ type policy struct {
 	Interval, Website, DNS, CPU, Memory, Disk, Latency, TLS, Domain int
 	Failures, Pressure, Recoveries, Repeat                          int
 	Start, End                                                      int64
-	Merge                                                           bool
+	Merge, DomainMilestones                                         bool
 	RawDays, HourDays, DayDays, EventDays, MaxRows                  int
 }
 
@@ -129,6 +129,11 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 			}
 		}
 		details := fmt.Sprintf("采集 %d 秒 · 网站 %d 秒 · 失败 %d 次 · 恢复 %d 次 · 历史 %d/%d/%d 天 · 上限 %d 条", p.Interval, p.Website, p.Failures, p.Recoveries, p.RawDays, p.HourDays, p.DayDays, p.MaxRows)
+		if p.DomainMilestones {
+			details += " · 域名分档提醒开启"
+		} else {
+			details += " · 域名分档提醒关闭"
+		}
 		if e = audit(tx, now, o.User, o.Space, op, details); e != nil {
 			return e
 		}

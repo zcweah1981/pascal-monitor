@@ -221,3 +221,38 @@ func (db *Store) registerDomains(ctx context.Context) {
 	}
 	tx.Commit()
 }
+
+// Crossing several thresholds during maintenance produces one current reminder.
+func domainReminder(tx *sql.Tx, space, key string, p policy, last, now int64) (string, error) {
+	var r registration
+	var resource string
+	err := tx.QueryRow(registrationQuery+" AND r.resource=?", space, key).Scan(&resource, &r.Domain, &r.Checked, &r.Expires)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if last != 0 {
+		due := false
+		for _, days := range []int64{7, 3, 1, 0} {
+			at := r.Expires - days*86400
+			if last < at && at <= now {
+				due = true
+				break
+			}
+		}
+		if !due {
+			return "", nil
+		}
+	}
+	pol, err := resolveResource(tx, space, key, p)
+	if err != nil {
+		return "", err
+	}
+	r.describe(now, pol.Domain)
+	if r.State != "bad" {
+		return "", nil
+	}
+	return r.Domain + " · " + r.Text, nil
+}

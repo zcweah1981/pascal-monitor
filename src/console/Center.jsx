@@ -215,6 +215,11 @@ export function Policy({ request, data, Modal }) {
                   <input type="checkbox" checked={p.Merge} onChange={(e) => update('Merge', e.target.checked)} />
                   合并依赖链上同时发生的故障通知
                 </label>
+                <label className="row">
+                  <input type="checkbox" checked={!!p.DomainMilestones} onChange={(e) => update('DomainMilestones', e.target.checked)} />
+                  域名到期分档提醒
+                </label>
+                <small>首次告警后，域名按剩余 7 天、3 天、1 天和到期时提醒，替代固定间隔重复。已确认或注册日期未知时不提醒。静默期间跨过多档，结束后只提醒一次。</small>
                 <div className="between">
                   <h3>维护窗口</h3>
                   <button

@@ -104,16 +104,23 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 		return nil
 	}
 	var last, mute, count int64
-	var key, msg string
-	e := tx.QueryRow(`SELECT max(notified),max(muted),count(*) FILTER(WHERE phase='open') FROM incidents WHERE space=? AND cluster=?`, space, cluster).Scan(&last, &mute, &count)
+	var key, msg, rule string
+	e := tx.QueryRow(`SELECT max(notified),max(muted),count(*) FILTER(WHERE phase='open'),min(rule) FROM incidents WHERE space=? AND cluster=?`, space, cluster).Scan(&last, &mute, &count, &rule)
 	if e != nil {
 		return e
 	}
-	if count == 0 || mute > now || last != 0 && (p.Repeat == 0 || now-last < int64(p.Repeat)*60) {
+	staged := rule == "expiry" && p.DomainMilestones
+	if count == 0 || mute > now || !staged && last != 0 && (p.Repeat == 0 || now-last < int64(p.Repeat)*60) {
 		return nil
 	}
 	if e = tx.QueryRow("SELECT resource,message FROM incidents WHERE space=? AND cluster=? AND phase='open' ORDER BY opened,id LIMIT 1", space, cluster).Scan(&key, &msg); e != nil {
 		return e
+	}
+	if staged {
+		msg, e = domainReminder(tx, space, key, p, last, now)
+		if e != nil || msg == "" {
+			return e
+		}
 	}
 	header := "告警"
 	if last > 0 {

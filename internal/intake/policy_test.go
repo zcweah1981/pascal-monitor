@@ -278,3 +278,81 @@ func TestDomainRegistrationCoverage(t *testing.T) {
 	}
 	check("bad", "bad")
 }
+
+func TestDomainMilestoneReminders(t *testing.T) {
+	db := probeStore(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, e := tx.Exec(q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	const day = int64(86400)
+	end := int64(fleetNow) + 10*day
+	exec("INSERT INTO subscriptions VALUES('a','webhook')")
+	exec("INSERT INTO policies VALUES('a',?)", []byte(`{"Repeat":1,"DomainMilestones":true}`))
+	exec("INSERT INTO registrations VALUES('a','dns','app.example',?,?)", fleetNow, end)
+	if e := db.evaluateDomains(tx, "a", defaults(), fleetNow); e != nil {
+		t.Fatal(e)
+	}
+	check := func(now int64, want int) {
+		t.Helper()
+		if e := reminders(tx, now); e != nil {
+			t.Fatal(e)
+		}
+		var count, groups int
+		if e := tx.QueryRow("SELECT count(*),count(DISTINCT cluster) FROM deliveries WHERE space='a'").Scan(&count, &groups); e != nil || count != want || groups != 1 {
+			t.Fatalf("time %d deliveries %d want %d groups %d err %v", now, count, want, groups, e)
+		}
+	}
+	check(fleetNow+61, 1)
+	check(end-7*day, 1) // stale registration cannot trigger reminders
+	exec("UPDATE registrations SET checked=?", end-7*day+5)
+	check(end-7*day+5, 2)
+	check(end-7*day+65, 2)
+	exec("UPDATE registrations SET checked=?", end-3*day)
+	exec("UPDATE incidents SET muted=?", end-3*day+60)
+	check(end-3*day, 2)
+	check(end-3*day+60, 3)
+	exec("UPDATE registrations SET checked=?", end-day)
+	check(end-day, 4)
+	check(end, 5)
+	check(end+60, 5)
+	var body string
+	if e := tx.QueryRow("SELECT body FROM deliveries ORDER BY created DESC LIMIT 1").Scan(&body); e != nil || body != "提醒 · dns · app.example · 域名已到期" {
+		t.Fatal(body, e)
+	}
+	exec("UPDATE registrations SET expires=?,checked=?", end+365*day, end+120)
+	if e := db.evaluateDomains(tx, "a", defaults(), end+120); e != nil {
+		t.Fatal(e)
+	}
+	check(end+120, 6)
+
+	// A second cycle spans two thresholds during maintenance, then is acknowledged.
+	next := end + 20*day
+	exec("UPDATE registrations SET expires=?,checked=?", next, end+10*day)
+	if e := db.evaluateDomains(tx, "a", defaults(), end+10*day); e != nil {
+		t.Fatal(e)
+	}
+	exec("UPDATE policies SET config=?", []byte(fmt.Sprintf(`{"DomainMilestones":true,"Start":%d,"End":%d}`, next-8*day, next-2*day)))
+	exec("UPDATE registrations SET checked=?", next-3*day)
+	for _, at := range []int64{next - 3*day, next - 2*day, next - 2*day + 1} {
+		if e := reminders(tx, at); e != nil {
+			t.Fatal(e)
+		}
+	}
+	exec("UPDATE incidents SET phase='ack' WHERE ended=0")
+	exec("UPDATE registrations SET checked=?", next)
+	if e := reminders(tx, next); e != nil {
+		t.Fatal(e)
+	}
+	var count int
+	if e := tx.QueryRow("SELECT count(*) FROM deliveries WHERE created>=?", end+10*day).Scan(&count); e != nil || count != 2 {
+		t.Fatal("maintenance or acknowledgement", count, e)
+	}
+}

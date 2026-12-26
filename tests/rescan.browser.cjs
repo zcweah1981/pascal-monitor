@@ -426,6 +426,9 @@ async function flow(browser) {
   const maxRows = page.locator('[name=MaxRows]')
   const healthPanel = page.locator('section').filter({ has: page.getByRole('heading', { name: '控制台健康' }) }).last()
   await healthPanel.getByText(/七份备份/).waitFor()
+  const milestones = page.getByLabel('域名到期分档提醒')
+  assert.equal(await milestones.isChecked(), false)
+  await milestones.check()
   await maxRows.fill('10000')
   await click('保存策略')
   await click('确认缩短并保存')
@@ -454,6 +457,7 @@ async function flow(browser) {
   await nav(page, '监控策略')
   await healthPanel.getByText(/原始读数约/).waitFor()
   assert.equal(await maxRows.inputValue(), '10000')
+  assert.equal(await milestones.isChecked(), true)
   await layout(page)
   const website = (await post('create',{title:'网址验证'})).Space
   await page.setViewportSize({width:1440,height:900})
