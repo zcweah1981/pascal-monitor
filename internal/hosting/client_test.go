@@ -87,3 +87,47 @@ func TestHostingProviders(t *testing.T) {
 		})
 	}
 }
+
+func TestRailwayProjectToken(t *testing.T) {
+	response := ""
+	client := Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Project-Access-Token") != "test-only" || r.Header.Get("Authorization") != "" || r.URL.Host != "backboard.railway.com" {
+			t.Fatal("wrong scope")
+		}
+		q, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(q), "mutation") {
+			t.Fatal("mutation")
+		}
+		body := response
+		if body == "" {
+			switch {
+			case strings.Contains(string(q), "projectToken"):
+				body = `{"data":{"projectToken":{"projectId":"lab","environmentId":"preview"}}}`
+			case strings.Contains(string(q), "latestDeployment"):
+				body = `{"data":{"serviceInstance":{"latestDeployment":{"status":"SUCCESS","id":"dep"}}}}`
+			default:
+				body = `{"data":{"project":{"id":"lab","name":"A","services":{"edges":[{"node":{"id":"svc","name":"api"}}]}},"environment":{"id":"preview","name":"preview"}}}`
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	a := client.Open(t.Context(), Access{"railway", "project:lab", "test-only"})
+	choices, e := a.List()
+	if e != nil || len(choices) != 1 || choices[0].Env != "preview" || choices[0].Project != "lab" {
+		t.Fatal("scoped choices", e)
+	}
+	c := choices[0]
+	if snap, e := a.Snapshot(c); e != nil || snap.State != "SUCCESS" {
+		t.Fatal("deployment", e)
+	}
+	c.Env = "production"
+	if _, e := a.Snapshot(c); e != Denied {
+		t.Fatal("cross-environment", e)
+	}
+	for msg, want := range map[string]error{"Project Token not found": Denied, "Temporary failure": Unavailable} {
+		response = `{"errors":[{"message":"` + msg + `","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}`
+		if _, e := a.Snapshot(choices[0]); e != want {
+			t.Fatal(msg, e)
+		}
+	}
+}

@@ -41,7 +41,14 @@ var Limited = errors.New("limited")
 var Missing = errors.New("missing")
 var Unavailable = errors.New("unavailable")
 
+func (a Access) railwayProject() bool {
+	return a.Provider == "railway" && strings.HasPrefix(a.Scope, "project:")
+}
+
 func (a Access) Valid() bool {
+	if a.railwayProject() {
+		return id.MatchString(strings.TrimPrefix(a.Scope, "project:")) && len(a.Token) <= 2048 && token.MatchString(a.Token)
+	}
 	if a.Provider == "supabase_public" {
 		return projectRef.MatchString(a.Scope) && len(a.Token) <= 256 && strings.HasPrefix(a.Token, "sb_publishable_") && token.MatchString(a.Token)
 	}
@@ -81,7 +88,11 @@ func (p *api) read(path string, query any, out any) error {
 		return Unavailable
 	}
 	req.Header.Set("User-Agent", "PascalMonitor/1")
-	req.Header.Set("Authorization", "Bearer "+p.Token)
+	if p.railwayProject() {
+		req.Header.Set("Project-Access-Token", p.Token)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+p.Token)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, e := p.client.Do(req)
 	if e != nil {
@@ -105,8 +116,11 @@ func (p *api) read(path string, query any, out any) error {
 	}
 	if p.Provider != "vercel" && p.Provider != "supabase" {
 		var envelope struct {
-			Success      bool
-			Errors       []struct{ Extensions struct{ Code string } }
+			Success bool
+			Errors  []struct {
+				Message    string
+				Extensions struct{ Code string }
+			}
 			Data, Result json.RawMessage
 		}
 		if json.Unmarshal(b, &envelope) != nil {
@@ -114,7 +128,12 @@ func (p *api) read(path string, query any, out any) error {
 		}
 		if p.Provider == "railway" {
 			if len(envelope.Errors) > 0 {
-				switch envelope.Errors[0].Extensions.Code {
+				first := envelope.Errors[0]
+				// Railway returns HTTP 200 even for a revoked environment token.
+				if p.railwayProject() && first.Extensions.Code == "INTERNAL_SERVER_ERROR" && first.Message == "Project Token not found" {
+					return Denied
+				}
+				switch first.Extensions.Code {
 				case "UNAUTHENTICATED", "FORBIDDEN":
 					return Denied
 				case "RATE_LIMITED", "TOO_MANY_REQUESTS":
@@ -136,6 +155,19 @@ func (p *api) read(path string, query any, out any) error {
 	return nil
 }
 func (p *api) account() string { return "/accounts/" + p.Scope }
+func (p *api) railwayEnvironment() (string, error) {
+	var data struct {
+		ProjectToken struct{ ProjectID, EnvironmentID string }
+	}
+	if err := p.read("", map[string]string{"query": "query{projectToken{projectId environmentId}}"}, &data); err != nil {
+		return "", err
+	}
+	if !id.MatchString(data.ProjectToken.EnvironmentID) || "project:"+data.ProjectToken.ProjectID != p.Scope {
+		return "", Denied
+	}
+	return data.ProjectToken.EnvironmentID, nil
+}
+
 func (p *api) List() ([]Choice, error) {
 	var list []Choice
 	add := func(key, name, env, label string) {
@@ -203,6 +235,30 @@ func (p *api) List() ([]Choice, error) {
 		type project struct {
 			ID, Name               string
 			Services, Environments nodes
+		}
+		if p.railwayProject() {
+			env, err := p.railwayEnvironment()
+			if err != nil {
+				return nil, err
+			}
+			var data struct {
+				Project     project
+				Environment struct{ ID, Name string }
+			}
+			pid := strings.TrimPrefix(p.Scope, "project:")
+			q := map[string]any{"query": "query($p:String!,$e:String!){project(id:$p){id name services{edges{node{id name}}}} environment(id:$e){id name}}", "variables": map[string]string{"p": pid, "e": env}}
+			if err = p.read("", q, &data); err != nil {
+				return nil, err
+			}
+			if data.Project.ID != pid || data.Environment.ID != env {
+				return nil, Missing
+			}
+			for _, s := range data.Project.Services.Edges {
+				if id.MatchString(s.Node.ID) {
+					list = append(list, Choice{s.Node.ID, data.Project.Name + " / " + s.Node.Name, env, data.Environment.Name, pid})
+				}
+			}
+			break
 		}
 		var data struct {
 			Projects struct{ Edges []struct{ Node project } }
@@ -370,6 +426,15 @@ func (p *api) Snapshot(c Choice) (Snapshot, error) {
 			}
 		}
 	case "railway":
+		if p.railwayProject() {
+			env, err := p.railwayEnvironment()
+			if err != nil {
+				return s, err
+			}
+			if c.Env != env || "project:"+c.Project != p.Scope {
+				return s, Denied
+			}
+		}
 		type domain struct{ Domain string }
 		var r struct {
 			ServiceInstance *struct {

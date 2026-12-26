@@ -8,6 +8,7 @@ const platforms = {
   supabase: ['Supabase · 管理 API', 'Project Ref（可选）', '使用仅能读取项目和服务健康的管理令牌。数据库直连需另行选择 PostgreSQL。', 'https://supabase.com/dashboard/account/tokens'],
   database: ['数据库直连', '', '由运维在服务端 databases.json 为当前空间配置只读账号。预览会执行 SELECT 1 或 PING，不读取业务数据。'],
   vercel: ['Vercel', 'Team ID（个人账号可留空）', '在 Settings → Tokens 限定团队和有效期。需要读取项目、部署和项目域名。', 'https://vercel.com/account/tokens'],
+  railway_project: ['Railway · 单环境', 'Project ID', '填写指定环境的 Project Token。只读取该环境的部署和域名。令牌本身可能有写权限，建议单独创建并在使用后撤销。', 'https://railway.com/dashboard'],
   railway: ['Railway', 'Project ID（可选）', '使用 Viewer 身份的账号或工作空间 API Token。读取服务、环境、部署和域名。请勿填写单环境 Project Token。', 'https://railway.com/account/tokens'],
   pages: ['Cloudflare Pages', 'Account ID', '创建自定义令牌，限定账号，选择 Cloudflare Pages · Read。', cf],
   workers: ['Cloudflare Workers', 'Account ID', '限定账号，选择 Workers Scripts · Read，读取当前流量部署与自定义域名。', cf],
@@ -142,7 +143,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     lock(true); warn('')
     try {
       const args = app ? { name: app.Project, target: app.ID } : {
-        access: { Provider: provider, Scope: provider === 'supabase_public' ? scope.trim().replace(/^https:\/\/([a-z]{20})\.supabase\.co\/?$/, '$1') : scope.trim(), Token: token.trim() },
+        access: { Provider: provider === 'railway_project' ? 'railway' : provider, Scope: provider === 'railway_project' ? 'project:' + scope.trim() : provider === 'supabase_public' ? scope.trim().replace(/^https:\/\/([a-z]{20})\.supabase\.co\/?$/, '$1') : scope.trim(), Token: token.trim() },
         name: current?.id, target: selected?.ID, operation: selected?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
       }
       const { Hosted: result } = await request(op, { space: data.Space, ...args })

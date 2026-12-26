@@ -76,6 +76,10 @@ func TestHostedRenew(t *testing.T) {
 	db.pollHosted(context.Background())
 	c = cat()
 	id := c.Hosted[0].ID
+	if len(c.Events) != 1 || c.Events[0].Rule != "authorization" || c.Events[0].Phase != "open" || c.Resources[0].Latest.State != "unknown" {
+		t.Fatal("missing authorization incident")
+	}
+	incidentID := c.Events[0].ID
 	if c.Hosted[0].Issue != "denied" {
 		t.Fatal("expected denied")
 	}
@@ -133,6 +137,9 @@ func TestHostedRenew(t *testing.T) {
 	}
 	call("hosted-renew", in)
 	c = cat()
+	if len(c.Events) != 1 || c.Events[0].ID != incidentID || c.Events[0].Phase != "resolved" {
+		t.Fatal("authorization incident not resolved")
+	}
 	if len(c.Hosted) != 1 || c.Hosted[0].ID != id || c.Hosted[0].Issue != "" || c.Hosted[0].Snapshot.Env != "production" || access().Scope != "team" || access().Token != api.token {
 		t.Fatal("binding or scope changed")
 	}

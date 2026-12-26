@@ -189,6 +189,11 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	if e = db.record(tx, o.Space, platformPrefix+id, platformPoint(*v.Snapshot, "", now), now); e != nil {
 		return e
 	}
+	if op == "hosted-renew" {
+		if e = db.incident(tx, o.Space, platformPrefix+id, "authorization", false, "平台授权已恢复", now); e != nil {
+			return e
+		}
+	}
 	if e = o.changed(tx, op, a.Provider+" "+id, now); e != nil {
 		return e
 	}

@@ -125,6 +125,11 @@ func (db *Store) savePlatform(space, id, issue string, b []byte, now int64) erro
 	if e = json.Unmarshal(b, &snap); e != nil {
 		return e
 	}
+	if issue == "denied" {
+		if e = db.incident(tx, space, platformPrefix+id, "authorization", true, "平台授权失效，已暂停同步", now); e != nil {
+			return e
+		}
+	}
 	if e = db.record(tx, space, platformPrefix+id, platformPoint(snap, issue, now), now); e != nil {
 		return e
 	}
