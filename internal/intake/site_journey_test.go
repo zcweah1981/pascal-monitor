@@ -105,6 +105,8 @@ func TestSiteFailureJourney(t *testing.T) {
 	}
 	check("Pascal Monitor")
 	var id string
+	var received []int64
+	const timeoutDelay = 9
 	for i, reason := range []string{"断言通过", "内容断言失败", "503", "超时", "断言通过"} {
 		phase.Store(int32(i))
 		now += 301
@@ -114,7 +116,13 @@ func TestSiteFailureJourney(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
 		r := webprobe.MeasureTestOrigin(ctx, origin, "/ready", rule)
 		cancel()
-		p := webPoint(webprobe.Target{Kind: "http", Scheme: "https", Domain: "shop.example"}, r, now)
+		started := now
+		if i == 3 {
+			// The timeout belongs to the request start but is known only on receipt.
+			now += timeoutDelay
+		}
+		received = append(received, now)
+		p := webPoint(webprobe.Target{Kind: "http", Scheme: "https", Domain: "shop.example"}, r, started)
 		if !strings.Contains(p.Text, reason) {
 			t.Fatal(i, p.Text)
 		}
@@ -149,8 +157,18 @@ func TestSiteFailureJourney(t *testing.T) {
 		t.Fatal("recovery")
 	}
 	for i, code := range []int{200, 200, 503, 0, 200} {
-		b := call("workbench", input{Target: project, Revision: 1, Cursor: fleetNow + int64((i+1)*301)}).Board
+		at := received[i]
+		if i == 3 {
+			before := call("workbench", input{Target: project, Revision: 1, Cursor: at - 1}).Board
+			if prev := before.Frame[key]; prev.At >= at-timeoutDelay || strings.Contains(prev.Text, "超时") {
+				t.Fatal("replay exposed timeout before receipt", prev)
+			}
+		}
+		b := call("workbench", input{Target: project, Revision: 1, Cursor: at}).Board
 		p := b.Frame[key]
+		if i == 3 && (p.At != at-timeoutDelay || !strings.Contains(p.Text, "超时")) {
+			t.Fatal("missing timeout on receipt", p)
+		}
 		if p.Code != code || p.At == 0 || (p.State == "bad") != (i > 0 && i < 4) {
 			t.Fatal(i, p)
 		}
