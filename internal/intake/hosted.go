@@ -136,6 +136,12 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	if n, _ := r.RowsAffected(); n != 1 {
 		return conflict
 	}
+	if e = addPlatform(tx, o.Space, in.Name, id, a.Provider, *v.Snapshot, now); e != nil {
+		return e
+	}
+	if e = db.record(tx, o.Space, platformPrefix+id, platformPoint(*v.Snapshot, "", now), now); e != nil {
+		return e
+	}
 	if e = o.changed(tx, op, a.Provider+" "+id, now); e != nil {
 		return e
 	}
@@ -150,7 +156,13 @@ func revokeHosted(tx *sql.Tx, o overview, in input, now int64) error {
 	if n, _ := r.RowsAffected(); n != 1 {
 		return conflict
 	}
-	if e = o.changed(tx, "hosted-revoke", in.Target, now); e != nil {
+	if e = archiveResource(tx, o.Space, platformPrefix+in.Target, o.User, 1, now); e != nil {
+		return e
+	}
+	if e = o.changed(tx, "resource-archive", platformPrefix+in.Target, now); e != nil {
+		return e
+	}
+	if e = audit(tx, now, o.User, o.Space, "hosted-revoke", in.Target); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -188,7 +200,7 @@ func (db *Store) pollHosted(ctx context.Context) {
 			return
 		}
 		issue := hostedIssue(e)
-		if _, err := db.Exec("UPDATE hosted_apps SET attempted=?,issue=?,snapshot=?,checked=CASE WHEN ?='' THEN ? ELSE checked END WHERE space=? AND id=?", now, issue, raw, issue, now, space, id); err != nil {
+		if err := db.savePlatform(space, id, issue, raw, now); err != nil {
 			return
 		}
 	}

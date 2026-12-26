@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { describe, evidence, impactPaths, kinds } from './discovery.js'
+import { origin, describe, evidence, impactPaths, kinds } from './discovery.js'
 import { Table } from './Discovery.jsx'
 import { Trend, when } from './Monitor.jsx'
 import { compareChecks, localCheck } from './vantage.js'
@@ -12,6 +12,12 @@ const phases = { open: '待处理', ack: '已确认', resolved: '已恢复', dis
 function readings(n, device) {
   const v = n.latest || {}
   switch (n.kind) {
+    case 'platform':
+      return [
+        ['来源', n.provider],
+        ['平台结果', v.Text || '待验证'],
+        ['部署实例', v.Instance || '未提供'],
+      ]
     case 'job':
       return [
         ['执行结果', v.Text || '待验证'],
@@ -72,11 +78,11 @@ function Related({ n, catalog, go }) {
       type: reverse ? '依赖此资源' : '此资源依赖',
       path: (reverse ? [...path].reverse() : path)
         .map((k) => index.get(k))
-        .map((r) => r.host + ' / ' + r.name)
+        .map((r) => origin(r) + ' / ' + r.name)
         .join(' → '),
     })),
   )
-  const values = ({ node, type, path }) => [node.name, type, path, describe(node)]
+  const values = ({ node, type, path }) => [node.name, type, node.projects.join('、'), path, describe(node)]
   return (
     <details>
       <summary>上下游与影响路径 · {rows.length}</summary>
@@ -93,7 +99,7 @@ function Related({ n, catalog, go }) {
             items={rows.filter((r) =>
               values(r).join(' ').toLowerCase().includes(filter.trim().toLowerCase()),
             )}
-            columns={['关联资源', '依赖方向', '已确认路径', '监控状态']}
+            columns={['关联资源', '依赖方向', '所属项目', '已确认路径', '监控状态']}
             values={values}
             select={(r) => go('resources', r.node.key)}
           />
@@ -277,7 +283,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       <div className="between">
         <div>
           <small>
-            {kinds[n.kind]} · {n.host || (n.kind === 'job' ? '主动回执' : '公网直连')} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
+            {kinds[n.kind]} · {origin(n)} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
           </small>
           <h2>{n.name}</h2>
         </div>

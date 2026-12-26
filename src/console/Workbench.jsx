@@ -266,7 +266,7 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
             {versions.map((v) => (
               <option key={v.ID} value={v.ID}>
                 第 {v.ID} 版 · {v.Title} · {when(v.At)}
-                {{ 'resource-archive': ' · 归档资源', link: ' · 添加跨主机依赖', unlink: ' · 移除跨主机依赖' }[v.Reason]}
+                {{ 'resource-archive': ' · 归档资源', link: ' · 添加依赖', unlink: ' · 移除依赖', share: ' · 共享资源', unshare: ' · 解除共享', 'hosted-bind': ' · 关联托管服务' }[v.Reason]}
                 {v.Archived ? ' · 已合并' : ''}
               </option>
             ))}

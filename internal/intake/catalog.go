@@ -47,6 +47,8 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
+	Provider     string         `json:"provider,omitempty"`
+	Environment  string         `json:"environment,omitempty"`
 	Job          *jobState      `json:"job,omitempty"`
 	Lifecycle    *lifecycle     `json:"lifecycle,omitempty"`
 	Vantages     []vantage      `json:"vantages,omitempty"`
@@ -97,7 +99,7 @@ func readCatalog(tx *sql.Tx, space string) (*catalog, error) {
 		if e := r.Scan(&n.Host, &n.Revision, &data, &life.Status, &life.At, &life.Actor, &life.Monitored); e != nil {
 			return e
 		}
-		if e := json.Unmarshal(data, &n.Candidate); e != nil {
+		if e := json.Unmarshal(data, n); e != nil {
 			return e
 		}
 		n.Projects = []string{}
@@ -306,6 +308,18 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		}
 		return o.createJob(tx, in, now)
 	}
+	if op == "share" || op == "unshare" {
+		if generation != in.Generation {
+			return conflict
+		}
+		if err := editMembership(tx, o.Space, op, in); err != nil {
+			return err
+		}
+		if err := refreshChecks(tx, o.Space); err != nil {
+			return err
+		}
+		return o.changed(tx, op, in.Name+" "+in.Target, now)
+	}
 	if op == "link" || op == "unlink" {
 		if generation != in.Generation {
 			return conflict
@@ -504,7 +518,7 @@ func (o *overview) changed(tx *sql.Tx, op, target string, now int64) error {
 	if _, err := tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); err != nil {
 		return err
 	}
-	if op == "job-create" || op == "web-confirm" || op == "resource-archive" || op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
+	if op == "share" || op == "unshare" || op == "hosted-bind" || op == "job-create" || op == "web-confirm" || op == "resource-archive" || op == "confirm" || op == "project-merge" || op == "project-rename" || op == "link" || op == "unlink" {
 		if err := captureVersions(tx, o.Space, op, now); err != nil {
 			return err
 		}
@@ -687,7 +701,7 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		return err
 	}
 	// A manual relationship survives a new instance, but not loss of all shared memberships.
-	_, err := tx.Exec(`DELETE FROM dependencies AS d WHERE d.space=? AND d.evidence='manual:cross-host'
+	_, err := tx.Exec(`DELETE FROM dependencies AS d WHERE d.space=? AND d.evidence LIKE 'manual:%'
  AND NOT EXISTS(SELECT 1 FROM project_resources a JOIN project_resources b ON a.space=b.space AND a.project=b.project
  WHERE a.space=d.space AND a.resource=d.source AND b.resource=d.target)`, space)
 	return err

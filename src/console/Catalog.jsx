@@ -10,7 +10,7 @@ import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
-import { kinds, describe, evidence, routes, projectNames, reviewScan } from './discovery.js'
+import { origin, kinds, describe, evidence, routes, projectNames, reviewScan } from './discovery.js'
 import { Monitor, Notifications, Trend, summary } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过', defer: '稍后确认' }
@@ -367,7 +367,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
     n.name,
     kinds[n.kind],
     n.projects.join('、'),
-    n.host || (n.kind === 'job' ? '主动回执' : '公网直连'),
+    origin(n),
     describe(n),
     schedule(n.checks),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
@@ -458,14 +458,14 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
       )}
       {(graph || view === '明细表') && (
         <>
-          {hosts.length > 1 && (
+          {(hosts.length > 1 || (graph && project && data.Role !== 'viewer')) && (
             <div className="between scanGroups">
-            <select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
+            {hosts.length > 1 && <select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
               <option value="">全部设备</option>
               {hosts.map((h) => (
                 <option key={h}>{h}</option>
               ))}
-            </select>
+            </select>}
             {graph && project && data.Role !== 'viewer' && (
               <Links {...{ list, catalog, project, request, reload, Modal }} space={data.Space} focus={node?.key}
                 showAll={(k) => { filter(''); select(k) }} />
@@ -501,13 +501,13 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
               {selected && (
                 <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
-                  <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
+                  {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
                     changed={(next) => {
                       if (!project) showStage(next)
                       select('')
                       reload()
                       reloadDevices()
-                    }} />
+                    }} />}
                   {!selected.lifecycle && selected.protocol && (
                     <WebsiteRule key={generation} node={selected} {...{ data, generation, request, reload }} />
                   )}

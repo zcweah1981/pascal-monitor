@@ -2,6 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { impactPaths, rankCauses, websiteSignals } from '../src/console/discovery.js'
 
+test('共享依赖沿确认路径反查，自动路由不能串联不同环境', () => {
+  const edges = [
+    { from: 'a', to: 'shared', evidence: 'manual:source:production' },
+    { from: 'b', to: 'shared', evidence: 'manual:source:production' },
+    { from: 'proxy', to: 'a', evidence: 'route:site/api' },
+    { from: 'other', to: 'proxy', evidence: 'manual:source:preview' },
+  ]
+  const paths = impactPaths(edges, 'shared', true)
+  assert.deepEqual([...paths.keys()], ['a', 'b', 'proxy'])
+  assert.deepEqual(paths.get('proxy'), ['shared', 'a', 'proxy'])
+})
+
 test('内容失败不传播到域名和兄弟网址，证书异常可定位关联网址', () => {
   const edges = [
     { from: 'dns', to: 'site', evidence: 'route-domain' },

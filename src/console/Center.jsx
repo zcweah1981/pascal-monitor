@@ -1,4 +1,4 @@
-import { impactPaths, rankCauses, websiteSignals } from './discovery.js'
+import { origin, impactPaths, rankCauses, websiteSignals } from './discovery.js'
 import React, { useState, useEffect } from 'react'
 
 export const groups = [
@@ -397,7 +397,7 @@ export function Candidates({ event, catalog, choose }) {
 export function Impact({ event, catalog, go }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
   const edges = catalog.edges || []
-  const incoming = impactPaths(edges, event.Key, true)
+  const incoming = impactPaths(edges.filter(e => !['route-domain', 'tls-domain', 'tls-site'].includes(e.evidence)), event.Key, true)
   const target = nodes.get(event.Key)
   const { context, affected } = websiteSignals(edges, event.Key)
   const signals = [...context, event.Key].map(k => nodes.get(k)).filter(Boolean)
@@ -410,7 +410,7 @@ export function Impact({ event, catalog, go }) {
             n.key !== event.Key &&
             (event.Rule !== 'offline' || ['host', 'container', 'database'].includes(n.kind)),
         )
-      : (['site', 'domain', 'certificate'].includes(target?.kind) ? [...affected] : [...incoming.keys()]).map((k) => nodes.get(k)).filter(Boolean)
+      : [...new Set([...affected, ...incoming.keys()])].map((k) => nodes.get(k)).filter(Boolean)
   const internal = ['host','container','database'].includes(target?.kind)
   const publicSites = internal ? (event.Rule === 'offline'
     ? catalog.resources.filter(n => n.host === target.host && n.kind === 'site')
@@ -472,7 +472,7 @@ export function Impact({ event, catalog, go }) {
             {incoming.has(n.key)
               ? [...incoming.get(n.key)]
                   .reverse()
-                  .map((k) => nodes.get(k)?.host + ' / ' + nodes.get(k)?.name)
+                  .map((k) => nodes.has(k) ? origin(nodes.get(k)) + ' / ' + nodes.get(k).name : '未知资源')
                   .join(' → ')
               : target?.name}{' '}
             · {n.name} {n.latest?.Text || '无读数'}

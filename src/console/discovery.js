@@ -1,4 +1,5 @@
 export const kinds = {
+  platform: '托管服务',
   job: '任务回执',
   host: '宿主机',
   domain: '域名',
@@ -36,7 +37,10 @@ const sources = {
   'route-unresolved:external': '外部上游',
 }
 
+export const origin = n => n.host || n.provider || (n.kind === 'job' ? '任务回执' : '公网直连')
+export const envName = env => ({ production: '生产', preview: '预览' }[env] || env)
 export function evidence(node) {
+  if (node.provider) return [node.provider, envName(node.environment), '已确认关联'].filter(Boolean).join(' · ')
   if (node.evidence === 'public-url') return '由工作空间成员确认的公网目标'
   const proof = node.evidence.replace(/^tls\+/, '')
   if (proof.startsWith('compose:')) return 'Compose · ' + proof.slice(8).replace('/', ' / ')
@@ -78,7 +82,7 @@ export function routes(graph, project) {
   const links = []
   for (const edge of graph.edges) {
     if (!index.has(edge.from) || !index.has(edge.to)) continue
-    if (edge.evidence === 'manual:cross-host') {
+    if (edge.evidence.startsWith('manual:')) {
       links.push({ chain: [index.get(edge.from), index.get(edge.to)], proof: edge.evidence })
       continue
     }
@@ -140,7 +144,7 @@ export function reviewScan({ graph }, catalog) {
   const links = (edges) => {
     const bySource = new Map()
     for (const { from, to, evidence } of edges) {
-      if (!known.has(from) || !known.has(to) || !seen.has(to) || evidence === 'manual:cross-host') continue
+      if (!known.has(from) || !known.has(to) || !seen.has(to) || evidence.startsWith('manual:')) continue
       if (!bySource.has(from)) bySource.set(from, [])
       bySource.get(from).push([to, evidence])
     }
@@ -243,18 +247,20 @@ export function impactPaths(edges, start, reverse = false) {
     adjacent.get(key).push({ next: reverse ? from : to, evidence })
   }
   const paths = new Map()
-  const queue = [{ key: start, path: [start], proof: '' }]
+  const queue = [{ key: start, path: [start], proof: '', environment: '' }]
   const seen = new Set()
-  for (const { key, path, proof } of queue) {
+  for (const { key, path, proof, environment } of queue) {
     for (const { next, evidence } of adjacent.get(key) || []) {
       if (path.includes(next)) continue
       if (proof.startsWith('route:') && evidence.startsWith('route:') && evidence !== proof) continue
-      const id = JSON.stringify([next, evidence])
+      const env = evidence.startsWith('manual:source:') ? evidence.slice(14) : environment
+      if (environment && environment !== env) continue
+      const id = JSON.stringify([next, evidence, env])
       if (seen.has(id)) continue
       seen.add(id)
       const chain = [...path, next]
       if (!paths.has(next)) paths.set(next, chain)
-      queue.push({ key: next, path: chain, proof: evidence })
+      queue.push({ key: next, path: chain, proof: evidence, environment: env })
     }
   }
   return paths

@@ -209,6 +209,14 @@ func migrate(db *sql.DB) (err error) {
 		}
 		fallthrough
 	case 15:
+		if err = migratePlatforms(tx); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("PRAGMA user_version=16"); err != nil {
+			return err
+		}
+		fallthrough
+	case 16:
 	default:
 		return invalid
 	}

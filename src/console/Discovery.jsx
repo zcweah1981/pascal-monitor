@@ -16,10 +16,11 @@ import {
   ArrowsClockwise,
 } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
-import { kinds, moduleLabel, evidence, describe, routes, projectNames, changes, inGroup, reviewScan, scanStatus } from './discovery.js'
+import { origin, envName, kinds, moduleLabel, evidence, describe, routes, projectNames, changes, inGroup, reviewScan, scanStatus } from './discovery.js'
 import './discovery.css'
 
 const icons = {
+  platform: Stack,
   job: ClockCounterClockwise,
   host: HardDrives,
   domain: Globe,
@@ -120,7 +121,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         onClick={() => inspect(n.key)}
       >
         <Glyph />
-        <small>{cross && n.host + ' · '}{kinds[n.kind]}</small>
+        <small>{cross || n.provider ? origin(n) : kinds[n.kind]}</small>
         <b>{n.name}</b>
         <small className={n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {describe(n, scan)}
@@ -129,7 +130,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
     )
   }
   function path({ chain, proof }, i) {
-    const cross = proof === 'manual:cross-host'
+    const cross = proof.startsWith('manual:')
     return (
       <div className="scanRoute" key={i}>
         <div className="chain">
@@ -141,7 +142,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
           ))}
         </div>
         <small>
-          {cross ? '跨主机依赖 · 管理员已确认' : proof
+          {cross ? (proof === 'manual:cross-host' ? '跨主机依赖' : envName(proof.slice(14))) + ' · 管理员已确认' : proof
             ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + ' · 共享网络 ' + proof.split('/')[1]
             : '上游待确认'}
         </small>
@@ -164,7 +165,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
             {paths.map(path)}
             {other.length > 0 && (
               <>
-                <small>其他本机资源 · {other.length}</small>
+                <small>其他资源 · {other.length}</small>
                 <div className="scanLoose">{other.map((n) => card(n))}</div>
               </>
             )}
@@ -188,7 +189,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         <div>归属 · {node.projects.join('、') || '待确认'}</div>
         {node.checks ? (
           <div>
-            来自 {node.host} · 第 {node.revision} 版
+            {node.host ? `来自 ${node.host} · 第 ${node.revision} 版` : `${origin(node)} · 已确认接入`}
           </div>
         ) : (
           <div>
@@ -196,7 +197,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
             {node.confidence === 'high' ? '高' : '低'}置信度
           </div>
         )}
-        {node.instance && (
+        {(node.instance || (node.provider && node.latest?.Instance)) && (
           <div>
             {node.latest?.Instance ? '采样实例' : '发现时实例'} ·{' '}
             {(node.latest?.Instance || node.instance).slice(0, 12)}

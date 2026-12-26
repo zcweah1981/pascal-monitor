@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 )
 
 // Keep stable resource keys for samples, incident history and replay. Only
@@ -72,25 +73,10 @@ func (o *overview) lifecycleAction(tx *sql.Tx, op string, in input, now int64) e
 		if a.Checks > 0 {
 			watched = 1
 		}
-		if _, e = tx.Exec("INSERT INTO resource_lifecycle VALUES(?,?,'archived',?,?,?)", o.Space, in.Target, now, o.User, watched); e != nil {
-			return e
+		if strings.HasPrefix(in.Target, platformPrefix) {
+			return conflict
 		}
-		if _, e = tx.Exec("DELETE FROM job_monitors WHERE space=? AND resource=?", o.Space, in.Target); e != nil {
-			return e
-		}
-		if _, e = tx.Exec("DELETE FROM checks WHERE space=? AND resource=?", o.Space, in.Target); e != nil {
-			return e
-		}
-		if _, e = tx.Exec("DELETE FROM dependencies WHERE space=? AND (source=? OR target=?)", o.Space, in.Target, in.Target); e != nil {
-			return e
-		}
-		// Do not cancel a notification for a different live member of a group.
-		if _, e = tx.Exec(`UPDATE deliveries SET status='cancelled' WHERE space=? AND status='pending' AND cluster<>'' AND cluster IN
-  (SELECT cluster FROM incidents WHERE space=? AND resource=? AND ended=0)
-  AND NOT EXISTS(SELECT 1 FROM incidents i WHERE i.space=deliveries.space AND i.cluster=deliveries.cluster AND i.ended=0 AND i.resource<>?)`, o.Space, o.Space, in.Target, in.Target); e != nil {
-			return e
-		}
-		if _, e = tx.Exec("UPDATE incidents SET ended=?,phase='disabled' WHERE space=? AND resource=? AND ended=0", now, o.Space, in.Target); e != nil {
+		if e = archiveResource(tx, o.Space, in.Target, o.User, watched, now); e != nil {
 			return e
 		}
 	} else {
@@ -150,6 +136,32 @@ func (o *overview) checkReactivation(tx *sql.Tx, scan *scanView, now int64) erro
 		if !online || scan.Received <= m.at || scan.Graph.CollectedAt.Unix() <= m.at {
 			return conflict
 		}
+	}
+	return nil
+}
+
+func archiveResource(tx *sql.Tx, space, key, actor string, watched int, now int64) error {
+	var e error
+	if _, e = tx.Exec("INSERT INTO resource_lifecycle VALUES(?,?,'archived',?,?,?)", space, key, now, actor, watched); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM job_monitors WHERE space=? AND resource=?", space, key); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM checks WHERE space=? AND resource=?", space, key); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("DELETE FROM dependencies WHERE space=? AND (source=? OR target=?)", space, key, key); e != nil {
+		return e
+	}
+	// Do not cancel a notification for a different live member of a group.
+	if _, e = tx.Exec(`UPDATE deliveries SET status='cancelled' WHERE space=? AND status='pending' AND cluster<>'' AND cluster IN
+  (SELECT cluster FROM incidents WHERE space=? AND resource=? AND ended=0)
+  AND NOT EXISTS(SELECT 1 FROM incidents i WHERE i.space=deliveries.space AND i.cluster=deliveries.cluster AND i.ended=0 AND i.resource<>?)`, space, space, key, key); e != nil {
+		return e
+	}
+	if _, e = tx.Exec("UPDATE incidents SET ended=?,phase='disabled' WHERE space=? AND resource=? AND ended=0", now, space, key); e != nil {
+		return e
 	}
 	return nil
 }

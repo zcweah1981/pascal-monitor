@@ -361,17 +361,17 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	defer local.Close()
 	verify := func(store *Store) {
 		v, e := store.manage("catalog", session, input{Space: ov.Space})
-		if e != nil || len(v.Catalog.Resources) != 5 || len(v.Catalog.Inactive) != 1 || v.Catalog.Inactive[0].Key != key || len(v.Catalog.Projects) != 1 {
+		if e != nil || len(v.Catalog.Resources) != 6 || len(v.Catalog.Inactive) != 1 || v.Catalog.Inactive[0].Key != key || len(v.Catalog.Projects) != 1 {
 			t.Fatal("catalog after restore", e)
 		}
 		scanCount(t, store, 1, "SELECT count(*) FROM incidents WHERE initial='original' AND message='later' AND phase='disabled'")
 		scanCount(t, store, 1, "SELECT count(*) FROM hosted_apps")
 		scanCount(t, store, 1, "SELECT count(*) FROM http_assertions WHERE status=200 AND expected='ready'")
-		scanCount(t, store, 1, "SELECT count(*) FROM samples")
-		scanCount(t, store, 3, "SELECT count(*) FROM aggregates")
+		scanCount(t, store, 2, "SELECT count(*) FROM samples")
+		scanCount(t, store, 6, "SELECT count(*) FROM aggregates")
 		scanCount(t, store, 1, "SELECT count(*) FROM job_monitors WHERE credential=?", digest(job.Code))
-		scanCount(t, store, 4, "SELECT count(*) FROM topology_versions")
-		scanCount(t, store, 4, "SELECT count(*) FROM resources WHERE host='' AND revision IS NULL")
+		scanCount(t, store, 5, "SELECT count(*) FROM topology_versions")
+		scanCount(t, store, 5, "SELECT count(*) FROM resources WHERE host='' AND revision IS NULL")
 		if replay, e := store.manage("web-confirm", session, web); e != nil || !replay.Plan.replayed {
 			t.Fatal("website receipt", e)
 		}
@@ -508,15 +508,15 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer next.Close()
-	scanCount(t, next, 15, "SELECT version FROM pascal_meta")
-	if _, e = db.Exec("UPDATE pascal_meta SET version=16"); e != nil {
+	scanCount(t, next, 16, "SELECT version FROM pascal_meta")
+	if _, e = db.Exec("UPDATE pascal_meta SET version=17"); e != nil {
 		t.Fatal(e)
 	}
 	if future, e := OpenPostgres(dir, path); e == nil {
 		future.Close()
 		t.Fatal("future schema accepted")
 	}
-	if _, e = db.Exec("UPDATE pascal_meta SET version=15"); e != nil {
+	if _, e = db.Exec("UPDATE pascal_meta SET version=16"); e != nil {
 		t.Fatal(e)
 	}
 	a, e := db.beginWrite(true)

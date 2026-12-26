@@ -268,7 +268,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		}
 		return o, tx.Commit()
 	}
-	if op == "job-create" || op == "project-create" || op == "web-preview" || op == "web-confirm" || op == "web-cancel" || op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "link" || op == "unlink" {
+	if op == "share" || op == "unshare" || op == "job-create" || op == "project-create" || op == "web-preview" || op == "web-confirm" || op == "web-cancel" || op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "link" || op == "unlink" {
 		err = o.catalogAction(tx, op, in, now)
 		if err == nil && (op == "project-merge" || (op == "web-confirm" || op == "confirm") && !o.Plan.replayed) {
 			var p policy

@@ -170,7 +170,7 @@ func refreshChecks(tx *sql.Tx, space string) error {
 		return e
 	}
 	for _, r := range items {
-		if r.kind == "job" {
+		if r.kind == "job" || r.kind == "platform" {
 			continue
 		}
 		sec := l.resolve(r.key, r.names).seconds(r.kind)

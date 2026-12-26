@@ -16,6 +16,8 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 [资源复扫与并发初始化](docs/rescan.md)支持按设备批量复扫、对照已确认配置、保留项目纠正和跳过记录。Compose 替换后可在资源详情展开实例历史。多台主机可同时预览和确认，重复确认不会重复创建资源或检查。
 
+[跨来源拓扑](docs/cross-source.md)将网站、VPS 服务、任务和托管资源关联到项目，支持共享依赖反查及历史回放。
+
 [任务与 AI 助手](docs/jobs.md)支持按项目接收串行任务的主动回执，区分心跳、漏跑、执行超时和恢复。
 
 在仓库根目录执行 `npm ci`、`npm run build:agents`、`npm run build:console`，然后执行 `go build ./cmd/pascal-server`。正式界面随服务端二进制交付。每次前端改动后重新构建，使用 HTTPS 访问。
