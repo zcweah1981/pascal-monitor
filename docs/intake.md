@@ -28,7 +28,7 @@ mkdir -m 700 server-state device-state
 ./pascal-agent connect -identity device-state/agent.json
 ```
 
-默认只上报主机发现快照。需要 Docker 与代理时，为 `connect` 添加与[单次发现](linux-agent.md)相同的显式选项，例如 `-docker-socket /run/lab/list.sock -format caddy -config /srv/lab/Caddyfile -proxy edge`。仅接入限制为列举并裁剪字段的本地接口。循环复扫不接受一次性文件描述符，不给采集账号 Docker 控制权。
+上述 `connect` 用于验证心跳和发现，默认只上报主机发现快照。需要持续性能读数时使用[常驻安装](console.md#一条命令快捷安装)，并在初始化预览中确认启用主机监控。设备在线不代表已经收到性能样本。需要 Docker 与代理时，为 `connect` 添加与[单次发现](linux-agent.md)相同的显式选项，例如 `-docker-socket /run/lab/list.sock -format caddy -config /srv/lab/Caddyfile -proxy edge`。仅接入限制为列举并裁剪字段的本地接口。循环复扫不接受一次性文件描述符，不给采集账号 Docker 控制权。
 
 配对省略 `-server` 时使用 `https://www.biztint.com`，仅在已配置接入路由时可用。公网证书默认使用系统信任根。指定 `-ca` 时只信任传入的证书集合。拒绝 HTTP、地址中的凭据和重定向。服务端默认启用 TLS，显式 `-local-http` 仅能用于回环监听，供同机 HTTPS 网关转发。仅接入设备时，网关需转发下文六个设备 POST 路径，保留 Authorization，禁用缓存及请求体、认证头日志。使用快捷安装还需开放[控制台和安装包下载路径](console.md#一条命令快捷安装)。
 
