@@ -291,7 +291,7 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 	if err = readObservers(tx, space, c, index, now); err != nil {
 		return err
 	}
-	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents WHERE space=? AND resource IN (SELECT key FROM active_resources WHERE space=incidents.space) AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC LIMIT 1000`, func(row *sql.Rows) error {
+	return scanRows(tx, `SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents WHERE space=? AND resource IN (SELECT key FROM active_resources WHERE space=incidents.space) AND (ended=0 OR opened>=? OR ended>=?) ORDER BY ended=0 DESC,opened DESC,id LIMIT 1000`, func(row *sql.Rows) error {
 		var i incident
 		if err := row.Scan(&i.ID, &i.Key, &i.Rule, &i.Message, &i.Opened, &i.Ended, &i.Phase, &i.Actor, &i.Muted, &i.Cluster); err != nil {
 			return err
@@ -299,6 +299,24 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 		c.Events = append(c.Events, i)
 		return nil
 	}, space, now-7*86400, now-7*86400)
+}
+
+func locateIncident(tx *sql.Tx, space string, c *catalog, id string) error {
+	for _, e := range c.Events {
+		if e.ID == id {
+			return nil
+		}
+	}
+	var i incident
+	err := tx.QueryRow(`SELECT id,resource,rule,message,opened,ended,phase,actor,muted,cluster FROM incidents
+ WHERE space=? AND id=? AND resource IN (SELECT key FROM active_resources WHERE space=?)`, space, id, space).Scan(&i.ID, &i.Key, &i.Rule, &i.Message, &i.Opened, &i.Ended, &i.Phase, &i.Actor, &i.Muted, &i.Cluster)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err == nil {
+		c.Events = append(c.Events, i)
+	}
+	return err
 }
 
 func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now int64) error {

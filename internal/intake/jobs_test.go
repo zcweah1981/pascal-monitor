@@ -71,6 +71,7 @@ func TestReceipt(t *testing.T) {
 	}
 	received := make(chan int64, 8)
 	fail := make(chan struct{})
+	drop := make(chan struct{}, 1)
 	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		var msg struct{ ID int64 }
 		if json.NewDecoder(req.Body).Decode(&msg) != nil || msg.ID <= 0 {
@@ -79,6 +80,9 @@ func TestReceipt(t *testing.T) {
 			return
 		}
 		select {
+		case <-drop:
+			received <- msg.ID
+			panic(http.ErrAbortHandler) // Body received, no HTTP response.
 		case <-fail:
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -159,6 +163,15 @@ func TestReceipt(t *testing.T) {
 		t.Fatal("cross workspace delivery")
 	}
 	in = input{Space: "a", Target: "webhook"}
+	drop <- struct{}{}
+	manage("test-channel")
+	db.deliver(t.Context())
+	now += 90
+	db.deliver(t.Context())
+	unconfirmed := manage("notifications").Notify.Log[0]
+	if unconfirmed.Status != "uncertain" || unconfirmed.Attempts != 1 || unconfirmed.Accepted != 0 || len(received) != 1 || <-received != unconfirmed.ID {
+		t.Fatal("ambiguous delivery was retried or marked accepted")
+	}
 	close(fail)
 	manage("test-channel")
 	for i, delay := range []int64{0, 30, 60, 120} {
@@ -169,6 +182,10 @@ func TestReceipt(t *testing.T) {
 			(i < 2 && (entry.Status != "pending" || entry.Due != now+30*entry.Attempts)) || (i >= 2 && entry.Status != "failed") {
 			t.Fatal("unexpected retry state", i)
 		}
+	}
+	in = input{Space: "a", Operation: "daily"}
+	if n := manage("catalog").Catalog.Brief.Notifications; n.Failed != 1 || n.Uncertain != 1 || n.Enabled != 1 {
+		t.Fatal("delivery coverage", n)
 	}
 	if r.Job.Model != "" {
 		t.Fatal("evidence inherited")

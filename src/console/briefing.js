@@ -21,7 +21,7 @@ export function briefing(catalog, now) {
   for (const event of catalog.events || []) {
     if (event.Opened >= since) opened++
     if (event.Ended) {
-      if (event.Ended >= since) recovered++
+      if (event.Phase !== 'disabled' && event.Ended >= since) recovered++
       continue
     }
     if (event.Opened < since) ongoing++
@@ -38,7 +38,15 @@ export function briefing(catalog, now) {
     projects: new Set(members.flatMap(m => [...m.projects])),
     count: members.length,
   })).sort(compare)
-  return { pending, opened, recovered, ongoing, expiry }
+  const b = catalog.brief
+  const monitored = catalog.resources.filter(n => n.checks?.length)
+  const covered = new Set(monitored.flatMap(n => n.projects))
+  return {
+    pending, monitored: monitored.length, covered: covered.size,
+    unknown: monitored.filter(n => !n.latest?.At || n.latest.State === 'unknown').length,
+    opened: b?.Opened ?? opened, recovered: b?.Recovered ?? recovered,
+    ongoing: b?.Ongoing ?? ongoing, expiry: b?.Expiry ?? expiry,
+  }
 }
 
 export function consoleLink(hash, space) {

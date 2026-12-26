@@ -563,7 +563,9 @@ export function CatalogPage(props) {
     if (scan && data.Role === 'viewer') start(null)
     if ((page === 'discovery' && scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
-    request('catalog', { space: data.Space })
+    const scope = page === 'daily' ? { operation: 'daily' }
+      : page === 'events' && props.initial ? { operation: 'incident', target: props.initial } : {}
+    request('catalog', { space: data.Space, ...scope })
       .then((r) => {
         if (!canceled) {
           set(r.Catalog)
@@ -576,7 +578,7 @@ export function CatalogPage(props) {
     return () => {
       canceled = true
     }
-  }, [data, scan, tick, page])
+  }, [data, scan, tick, page, props.initial])
   if (page === 'policy') return data.Role === 'viewer' ? null : <Policy {...props} />
   if (page === 'notifications') return data.Role === 'viewer' ? null : <Notifications {...props} Table={Table} />
   if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>

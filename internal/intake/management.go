@@ -238,6 +238,12 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 			if err == nil {
 				err = readJobs(tx, o.Space, o.Catalog)
 			}
+			if err == nil && in.Operation == "daily" {
+				err = db.readBrief(tx, &o, now)
+			}
+			if err == nil && in.Operation == "incident" && in.Target != "" {
+				err = locateIncident(tx, o.Space, o.Catalog, in.Target)
+			}
 		}
 		return o, err
 	}

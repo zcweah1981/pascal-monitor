@@ -62,6 +62,10 @@ async function flow(browser) {
     await send('start',run)
     await send('failure',run)
     await page.reload()
+    stage = 'monitor coverage'
+    await page.getByText(/已设监控 · 1\/1 个项目/).waitFor()
+    await page.getByText(/未启用可用渠道/).waitFor()
+    await layout(page)
     stage = 'event drilldown'
     await click('查看影响路径')
     await page.locator('.impactPanel').waitFor()
@@ -80,6 +84,11 @@ async function flow(browser) {
     await layout(page)
     await page.goBack()
     await page.locator('.impactPanel').waitFor()
+    stage = 'mute and unmute'
+    await click('静默 1 小时')
+    await click('取消静默')
+    await button(page,'静默 1 小时').waitFor()
+    assert.equal((await catalog()).events[0].Ended,0)
     stage = 'ack and recovery'
     await click('确认告警')
     await button(page,'确认告警').waitFor({state:'hidden'})
@@ -93,8 +102,33 @@ async function flow(browser) {
     await nav(page,'今日简报')
     await page.getByText(/近 24 小时新增 1 条 · 恢复 1 条/).waitFor()
     await layout(page)
+    stage = 'member permissions'
+    const other = (await post('create',{ title:'独立空间' })).Space
+    const invite = await post('invite',{ name:'manager', role:'admin' })
+    const member = await browser.newContext({ignoreHTTPSErrors:true})
+    member.setDefaultTimeout(45000)
+    const api = (op,data) => member.request.post(url+'/api/console/v1/'+op,
+      {headers:{'X-Pascal':'console'},data})
+    assert.equal((await api('login',{name:'manager',password:crypto.randomBytes(24).toString('hex'),code:invite.Code})).status(),200)
+    const tab = await member.newPage()
+    await tab.goto(link)
+    await button(tab,'本组投递记录').waitFor()
+    assert.equal((await api('catalog',{space:other,operation:'daily'})).status(),403)
+    await post('role',{name:'manager',role:'viewer'})
+    await tab.reload()
+    await tab.locator('.impactPanel').waitFor()
+    assert.equal(await button(tab,'本组投递记录').count(),0)
+    assert.equal((await api('notifications',{space})).status(),403)
+    assert.equal((await (await api('catalog',{space,operation:'daily'})).json()).Catalog.brief.Notifications,undefined)
+    await post('remove',{name:'manager'})
+    assert.equal((await api('catalog',{space,operation:'daily'})).status(),403)
+    await api('logout',{})
+    await tab.reload()
+    await button(tab,'登录').waitFor()
+    assert.equal(new URL(tab.url()).hash,'')
+    await member.close()
     assert.deepEqual(errors,[])
-    console.log('PASS login, task failure, event link, refresh, themes, delivery filter, back, ack, recovery')
+    console.log('PASS role downgrade, removal, logout, mute, login, task failure, event link, refresh, themes, delivery filter, back, ack, recovery')
     return
   }
   stage = 'navigation'

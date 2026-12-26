@@ -63,6 +63,7 @@ type resource struct {
 	Checks   []check `json:"checks"`
 }
 type catalog struct {
+	Brief      *dailyBrief      `json:"brief,omitempty"`
 	Hosted     []hostedApp      `json:"hosted,omitempty"`
 	Inactive   []*resource      `json:"inactive,omitempty"`
 	Probes     []observer       `json:"probes,omitempty"`

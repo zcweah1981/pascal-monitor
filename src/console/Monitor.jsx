@@ -370,10 +370,11 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const groups = projects
     .map((p) => ({ p, nodes: resources.filter((n) => n.projects.includes(p.title)) }))
     .filter(({ p, nodes }) => search([p.title, ...nodes.map((n) => n.name)], query))
-  const { pending, opened, recovered, ongoing, expiry } = briefing(catalog, time)
+  const { pending, opened, recovered, ongoing, expiry, monitored, covered, unknown } = briefing(catalog, time)
+  const coverage = edit && catalog.brief?.Notifications
   const lead = pending[0]?.event
   const target = index.get(lead?.Key)
-  const count = resources.filter((n) => n.latest?.At).length
+  const count = monitored - unknown
   const external = probeOverview(catalog.probes)
   return (
     <div className="dailyMonitor">
@@ -387,9 +388,8 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
               ? (target?.name || lead.Key) + ' · ' + lead.Message
               : !projects.length
                 ? '接入网址或服务器'
-                : count
-                  ? '当前没有活动告警'
-                  : '等待首次采样'}
+                : !monitored ? '还未启用监控'
+                  : count ? '当前没有活动告警' : '暂无有效读数'}
           </h2>
           <p>
             {lead
@@ -397,9 +397,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
               : !projects.length
                 ? '输入公网网址，或安装 Agent 发现服务。'
                 : count +
-                  ' 项资源有近期读数，' +
-                  resources.filter((n) => n.checks.length && !n.latest?.At).length +
-                  ' 项等待有效数据。'}
+                  ' 项监控资源有近期读数，' + unknown + ' 项待验证或状态未知。'}
           </p>
         </div>
         <button
@@ -411,8 +409,18 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       </section>
       {projects.length > 0 && <small>
         近 24 小时新增 {opened} 条 · 恢复 {recovered} 条 · 持续超 24 小时 {ongoing} 条 · 到期提醒 {expiry} 条
-        {events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
+        {!catalog.brief && events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
       </small>}
+      {projects.length > 0 && <div className="between row">
+        <button onClick={() => go('projects')}>已设监控 · {covered}/{projects.length} 个项目 · {monitored}/{resources.length} 项资源 <ArrowRight /></button>
+        {coverage && <button onClick={() => go('notifications')}>
+          {coverage.Enabled ? '已启用 ' + coverage.Enabled + ' 个通知渠道' : '未启用可用渠道 · 配置通知'}
+          {coverage.Unavailable > 0 && ' · 配置异常 ' + coverage.Unavailable + ' 个'}
+          {(coverage.Failed > 0 || coverage.Uncertain > 0) &&
+            ' · 近 24 小时失败 ' + coverage.Failed + ' 条，待核对 ' + coverage.Uncertain + ' 条'}
+          <ArrowRight />
+        </button>}
+      </div>}
       {external && (
         <button className="item between" onClick={() => go('probes')}>
           <span><b>外部探针</b><small>{external}</small></span>
@@ -441,11 +449,12 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         </section>
         <section>
           <div className="between">
-            <h2>待处理 · {pending.length} 组</h2>
+            <h2>待处理 · {catalog.brief?.Groups ?? pending.length} 组</h2>
             <button onClick={() => go('events')}>
               全部事件 <ArrowRight />
             </button>
           </div>
+          {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
           {pending.slice(0, 8).map(({ event: e, projects: affected, count }) => (
             <button key={e.ID} className="item between" onClick={() => go('events', e.ID)}>
               <span>

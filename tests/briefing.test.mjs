@@ -37,3 +37,18 @@ test('定位链接只恢复当前空间允许的页面和对象', () => {
     assert.deepEqual(consoleLink(hash,'a'),{page:'daily',focus:''})
   }
 })
+
+test('统计使用服务端全量计数，覆盖按项目去重，未知读数不算有效', () => {
+  const catalog = {
+    brief: { Opened: 1050, Recovered: 1030, Ongoing: 7, Expiry: 1 },
+    resources: [
+      {key:'db',projects:['首页','周报'],checks:[{}],latest:{At:42,State:'unknown'}},
+      {key:'app',projects:['首页'],checks:[{}],latest:{At:42,State:'ok'}},
+      {key:'extra',projects:['空项目'],checks:[]},
+    ],
+  }
+  const b = briefing(catalog,100)
+  assert.deepEqual([b.opened,b.recovered,b.ongoing,b.expiry],[1050,1030,7,1])
+  assert.deepEqual([b.monitored,b.covered,b.unknown],[2,2,1])
+  assert.equal(briefing({resources:[],events:[{Phase:'disabled',Opened:50,Ended:90}]},100).recovered,0)
+})
