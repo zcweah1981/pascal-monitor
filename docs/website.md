@@ -1,5 +1,9 @@
 # M1.5.2 网站与域名监控
 
+## 独立站故障回归
+
+运行 `go test -tags pascal_integration ./internal/intake -run '^TestSiteFailureJourney$' -count=1`。此标签只用于测试。隔离 HTTPS 站点的首页持续正常，指定路径先正常，再内容不符、503、超时，最后恢复。使用真实 HTTP 响应、测试时钟和专用数据库，核对一条事件、确认状态、Webhook 实收与每一帧历史。测量结果从记录采样处进入服务，未验证正式调度、公共 DNS、真实证书到期或异地线路。发布包不包含测试源站入口。
+
 [接入中心](entry.md) · [监控与告警](monitoring.md) · [交付台账](delivery.md)
 
 ## 使用步骤

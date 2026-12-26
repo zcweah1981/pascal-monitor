@@ -76,6 +76,48 @@ function Evidence({ snap, project, resources, go, attach, issue }) {
   </>
 }
 
+function RenewAccess({ app, space, generation, request, reload }) {
+  const [busy, lock] = useState(false)
+  const [message, tell] = useState('')
+  async function renew(e) {
+    e.preventDefault()
+    if (busy) return
+    const form = e.currentTarget
+    const token = form.elements.token.value.trim()
+    form.reset()
+    if (!token) return tell('请输入新的令牌。')
+    lock(true)
+    tell('')
+    try {
+      const { Hosted } = await request('hosted-renew', {
+        space, generation, name: app.Project, target: app.ID,
+        access: { Provider: app.Provider, Token: token },
+      })
+      if (Hosted.Issue) return tell(issues[Hosted.Issue] + '，原授权未替换。')
+      tell('授权已更新，原资源和历史记录已保留。')
+      reload()
+    } catch (err) {
+      tell(err.status === 409 ? '关联已变化，请刷新后核对。' : '请刷新核对授权状态和工作空间权限。')
+    } finally { lock(false) }
+  }
+  return <details onToggle={e => {
+    if (!e.currentTarget.open) {
+      e.currentTarget.querySelector('form').reset()
+      tell('')
+    }
+  }}>
+    <summary>更新授权</summary>
+    <form className="fields" onSubmit={renew}>
+      <small>仅替换当前关联的凭据。平台、账号范围和环境保持不变，验证通过后恢复同步。</small>
+      <label>{app.Provider === 'supabase_public' ? '新 Publishable Key' : '新 API Token'}
+        <input name="token" type="password" autoComplete="new-password" required maxLength={2048} disabled={busy} />
+      </label>
+      <button className="border" disabled={busy}>{busy ? '验证中…' : '验证并更新授权'}</button>
+      {message && <small role="status">{message}</small>}
+    </form>
+  </details>
+}
+
 export function Hosted({ catalog, data, request, reload, go, attach, project, demo = false }) {
   const [step, show] = useState(0)
   const [provider, pick] = useState('vercel')
@@ -170,13 +212,17 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     {error && <p className="red" role="alert">{error}</p>}
     {apps.map(app => {
       const owner = catalog.projects.find(p => p.id === app.Project)
-      return <details key={app.ID}>
+      return <details key={app.ID} onToggle={e => {
+        if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
+      }}>
         <summary>{platforms[app.Provider][0]} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期' : state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
         <div className="hostedBody">
           <small>{owner?.title} · 最近成功同步 {date(app.Checked*1000)}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
             {app.Issue === 'limited' && app.Attempted > 0 && <small>最近尝试 {date(app.Attempted*1000)} · 最早重试 {date((app.Attempted+900)*1000)}</small>}</span>}
           <Evidence snap={app.Snapshot} project={owner} resources={catalog.resources} go={go} attach={attach} issue={app.Issue}/>
+          {!project && !demo && editable && !step && !removing && app.Provider !== 'database' &&
+            <RenewAccess key={data.Space} {...{ app, request, reload }} space={data.Space} generation={catalog.generation} />}
           {!project && editable && app.ID && (removing === app.ID ? <>
             <small>{app.Provider === 'database' ? '停止该项目的直连检查。服务端账号配置保留。' : '停止同步并删除此关联的令牌。公网检查保留，平台原令牌需在供应商处撤销。'}</small>
             <div className="row"><button disabled={busy} onClick={() => confirm('')}>取消</button><button disabled={busy} className="border" onClick={() => act('hosted-revoke',app)}>确认断开</button></div>

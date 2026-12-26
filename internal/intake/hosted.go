@@ -73,6 +73,35 @@ func hostedIssue(e error) string {
 	}
 }
 
+// Renewal changes only the token. Resolve provider scope and environment from
+// the saved binding before sending the new token to a provider.
+func (db *Store) renewalTarget(tx *sql.Tx, in *input) error {
+	if in.Access == nil || in.Access.Scope != "" || in.Operation != "" || in.Source != "" || in.Access.Provider == "database" {
+		return badBody
+	}
+	var raw, sealed []byte
+	err := tx.QueryRow(`SELECT snapshot,sealed FROM hosted_apps WHERE space=? AND project=? AND id=? AND provider=?
+ AND EXISTS(SELECT 1 FROM spaces WHERE id=? AND generation=?)`, in.Space, in.Name, in.Target, in.Access.Provider, in.Space, in.Generation).Scan(&raw, &sealed)
+	if err == sql.ErrNoRows {
+		return conflict
+	}
+	if err != nil {
+		return err
+	}
+	a, err := db.openAccess(in.Space, in.Target, sealed)
+	if err != nil {
+		return err
+	}
+	var snap hosting.Snapshot
+	if a.Provider != in.Access.Provider || json.Unmarshal(raw, &snap) != nil {
+		return conflict
+	}
+	a.Token = in.Access.Token
+	in.Access = &a
+	in.Source, in.Target, in.Operation = in.Target, snap.ID, snap.Env
+	return nil
+}
+
 // No database lock is held while contacting providers. Recheck session and role before returning data.
 func (db *Store) connectHosted(o *overview, op, session string, in input) error {
 	if in.Access == nil || !in.Access.Valid() {
@@ -113,7 +142,7 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 		return e
 	}
 	o.Hosted = v
-	if op != "hosted-bind" || v.Issue != "" {
+	if op != "hosted-bind" && op != "hosted-renew" || v.Issue != "" {
 		return nil
 	}
 	if gen != in.Generation {
@@ -121,6 +150,16 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	}
 	a := in.Access
 	id := secret()[:24]
+	if op == "hosted-renew" {
+		id = in.Source
+		if a.Provider == "supabase_public" && v.Snapshot.State != "HEALTHY" {
+			v.Issue = "unavailable"
+			if v.Snapshot.State == "RESTRICTED" {
+				v.Issue = "denied"
+			}
+			return nil
+		}
+	}
 	identity := hex.EncodeToString(digest(a.Provider + "\x00" + v.Snapshot.Project + "\x00" + in.Target + "\x00" + in.Operation))
 	box, e := db.box()
 	if e != nil {
@@ -129,15 +168,23 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	b, _ := json.Marshal(a)
 	sealed := box.Seal(nil, nil, b, hostedAAD(o.Space, id))
 	raw, _ := json.Marshal(v.Snapshot)
-	r, e := tx.Exec(`INSERT INTO hosted_apps SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM projects WHERE space=? AND id=?) AND (SELECT count(*) FROM hosted_apps WHERE space=?)<50 ON CONFLICT DO NOTHING`, o.Space, id, in.Name, a.Provider, identity, sealed, raw, now, now, "", o.Space, in.Name, o.Space)
+	var r sql.Result
+	if op == "hosted-renew" {
+		r, e = tx.Exec(`UPDATE hosted_apps SET sealed=?,snapshot=?,checked=?,attempted=?,issue=''
+ WHERE space=? AND project=? AND id=? AND provider=? AND identity=?`, sealed, raw, now, now, o.Space, in.Name, id, a.Provider, identity)
+	} else {
+		r, e = tx.Exec(`INSERT INTO hosted_apps SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM projects WHERE space=? AND id=?) AND (SELECT count(*) FROM hosted_apps WHERE space=?)<50 ON CONFLICT DO NOTHING`, o.Space, id, in.Name, a.Provider, identity, sealed, raw, now, now, "", o.Space, in.Name, o.Space)
+	}
 	if e != nil {
 		return e
 	}
 	if n, _ := r.RowsAffected(); n != 1 {
 		return conflict
 	}
-	if e = addPlatform(tx, o.Space, in.Name, id, a.Provider, *v.Snapshot, now); e != nil {
-		return e
+	if op == "hosted-bind" {
+		if e = addPlatform(tx, o.Space, in.Name, id, a.Provider, *v.Snapshot, now); e != nil {
+			return e
+		}
 	}
 	if e = db.record(tx, o.Space, platformPrefix+id, platformPoint(*v.Snapshot, "", now), now); e != nil {
 		return e

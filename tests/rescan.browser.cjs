@@ -51,6 +51,36 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
+  if (process.env.PM_HOSTED_FLOW === '1') {
+    assert.equal(process.env.PM_LOCAL_CLOCK, '1')
+    stage = 'hosted renewal'
+    await post('project-create',{title:'Shop',generation:(await catalog()).generation})
+    const c = await catalog()
+    await post('hosted-bind',{name:c.projects[0].id,target:'pine',operation:'production',
+      access:{Provider:'vercel',Scope:'team',Token:'test-fixture'},generation:c.generation})
+    const original = (await catalog()).hosted[0].ID
+    await nav(page,'安装与集成')
+    await page.locator('.hosted summary').filter({hasText:'Pine'}).click()
+    await page.getByText('更新授权',{exact:true}).click()
+    const token = page.getByLabel('新 API Token')
+    await token.fill('test-fixture')
+    for (const [width,height] of [[1440,900],[1280,850],[390,844]]) {
+      await page.setViewportSize({width,height})
+      await layout(page)
+    }
+    await click('验证并更新授权')
+    await page.getByText(/授权已更新/).waitFor()
+    assert.equal(await token.inputValue(),'')
+    assert.equal((await catalog()).hosted[0].ID, original)
+    await layout(page)
+    await page.setViewportSize({width:1440,height:900})
+    await click('切换深色')
+    await layout(page)
+    assert.deepEqual(errors,[])
+    console.log('PASS hosted renewal, original ID, cleared field and layouts')
+    await ctx.close()
+    return
+  }
   const siteFlow = process.env.PM_SITE_FLOW === '1'
   if (process.env.PM_JOB_FLOW === '1' || siteFlow) {
     const live = process.env.PM_LIVE === '1'

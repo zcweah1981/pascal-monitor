@@ -184,12 +184,17 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		err = o.read(tx, now)
 		return o, err
 	}
-	if op == "hosted-list" || op == "hosted-preview" || op == "hosted-bind" || op == "hosted-revoke" {
+	if op == "hosted-list" || op == "hosted-preview" || op == "hosted-bind" || op == "hosted-revoke" || op == "hosted-renew" {
 		if in.Space == "" || o.Role == "viewer" {
 			return o, invalid
 		}
 		if op == "hosted-revoke" {
 			return o, revokeHosted(tx, o, in, now)
+		}
+		if op == "hosted-renew" {
+			if err = db.renewalTarget(tx, &in); err != nil {
+				return o, err
+			}
 		}
 		tx.Rollback()
 		err = db.connectHosted(&o, op, session, in)

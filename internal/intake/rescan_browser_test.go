@@ -46,6 +46,10 @@ func TestRescanBrowser(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", db.Handler())
+	if os.Getenv("PM_HOSTED_FLOW") == "1" {
+		db.channelKey = make([]byte, 32)
+		db.hostingClient.Transport = &platformTransport{t: t, status: 200}
+	}
 	if os.Getenv("PM_JOB_FLOW") == "1" {
 		var space string
 		if e = db.QueryRow("SELECT id FROM spaces").Scan(&space); e != nil {

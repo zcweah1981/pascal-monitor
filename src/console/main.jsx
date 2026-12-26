@@ -68,6 +68,7 @@ const actions = {
   protocol: '修改网站协议',
   'job-create': '接入任务',
   'hosted-bind': '关联托管应用',
+  'hosted-renew': '更新托管授权',
   'hosted-revoke': '断开托管应用',
   assertion: '修改网站断言',
   'scope-policy': '调整分级监控策略',

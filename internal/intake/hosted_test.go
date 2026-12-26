@@ -16,11 +16,21 @@ type platformTransport struct {
 	t             *testing.T
 	status, calls int
 	deployments   string
+	token         string
+	beforeReply   func()
 }
 
 func (p *platformTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	p.calls++
-	if r.URL.Host != "api.vercel.com" || r.Method != "GET" || r.Header.Get("Authorization") != "Bearer test-fixture" {
+	if p.beforeReply != nil {
+		p.beforeReply()
+		p.beforeReply = nil
+	}
+	token := p.token
+	if token == "" {
+		token = "test-fixture"
+	}
+	if r.URL.Host != "api.vercel.com" || r.Method != "GET" || r.Header.Get("Authorization") != "Bearer "+token {
 		p.t.Fatal("unexpected request")
 	}
 	body := ""
@@ -38,6 +48,105 @@ func (p *platformTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		p.t.Fatal("unknown endpoint")
 	}
 	return &http.Response{StatusCode: p.status, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestHostedRenew(t *testing.T) {
+	db := fleetStore(t)
+	db.channelKey = make([]byte, 32)
+	api := &platformTransport{t: t, status: 200}
+	db.hostingClient.Transport = api
+	now := fleetNow
+	db.now = func() time.Time { return time.Unix(now, 0) }
+	call := func(op string, in input) overview {
+		t.Helper()
+		o, err := db.manage(op, "admin", in)
+		if err != nil {
+			t.Fatal(op, err)
+		}
+		return o
+	}
+	cat := func() *catalog { return call("catalog", input{Space: "a"}).Catalog }
+	call("project-create", input{Space: "a", Title: "Shop"})
+	c := cat()
+	in := input{Space: "a", Name: c.Projects[0].ID, Target: "pine", Operation: "production", Generation: c.Generation,
+		Access: &hostedAccess{Provider: "vercel", Scope: "team", Token: "test-fixture"}}
+	call("hosted-bind", in)
+	now += 301
+	api.status = 401
+	db.pollHosted(context.Background())
+	c = cat()
+	id := c.Hosted[0].ID
+	if c.Hosted[0].Issue != "denied" {
+		t.Fatal("expected denied")
+	}
+	in = input{Space: "a", Name: in.Name, Target: id, Generation: c.Generation,
+		Access: &hostedAccess{Provider: "vercel", Token: "new-fixture"}}
+	before := api.calls
+	for _, field := range []string{"viewer", "space", "project", "environment", "stale"} {
+		bad, actor := in, "admin"
+		switch field {
+		case "viewer":
+			actor = "viewer"
+		case "space":
+			bad.Space = "b"
+		case "project":
+			bad.Name = "wrong"
+		case "environment":
+			bad.Operation = "preview"
+		case "stale":
+			bad.Generation--
+		}
+		if _, err := db.manage("hosted-renew", actor, bad); err == nil || before != api.calls {
+			t.Fatal("unexpected renewal", field)
+		}
+	}
+	api.token = in.Access.Token
+	if call("hosted-renew", in).Hosted.Issue != "denied" || cat().Generation != in.Generation {
+		t.Fatal("rejected token changed binding")
+	}
+	access := func() hostedAccess {
+		var sealed []byte
+		if err := db.QueryRow("SELECT sealed FROM hosted_apps WHERE space='a' AND id=?", id).Scan(&sealed); err != nil {
+			t.Fatal(err)
+		}
+		a, err := db.openAccess("a", id, sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if access().Token != "test-fixture" {
+		t.Fatal("previous token lost")
+	}
+	api.status = 200
+	now += 301
+	api.beforeReply = func() {
+		if _, err := db.Exec("UPDATE members SET role='viewer' WHERE name='owner' AND space='a'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.manage("hosted-renew", "admin", in); err == nil || access().Token != "test-fixture" {
+		t.Fatal("renewed after permission change")
+	}
+	if _, err := db.Exec("UPDATE members SET role='owner' WHERE name='owner' AND space='a'"); err != nil {
+		t.Fatal(err)
+	}
+	call("hosted-renew", in)
+	c = cat()
+	if len(c.Hosted) != 1 || c.Hosted[0].ID != id || c.Hosted[0].Issue != "" || c.Hosted[0].Snapshot.Env != "production" || access().Scope != "team" || access().Token != api.token {
+		t.Fatal("binding or scope changed")
+	}
+	if len(c.Resources) != 1 || c.Resources[0].Key != platformPrefix+id || c.Generation != in.Generation+1 {
+		t.Fatal("resource replaced")
+	}
+	scanCount(t, db, 3, "SELECT count(*) FROM samples")
+	scanCount(t, db, 1, "SELECT count(*) FROM audit WHERE action='hosted-renew'")
+	scanCount(t, db, 0, "SELECT count(*) FROM audit WHERE target LIKE '%fixture%'")
+	now += 301
+	db.pollHosted(context.Background())
+	if cat().Hosted[0].Checked != now {
+		t.Fatal("polling not resumed")
+	}
 }
 
 func TestDeploymentFailureRuns(t *testing.T) {
