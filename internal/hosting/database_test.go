@@ -55,13 +55,14 @@ func TestSupabaseIndependent(t *testing.T) {
 }
 func TestPublicHealth(t *testing.T) {
 	a := Access{"supabase_public", "abcdefghijklmnopqrst", "sb_publishable_fixture"}
+	auth, rest := 200, 401
 	client := Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != a.Scope+".supabase.co" || r.Header.Get("apikey") != a.Token || r.Header.Get("Authorization") != "" {
+		if r.URL.Host != "abcdefghijklmnopqrst.supabase.co" || r.Header.Get("apikey") != a.Token || r.Header.Get("Authorization") != "" {
 			t.Fatal("destination")
 		}
-		code := 200
-		if r.URL.Path == "/rest/v1/" && r.Method == "HEAD" {
-			code = 401
+		code := auth
+		if r.URL.Path == "/rest/v1/public_status" && r.Method == "HEAD" && r.URL.RawQuery == "limit=0" {
+			code = rest
 		} else if r.URL.Path != "/auth/v1/health" || r.Method != "GET" {
 			t.Fatal("unexpected request")
 		}
@@ -73,12 +74,37 @@ func TestPublicHealth(t *testing.T) {
 		t.Fatal("public")
 	}
 	s, e := p.Snapshot(rows[0])
+	if e != nil || s.State != "AUTH_ONLY" || s.Health.RestCode != 0 {
+		t.Fatal("legacy access must not request the OpenAPI specification")
+	}
+	a.Scope += "/public_status"
+	p = client.Open(t.Context(), a)
+	rows, e = p.List()
+	if e != nil || len(rows) != 1 {
+		t.Fatal("public table")
+	}
+	s, e = p.Snapshot(rows[0])
 	if e != nil || s.State != "RESTRICTED" || s.Health.Database != "" {
 		t.Fatal("incorrect evidence")
 	}
-	a.Scope = "localhost"
-	if a.Valid() {
-		t.Fatal("arbitrary host")
+	rest = 200
+	if s, e = p.Snapshot(rows[0]); e != nil || s.State != "HEALTHY" {
+		t.Fatal("public health")
+	}
+	auth, rest = 401, 401
+	if _, e = p.Snapshot(rows[0]); e != Denied {
+		t.Fatal("revoked")
+	}
+	rows[0].Project = "different"
+	auth, rest = 200, 200
+	if _, e = p.Snapshot(rows[0]); e != Denied {
+		t.Fatal("wrong relation")
+	}
+	for _, scope := range []string{"localhost", "abcdefghijklmnopqrst/", "abcdefghijklmnopqrst/../rpc", "abcdefghijklmnopqrst/t?select=id", "abcdefghijklmnopqrst/more/path"} {
+		a.Scope = scope
+		if a.Valid() {
+			t.Fatal("invalid target", scope)
+		}
 	}
 }
 func TestPublicHealthLimited(t *testing.T) {
@@ -92,7 +118,7 @@ func TestPublicHealthLimited(t *testing.T) {
 			}
 			return &http.Response{StatusCode: code, Body: http.NoBody}, nil
 		})}
-		p := client.Open(context.Background(), Access{"supabase_public", "abcdefghijklmnopqrst", "sb_publishable_fixture"})
+		p := client.Open(context.Background(), Access{"supabase_public", "abcdefghijklmnopqrst/public_status", "sb_publishable_fixture"})
 		rows, err := p.List()
 		if err != nil || len(rows) != 1 {
 			t.Fatal("list")

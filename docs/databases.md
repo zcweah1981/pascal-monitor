@@ -4,7 +4,8 @@
 
 ## Supabase 两种授权
 
-- 公开 API 模式填写标准项目网址和 [Publishable Key](https://supabase.com/docs/guides/getting-started/api-keys)。只接受 `sb_publishable_` 前缀。固定请求 Auth 健康路径和 REST 根路径，只读 HTTP 状态码。REST 根路径可能限制匿名访问，401 或 403 不代表业务请求失败。未检查表、行级权限、备份或 SQL。
+- 公开 API 模式填写标准项目网址和 [Publishable Key](https://supabase.com/docs/guides/getting-started/api-keys)。只接受 `sb_publishable_` 前缀。默认只请求 Auth 健康路径。要核对 REST，请指定已有匿名读取授权、允许向该工作空间展示名称的 public 表，不要为了监控放宽权限。只发送 HEAD 请求，固定路径为 `/rest/v1/<表名>?limit=0`，不读取行内容。不要填写 SQL、架构前缀、地址、参数或密钥。表名仅接受英文字母、数字和下划线，首字符不能是数字，最长 63 字符。[REST 根路径是受限的 OpenAPI 描述](https://supabase.com/changelog/42949-breaking-change-removing-access-to-openapi-spec-via-the-anon-key)，不能用于验证公开密钥。
+- 控制台 v1 的 `supabase_public` 继续接受项目标识，选表时在 Scope 后追加 `/表名`。无表的旧关联继续采 Auth，成功显示 AUTH_ONLY，整体状态未知。新增带表关联并验证后再解除旧关联。更新授权只更换密钥。两项 200 证明路径有响应，不能证明业务数据可读、备份可用或 SQL 正常。仅 REST 返回 401/403 记访问受限，两项都拒绝时保留旧证据并暂停轮询，更新授权后重验。429 按限流处理。
 - 管理 API 模式使用有权读取目标项目及服务健康的管理令牌，Project Ref 可选。通过 [Management API](https://supabase.com/docs/reference/api/v1-get-services-health) 列项目并查询 rest 和 db 的 status。只访问固定域名，不跟随重定向。管理令牌可能自带其他权限，应使用独立最小权限身份。
 - 需要验证实际数据库连接时，另行授权 PostgreSQL 直连，绑定到同一个 Pascal 项目。三种证据独立展示。不得用 service_role 或数据库管理员密码替代公开密钥。
 
@@ -57,7 +58,7 @@ Snapshot.Health 记录对应来源的状态、耗时和汇总数值。约 5 分�
 
 | 验证项 | 正常与异常证据 |
 | --- | --- |
-| Supabase 公开 API | Auth 200，REST 根路径 401，呈现访问受限。当时管理 API 仅验证模拟响应。M1.5.5 使用补充的管理令牌通过独立工作空间列举、预览和确认，REST 和数据库服务均为 ACTIVE_HEALTHY。两个授权对应不同项目，仍缺同项目直连和真实撤权证据 |
+| Supabase 公开 API | Auth 200，REST 根路径 401，呈现访问受限。当时管理 API 仅验证模拟响应。M1.5.5 使用补充的管理令牌通过独立工作空间列举、预览和确认，REST 和数据库服务均为 ACTIVE_HEALTHY。两个授权对应不同项目，当时尚未补齐直连和撤权，后续分项目证据见[台账](delivery.md) |
 | PostgreSQL 17 | 连接与查询成功，读取 1 个连接和 7771827 字节。取消 LOGIN 后授权被拒，恢复后查询成功 |
 | MySQL 8.4 | 专用测试身份在 information_schema 执行 SELECT 1，读到 1 个连接。原版本锁定账号显示连接失败，解锁后恢复。新版本判定见下文 |
 | Redis 7 | PING 与 INFO 成功。取消 INFO 后两项指标未知，取消 PING 后连接正常、查询被拒，恢复后读数重新出现 |

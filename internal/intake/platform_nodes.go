@@ -104,6 +104,8 @@ func platformPoint(s hosting.Snapshot, issue string, now int64) point {
 		p.Text = "已读取解析配置"
 	case "RESTRICTED":
 		p.Text = "访问受限"
+	case "AUTH_ONLY":
+		p.Text = "Auth 正常 · 未配置 REST 表"
 	}
 	return p
 }

@@ -152,7 +152,7 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	id := secret()[:24]
 	if op == "hosted-renew" {
 		id = in.Source
-		if a.Provider == "supabase_public" && v.Snapshot.State != "HEALTHY" {
+		if a.Provider == "supabase_public" && v.Snapshot.State != "HEALTHY" && v.Snapshot.State != "AUTH_ONLY" {
 			v.Issue = "unavailable"
 			if v.Snapshot.State == "RESTRICTED" {
 				v.Issue = "denied"

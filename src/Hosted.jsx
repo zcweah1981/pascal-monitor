@@ -4,7 +4,7 @@ import './hosted.css'
 
 const cf = 'https://dash.cloudflare.com/profile/api-tokens'
 const platforms = {
-  supabase_public: ['Supabase · 公开 API', '项目网址', '填写 https://项目标识.supabase.co 和 sb_publishable_ 开头的公开密钥。仅探测 Auth 健康和 REST 根路径。', 'https://supabase.com/dashboard'],
+  supabase_public: ['Supabase · 公开 API', '项目网址', '填写 https://项目标识.supabase.co 和 sb_publishable_ 开头的公开密钥。默认仅检查 Auth。填写允许匿名读取的公开表名可同时检查 REST，不下载表数据。', 'https://supabase.com/dashboard'],
   supabase: ['Supabase · 管理 API', 'Project Ref（可选）', '使用仅能读取项目和服务健康的管理令牌。数据库直连需另行选择 PostgreSQL。', 'https://supabase.com/dashboard/account/tokens'],
   database: ['数据库直连', '', '由运维在服务端 databases.json 为当前空间配置只读账号。预览会执行 SELECT 1 或 PING，不读取业务数据。'],
   vercel: ['Vercel', 'Team ID（个人账号可留空）', '在 Settings → Tokens 限定团队和有效期。需要读取项目、部署和项目域名。', 'https://vercel.com/account/tokens'],
@@ -22,7 +22,7 @@ const issues = {
   stale: '平台读数已过期',
 }
 const date = value => value ? new Date(value).toLocaleString() : '未知'
-const state = { RESTRICTED:'REST 访问受限', HEALTHY:'检查通过', DEGRADED:'检查异常', ACTIVE_HEALTHY:'正常', UNHEALTHY:'异常', COMING_UP:'启动中', OK:'正常', DENIED:'授权被拒', READY: '部署就绪', SUCCESS: '部署成功', ACTIVE: '正在分流', ERROR: '部署失败', FAILED: '部署失败', FAILURE: '部署失败', BUILDING: '构建中', DEPLOYING: '部署中', QUEUED: '排队中', UNKNOWN: '暂无部署证据', DNS: 'DNS 记录' }
+const state = { AUTH_ONLY:'Auth 正常 · REST 未配置', RESTRICTED:'REST 访问受限', HEALTHY:'检查通过', DEGRADED:'检查异常', ACTIVE_HEALTHY:'正常', UNHEALTHY:'异常', COMING_UP:'启动中', OK:'正常', DENIED:'授权被拒', READY: '部署就绪', SUCCESS: '部署成功', ACTIVE: '正在分流', ERROR: '部署失败', FAILED: '部署失败', FAILURE: '部署失败', BUILDING: '构建中', DEPLOYING: '部署中', QUEUED: '排队中', UNKNOWN: '暂无部署证据', DNS: 'DNS 记录' }
 function Evidence({ snap, project, resources, go, attach, issue }) {
   const status = snap.State.toUpperCase()
   const sites = resources.filter(n => n.kind === 'site' && n.projects.includes(project?.title))
@@ -30,16 +30,17 @@ function Evidence({ snap, project, resources, go, attach, issue }) {
     const h = snap.Health
     const cloud = snap.Env === 'services'
     const external = snap.Env === 'public'
+    const restConfigured = snap.Project?.includes('/') || !!h.RestCode
     const http = code => code ? 'HTTP ' + code : '无响应'
     const signal = key => key === 'FAILED' ? '检查失败' : state[key] || '未知'
     const accountIssue = { LOCKED: '数据库账号已锁定', TEMP_LOCKED: '数据库账号暂时锁定', PASSWORD_EXPIRED: '数据库密码已过期' }[h.Connection]
     const ms = n => n == null ? '' : ' · ' + n + ' ms'
-    const problem = status === 'RESTRICTED' ? '' : external ? [h.AuthCode !== 200 && 'Auth 探测',h.RestCode !== 200 && 'REST 根路径探测'].filter(Boolean).join('、') : cloud ? [h.API === 'UNHEALTHY' && 'REST API', h.Database === 'UNHEALTHY' && '数据库服务'].filter(Boolean).join('、')
+    const problem = status === 'RESTRICTED' ? '' : external ? [h.AuthCode !== 200 && 'Auth 探测',restConfigured && h.RestCode !== 200 && 'REST 探测'].filter(Boolean).join('、') : cloud ? [h.API === 'UNHEALTHY' && 'REST API', h.Database === 'UNHEALTHY' && '数据库服务'].filter(Boolean).join('、')
       : accountIssue ? accountIssue : h.Connection === 'DENIED' ? '数据库授权' : h.Connection === 'FAILED' ? '数据库连接' : ['FAILED','DENIED'].includes(h.Query) ? '只读查询' : ''
     return <>
       <div className="between"><b>{snap.Name} · {snap.Label}</b><span className={problem && !issue ? 'red' : ''}>{issue && '上次记录 · '}{state[status] || '未知'}</span></div>
       {external ? <>
-        <span>Auth · {http(h.AuthCode)}　REST 根路径 · {http(h.RestCode)}</span>
+        <span>Auth · {http(h.AuthCode)}　REST · {restConfigured ? http(h.RestCode) : '未配置'}</span>
         <small>仅表示该路径的响应。访问受限不能证明业务 API 或数据库故障。数据库连接、查询和容量未知。</small>
       </> : cloud ? <>
         <span>REST API · {signal(h.API)}　数据库服务 · {signal(h.Database)}</span>
@@ -122,6 +123,7 @@ function RenewAccess({ app, space, generation, request, reload }) {
 export function Hosted({ catalog, data, request, reload, go, attach, project, demo = false }) {
   const [step, show] = useState(0)
   const [provider, pick] = useState('vercel')
+  const [table, setTable] = useState('')
   const [scope, setScope] = useState('')
   const [token, setToken] = useState('')
   const [projectID, select] = useState('')
@@ -137,13 +139,13 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   const editable = data.Role !== 'viewer'
   const apps = (catalog.hosted || []).filter(a => !project || a.Project === project.id)
   function reset(next) {
-    setToken(''); setScope(''); list([]); choose(null); view(null); warn(''); show(next)
+    setToken(''); setScope(''); setTable(''); list([]); choose(null); view(null); warn(''); show(next)
   }
   async function act(op, app) {
     lock(true); warn('')
     try {
       const args = app ? { name: app.Project, target: app.ID } : {
-        access: { Provider: provider === 'railway_project' ? 'railway' : provider, Scope: provider === 'railway_project' ? 'project:' + scope.trim() : provider === 'supabase_public' ? scope.trim().replace(/^https:\/\/([a-z]{20})\.supabase\.co\/?$/, '$1') : scope.trim(), Token: token.trim() },
+        access: { Provider: provider === 'railway_project' ? 'railway' : provider, Scope: provider === 'railway_project' ? 'project:' + scope.trim() : provider === 'supabase_public' ? scope.trim().replace(/^https:\/\/([a-z]{20})\.supabase\.co\/?$/, '$1') + (table.trim() ? '/' + table.trim() : '') : scope.trim(), Token: token.trim() },
         name: current?.id, target: selected?.ID, operation: selected?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
       }
       const { Hosted: result } = await request(op, { space: data.Space, ...args })
@@ -184,10 +186,11 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
           <small>交互演示 · 已准备示例授权，不输入密钥，不连接平台。</small>
         </> : <>
           <label>{label}<input autoComplete="off" maxLength={128} value={scope} onChange={e => setScope(e.target.value)} /></label>
+          {provider === 'supabase_public' && <label>公开表名（可选）<input autoComplete="off" maxLength={63} placeholder="public 架构下的表名" value={table} onChange={e => setTable(e.target.value)} /></label>}
           <label>{provider === 'supabase_public' ? 'Publishable Key' : 'API Token'}<input type="password" autoComplete="new-password" maxLength={2048} value={token} onChange={e => setToken(e.target.value)} /></label>
           <small>请使用最小权限令牌。普通令牌可能包含写权限。仅确认后加密保存，项目和域名对空间成员可见。</small>
         </>}</>}
-        <div className="row"><button className="primary" disabled={!demo && provider !== 'database' && (!token.trim() || (!scope.trim() && !['vercel','railway','supabase'].includes(provider)))} onClick={() => act('hosted-list')}>{busy ? '验证中…' : provider === 'supabase_public' ? '选择项目' : '验证授权'}</button></div>
+        <div className="row"><button className="primary" disabled={!demo && provider !== 'database' && (!token.trim() || (provider === 'supabase_public' && (!/^https:\/\/[a-z]{20}\.supabase\.co\/?$/.test(scope.trim()) || (table.trim() && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(table.trim())))) || (!scope.trim() && !['vercel','railway','supabase'].includes(provider)))} onClick={() => act('hosted-list')}>{busy ? '验证中…' : provider === 'supabase_public' ? '选择项目' : '验证授权'}</button></div>
       </>}
       {step === 2 && <>
         <label>平台项目 / 服务<select value={selected.ID} onChange={e => choose(choices.find(x => x.ID === e.target.value))}>

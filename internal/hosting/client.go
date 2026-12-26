@@ -34,6 +34,7 @@ type api struct {
 
 // Project and account IDs are path segments, never URLs.
 var projectRef = regexp.MustCompile("^[a-z]{20}$")
+var publicTable = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 var id = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 var token = regexp.MustCompile("^[!-~]{8,}$")
 var Denied = errors.New("denied")
@@ -50,7 +51,9 @@ func (a Access) Valid() bool {
 		return id.MatchString(strings.TrimPrefix(a.Scope, "project:")) && len(a.Token) <= 2048 && token.MatchString(a.Token)
 	}
 	if a.Provider == "supabase_public" {
-		return projectRef.MatchString(a.Scope) && len(a.Token) <= 256 && strings.HasPrefix(a.Token, "sb_publishable_") && token.MatchString(a.Token)
+		ref, table, specified := strings.Cut(a.Scope, "/")
+		return projectRef.MatchString(ref) && (!specified || publicTable.MatchString(table)) &&
+			len(a.Token) <= 256 && strings.HasPrefix(a.Token, "sb_publishable_") && token.MatchString(a.Token)
 	}
 	if a.Provider == "database" {
 		return a.Scope == "" && a.Token == ""
@@ -180,7 +183,12 @@ func (p *api) List() ([]Choice, error) {
 		if !p.Valid() {
 			return nil, Denied
 		}
-		add(p.Scope, p.Scope+".supabase.co", "public", "公开 API")
+		ref, table, _ := strings.Cut(p.Scope, "/")
+		label := "仅 Auth"
+		if table != "" {
+			label = "Auth + REST · " + table
+		}
+		add(ref, ref+".supabase.co", "public", label)
 	case "database":
 		for key, r := range p.profiles {
 			add(key, r.Name, r.Engine, r.Engine)
@@ -303,11 +311,12 @@ func (p *api) Snapshot(c Choice) (Snapshot, error) {
 	}
 	switch p.Provider {
 	case "supabase_public":
-		if !p.Valid() || p.Scope != c.ID {
+		ref, table, _ := strings.Cut(p.Scope, "/")
+		if !p.Valid() || ref != c.ID || c.Env != "public" || c.Project != p.Scope {
 			return s, Denied
 		}
 		status := func(method, path string) int {
-			req, e := http.NewRequestWithContext(p.ctx, method, "https://"+p.Scope+".supabase.co"+path, nil)
+			req, e := http.NewRequestWithContext(p.ctx, method, "https://"+ref+".supabase.co"+path, nil)
 			if e != nil {
 				return 0
 			}
@@ -324,7 +333,23 @@ func (p *api) Snapshot(c Choice) (Snapshot, error) {
 		if h.AuthCode == http.StatusTooManyRequests {
 			return s, Limited
 		}
-		h.RestCode = status("HEAD", "/rest/v1/")
+		// The REST root serves a privileged OpenAPI document. Never probe it
+		// with a publishable key or guess a relation for older bindings.
+		if table == "" {
+			switch h.AuthCode {
+			case 0:
+				return s, Unavailable
+			case 401, 403:
+				return s, Denied
+			case 200:
+				s.State = "AUTH_ONLY"
+			default:
+				s.State = "DEGRADED"
+			}
+			s.Health = h
+			return s, nil
+		}
+		h.RestCode = status("HEAD", "/rest/v1/"+table+"?limit=0")
 		if h.RestCode == http.StatusTooManyRequests {
 			return s, Limited
 		}

@@ -58,8 +58,9 @@ function HostedDemo({ projects }) {
     const Snapshot = { ...Choices.find(c => c.Env === args.operation), State: provider === 'dns' ? 'DNS' : preview ? 'FAILED' : 'READY',
       Deployment: provider === 'dns' ? '' : 'demo-42', Created: new Date(Date.now() - 300000).toISOString(), Domains: [preview ? 'preview.pine.example' : 'pine.example'] }
     if (provider === 'supabase_public') {
-      Snapshot.Health = {AuthCode:200,RestCode:401}
-      Snapshot.State = 'RESTRICTED'
+      Snapshot.Label = 'Auth + REST · public_status'
+      Snapshot.Health = {AuthCode:200,RestCode:200}
+      Snapshot.State = 'HEALTHY'
     }
     if (provider === 'database' || provider === 'supabase') {
       Snapshot.Health = provider === 'supabase' ? { API:'ACTIVE_HEALTHY', Database:'UNHEALTHY' } : { Connection:'OK', Query:'OK', ConnectMS:23, QueryMS:4, Clients:6 }
