@@ -21,6 +21,7 @@ function readings(n, device) {
     case 'job':
       return [
         ['执行结果', v.Text || '待验证'],
+        ['最近成功', n.job?.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],
         ['最近心跳', n.job?.Beat ? when(n.job.Beat) : '未收到'],
         ['开始时间', n.job?.Run ? when(n.job.Run) : '未收到'],
         ['下一期限', n.job?.Due ? when(n.job.Due) : '—'],

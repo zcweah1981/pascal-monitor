@@ -31,10 +31,11 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
-	RXRate, TXRate                   *float64 `json:",omitempty"`
-	RestartDelta                     *uint64  `json:",omitempty"`
-	Signals                          *signals `json:",omitempty"`
-	Seconds                          int64    `json:",omitempty"`
+	Job                              *jobEvidence `json:",omitempty"`
+	RXRate, TXRate                   *float64     `json:",omitempty"`
+	RestartDelta                     *uint64      `json:",omitempty"`
+	Signals                          *signals     `json:",omitempty"`
+	Seconds                          int64        `json:",omitempty"`
 	At                               int64
 	State, Text                      string
 	CPU, Memory, Disk                *float64

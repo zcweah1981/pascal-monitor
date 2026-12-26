@@ -20,9 +20,13 @@ type jobReceipt struct {
 	Run   int64
 	evidenceFlags
 }
+type jobEvidence struct {
+	Run, LastSuccess int64
+	evidenceFlags
+}
 type jobState struct {
-	Source, Phase, Fault                                string
-	Created, Interval, Timeout, Run, Beat, Due, Updated int64
+	Source, Phase, Fault                                             string
+	Created, Interval, Timeout, Run, Beat, Due, Updated, LastSuccess int64
 	evidenceFlags
 }
 
@@ -63,6 +67,7 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 
 func (j jobState) point() point {
 	p := point{At: j.Updated, Seconds: j.Interval, State: "unknown", Text: "等待首次开始"}
+	p.Job = &jobEvidence{Run: j.Run, LastSuccess: j.LastSuccess, evidenceFlags: j.evidenceFlags}
 	if j.Phase == "running" {
 		p.Text = "执行中"
 	}
@@ -179,6 +184,8 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 			j.Fault = ""
 			if r.Event == "failure" {
 				j.Fault = "任务失败"
+			} else {
+				j.LastSuccess = now
 			}
 		}
 		if err = db.jobChange(tx, space, key, &j, now); err != nil {

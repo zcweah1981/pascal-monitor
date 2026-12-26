@@ -108,7 +108,10 @@ func TestReceipt(t *testing.T) {
 	send(200, "start", first)
 	send(200, "success", first)
 	send(200, "success", first)
-	state("success", 0)
+	if state("success", 0).Job.LastSuccess != now {
+		t.Fatal("missing successful receipt time")
+	}
+	successAt := now
 	now += 16
 	send(200, "heartbeat", 0)
 	if state("missed", 1).Job.Beat != now {
@@ -127,11 +130,15 @@ func TestReceipt(t *testing.T) {
 	state("timeout", 1)
 	send(409, "start", now+6)
 	send(409, "success", id)
+	if state("timeout", 1).Job.LastSuccess != successAt {
+		t.Fatal("late receipt changed last success")
+	}
 	id = now
 	send(200, "start", id)
 	failure := fmt.Sprintf(`{"event":"failure","run":%d,"model":"failed"}`, id)
 	post(200, failure)
 	post(200, failure)
+	failedAt := now
 	if state("failure", 1).Job.Model != "failed" {
 		t.Fatal("model")
 	}
@@ -142,6 +149,17 @@ func TestReceipt(t *testing.T) {
 	send(409, "success", id)
 	send(200, "success", now)
 	r := state("success", 0)
+	if r.Job.LastSuccess != now {
+		t.Fatal("recovery missing last success")
+	}
+	var payload []byte
+	var prior point
+	if err := db.QueryRow("SELECT payload FROM samples WHERE space=? AND resource=? AND at=?", "a", r.Key, failedAt).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(payload, &prior) != nil || prior.Job == nil || prior.Job.Model != "failed" || prior.Job.LastSuccess != successAt || prior.Job.Run != failedAt {
+		t.Fatal("lost prior task evidence")
+	}
 	db.deliver(t.Context())
 	log := manage("notifications").Notify.Log
 	if len(log) != 3 || len(received) != 3 {

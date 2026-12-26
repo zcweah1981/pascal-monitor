@@ -31,7 +31,7 @@ function app(host, id, service = 'web') {
 
 async function flow(browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })
-  ctx.setDefaultTimeout(process.env.PM_BRIEF_ONLY === '1' ? 45000 : 9000)
+  ctx.setDefaultTimeout(process.env.PM_LIVE === '1' ? 60000 : process.env.PM_BRIEF_ONLY === '1' ? 45000 : 9000)
   ctx.on('page', (p) => p.on('pageerror', (e) => errors.push(e.name)))
   const page = await ctx.newPage()
   const click = (s) => button(page, s).click()
@@ -51,6 +51,187 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
+  const siteFlow = process.env.PM_SITE_FLOW === '1'
+  if (process.env.PM_JOB_FLOW === '1' || siteFlow) {
+    const live = process.env.PM_LIVE === '1'
+    if (siteFlow) assert(live)
+    const received = []
+    async function deliver(prefix) {
+      if (live) {
+        for (let n=0;n<30;n++) {
+          const log = (await post('notifications')).Notify.Log
+          const row = log?.find(d=>d.Body.startsWith(prefix) && d.Accepted && d.Receipt)
+          if (row) { received.push(row.ID); return }
+          await page.waitForTimeout(1000)
+        }
+        throw new Error('missing receipt')
+      }
+      const response = await ctx.request.post(url+'/test/deliver')
+      assert.equal(response.status(),200)
+      const id = await response.json()
+      const log = (await post('notifications')).Notify.Log
+      const row = log.find(item=>item.ID===id)
+      assert(row?.Receipt && row.Accepted && row.Body.startsWith(prefix))
+      received.push(id)
+    }
+    async function enable() {
+      stage = 'notification'
+      await nav(page, '通知中心')
+      const channel = page.locator('.channelRow').filter({hasText:'Webhook'})
+      await button(channel, '试发').click()
+      await page.getByText(/已加入试发队列/).waitFor()
+      await deliver('Pascal Monitor')
+      await button(channel, '启用').click()
+      await button(channel, '停用').waitFor()
+    }
+    async function acknowledge() {
+      await nav(page, '今日简报')
+      await click('查看影响路径')
+      await page.locator('.impactPanel').waitFor()
+      await click('确认告警')
+      await button(page,'确认告警').waitFor({state:'hidden'})
+    }
+    if (siteFlow) {
+      stage = 'site setup'
+      const {Policy} = await post('policy')
+      await post('save-policy',{policy:{...Policy, Website:60, Failures:1, Recoveries:1}})
+      await page.reload()
+      await click('接入网址')
+      const box = page.locator('dialog')
+      await box.getByLabel('项目名称').fill('独立官网')
+      await button(box,'创建项目').click()
+      await box.getByLabel('公开网址').fill('https://www.biztint.com/ready')
+      await click('预览资源')
+      await click('取消预览')
+      await box.getByLabel('公开网址').waitFor()
+      assert.equal((await catalog()).resources.length,0)
+      await click('预览资源')
+      await click('确认入库')
+      await button(page,'拓扑图').waitFor()
+      await page.reload()
+      const read = async (predicate) => {
+        for (let i=0; i<55; i++) {
+          const c = (await post('catalog',{operation:'daily'})).Catalog
+          const site = c.resources.find(n=>n.kind==='site')
+          const incident = c.events?.find(e=>e.Key===site?.key && e.Rule==='check')
+          if (predicate(site?.latest,incident)) return {site,incident}
+          await page.waitForTimeout(2000)
+        }
+        throw new Error('site state timeout')
+      }
+      const rule = async text => {
+        await nav(page,'资源')
+        await click('www.biztint.com/ready')
+        await page.getByText('网站断言',{exact:false}).first().click()
+        await page.getByLabel('期望状态码').fill('200')
+        await page.getByLabel('响应包含').fill(text)
+        const saved = page.waitForResponse(r=>r.url().endsWith('/assertion'))
+        await click('保存断言')
+        assert.equal((await saved).status(),200)
+      }
+      stage = 'first HTTP success'
+      const {site} = await read(p=>p?.Code===200 && p.State==='ok')
+      await enable()
+      stage = 'HTTP 200 content mismatch'
+      await rule('pascal-missing-test-content')
+      const failed = await read((p,e)=>p?.State==='bad' && p.Code===200 && e?.Phase==='open')
+      await deliver('告警')
+      await acknowledge()
+      stage = 'content recovery'
+      await rule('ready')
+      const recovered = await read((p,e)=>p?.State==='ok' && e?.Phase==='resolved')
+      assert.equal(recovered.incident.ID,failed.incident.ID)
+      await deliver('恢复')
+      stage = 'HTTP replay'
+      await nav(page,'项目')
+      await click('打开项目 独立官网')
+      await click('回放')
+      await page.getByLabel('选择监控资源').selectOption(site.key)
+      await page.getByLabel('回放时间').fill(String(failed.incident.Opened))
+      await page.getByText(/当时响应 · HTTP 200/).waitFor()
+      await page.locator('.impactPanel').waitFor()
+    } else {
+      stage = 'job preview'
+      await nav(page, '安装与集成')
+      const entry = page.locator('.entry')
+      await button(entry, '创建项目').click()
+      const box = page.locator('dialog')
+      await box.getByLabel('项目名称').fill('周报')
+      await button(box, '创建项目').click()
+      await box.waitFor({state:'hidden'})
+      const form = entry.locator('details').filter({hasText:'任务与 AI 助手'})
+      await form.locator('summary').click()
+      const fill = async () => {
+        await form.getByLabel('任务名称').fill('生成周报')
+        await form.getByLabel('来源').selectOption('openclaw')
+        await click('预览任务')
+      }
+      await fill()
+      await button(form,'返回').click()
+      assert.equal((await catalog()).resources.length, 0)
+      await fill()
+      await click('确认接入任务')
+      await form.locator('code').waitFor()
+      const token = await form.locator('code').innerText()
+      await click('已保存令牌')
+      await enable()
+      stage = 'job incident'
+      const send = (event, run, extra={}) => post('receipt', {event, run, ...extra}, token)
+      const clock = async () => Date.parse((await ctx.request.get(url+'/ready')).headers().date)/1000
+      const first = await clock()
+      await send('start', first)
+      await send('success', first)
+      const success = (await catalog()).resources[0].job.LastSuccess
+      assert(success > 0)
+      await page.waitForTimeout(1100)
+      await send('heartbeat')
+      const failedRun = await clock()
+      await send('start', failedRun)
+      await send('failure', failedRun, {model:'failed'})
+      await send('failure', failedRun, {model:'failed'})
+      await deliver('告警')
+      await acknowledge()
+      const failed = await catalog()
+      assert.equal(failed.resources[0].job.LastSuccess, success)
+      assert.equal(failed.events[0].Phase, 'ack')
+      await page.waitForTimeout(1100)
+      const next = await clock()
+      await send('start', next)
+      const late = await ctx.request.post(url+'/api/pascal/v1/receipt',
+        {headers:{Authorization:'Bearer '+token},data:{event:'success',run:failedRun}})
+      assert.equal(late.status(),409)
+      assert.equal((await catalog()).events[0].Phase,'ack')
+      await send('success',next,{model:'ok',tool:'ok'})
+      await deliver('恢复')
+      if (!live) assert.equal((await ctx.request.post(url+'/test/deliver')).status(),204)
+      const restored = await catalog()
+      assert.equal(restored.events[0].ID,failed.events[0].ID)
+      assert.equal(restored.events[0].Phase,'resolved')
+      stage = 'job replay'
+      await nav(page,'项目')
+      await click('打开项目 周报')
+      await page.locator('summary').filter({hasText:'生成周报'}).click()
+      await page.getByText(/模型 成功 · 工具 成功 · 渠道 未上报/).waitFor()
+      await click('回放')
+      const slider = page.getByLabel('回放时间')
+      await slider.fill(String(failed.events[0].Opened))
+      await page.getByText(/模型 失败 · 工具 未上报 · 渠道 未上报/).waitFor()
+    }
+    assert.equal(new Set(received).size,3)
+    assert.equal((await post('notifications')).Notify.Log.length,3)
+    for (const theme of ['浅色','深色']) {
+      if (theme === '深色') await click('切换深色')
+      for (const [width,height] of [[1440,900],[1280,850],[390,844]]) {
+        await page.setViewportSize({width,height})
+        await layout(page)
+      }
+      await page.setViewportSize({width:1440,height:900})
+    }
+    assert.deepEqual(errors,[])
+    await ctx.close()
+    console.log('PASS',siteFlow?'site':'task','alert, ack, recovery and replay',received)
+    return
+  }
   if (process.env.PM_BRIEF_ONLY === '1') {
     stage = 'briefing setup'
     await post('project-create', {title:'周报',generation:(await catalog()).generation})

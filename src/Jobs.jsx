@@ -5,6 +5,14 @@ const phases = { waiting: '等待首次开始', running: '执行中', success: '
 const time = at => at ? new Date(at * 1000).toLocaleString() : '未收到'
 const flag = value => ({ ok: '成功', failed: '失败' }[value] || '未上报')
 
+export function JobEvidence({ job }) {
+  if (!job) return <small>此时没有任务分项记录</small>
+  return <>
+    <small>最近成功 {job.LastSuccess ? time(job.LastSuccess) : '暂无记录'}</small>
+    <small>{job.Run ? time(job.Run) + ' 开始的任务 · ' : ''}模型 {flag(job.Model)} · 工具 {flag(job.Tool)} · 渠道 {flag(job.Channel)}</small>
+  </>
+}
+
 export function JobStatus({ catalog, project }) {
   const jobs = catalog.resources.filter(r => r.job && r.projects.includes(project.title))
   if (!jobs.length) return null
@@ -17,7 +25,7 @@ export function JobStatus({ catalog, project }) {
         <span>本次开始 {time(j.Run)} · 状态更新 {time(j.Updated)}</span>
         <span>最近心跳 {time(j.Beat)} · 心跳不代表任务已完成</span>
         <span>{j.Due ? (j.Phase === 'running' ? '完成期限 ' : '下次开始期限 ') + time(j.Due) : '等待下一次执行'}</span>
-        <span>模型 {flag(j.Model)} · 工具 {flag(j.Tool)} · 渠道 {flag(j.Channel)}</span>
+        <JobEvidence job={j} />
         <small>开始间隔上限 {j.Interval} 秒 · 执行超时 {j.Timeout} 秒 · 在资源详情归档可停用凭据</small>
       </div>
     </details>)}

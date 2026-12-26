@@ -4,6 +4,7 @@ import { Table, Topology } from './Discovery.jsx'
 import { describe, kinds, routes } from './discovery.js'
 import { Trend, summary, when } from './Monitor.jsx'
 import { groups, Impact, Candidates } from './Center.jsx'
+import { JobEvidence } from '../Jobs'
 
 const tabs = ['概览', '拓扑图', '明细表', '性能', '回放']
 const rules = { offline: '设备离线', expiry: '注册到期', check: '监控检查' }
@@ -346,6 +347,8 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
             detail={list.some((n) => n.key === node.key) ? () => openView('明细表', node) : null}
           >
             <small>历史采样 · {when(active.latest?.At)}</small>
+            {active.kind === 'job' && <JobEvidence job={active.latest?.Job} />}
+            {active.kind === 'site' && active.latest?.Code > 0 && <small>当时响应 · HTTP {active.latest.Code}{active.latest.MS != null && ` · ${active.latest.MS} ms`}</small>}
             {active.latest?.Instance && <small>当时实例 · {active.latest.Instance.slice(0, 12)}</small>}
           </Topology>
         )

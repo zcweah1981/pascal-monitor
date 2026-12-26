@@ -1,11 +1,13 @@
 package intake
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -44,6 +46,42 @@ func TestRescanBrowser(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", db.Handler())
+	if os.Getenv("PM_JOB_FLOW") == "1" {
+		var space string
+		if e = db.QueryRow("SELECT id FROM spaces").Scan(&space); e != nil {
+			t.Fatal(e)
+		}
+		received := make(chan int64, 10)
+		receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var msg struct{ ID int64 }
+			if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.ID < 1 {
+				w.WriteHeader(400)
+				return
+			}
+			select {
+			case received <- msg.ID:
+				w.Header().Set("X-Pascal-Receipt", strconv.FormatInt(msg.ID, 10))
+				w.WriteHeader(204)
+			default:
+				t.Error("unexpected duplicate deliveries")
+				w.WriteHeader(503)
+			}
+		}))
+		defer receiver.Close()
+		original := http.DefaultTransport
+		http.DefaultTransport = receiver.Client().Transport
+		defer func() { http.DefaultTransport = original }()
+		db.channels = map[string]channels{space: {Webhook: receiver.URL}}
+		mux.HandleFunc("POST /test/deliver", func(w http.ResponseWriter, r *http.Request) {
+			db.deliver(r.Context())
+			select {
+			case id := <-received:
+				json.NewEncoder(w).Encode(id)
+			default:
+				w.WriteHeader(204)
+			}
+		})
+	}
 	if os.Getenv("PM_BRIEF_OVERFLOW") == "1" {
 		mux.HandleFunc("POST /test/overflow", func(w http.ResponseWriter, r *http.Request) {
 			if err := seedBriefOverflow(db); err != nil {
