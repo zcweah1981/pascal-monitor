@@ -56,6 +56,7 @@ function readings(n, device) {
       return [
         ['验证域名', n.name],
         ['证书剩余', unit(v.Days, ' 天')],
+        ['证书到期（UTC）', v.TLSExpires ? new Date(v.TLSExpires * 1000).toISOString().slice(0, 16).replace('T', ' ') : '未知'],
         ['握手与请求耗时', unit(v.MS, ' ms')],
       ]
     case 'domain':

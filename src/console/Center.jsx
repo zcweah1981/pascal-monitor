@@ -220,6 +220,11 @@ export function Policy({ request, data, Modal }) {
                   域名到期分档提醒
                 </label>
                 <small>首次告警后，域名按剩余 7 天、3 天、1 天和到期时提醒，替代固定间隔重复。已确认或注册日期未知时不提醒。静默期间跨过多档，结束后只提醒一次。</small>
+                <label className="row">
+                  <input type="checkbox" checked={!!p.TLSMilestones} onChange={(e) => update('TLSMilestones', e.target.checked)} />
+                  证书到期分档提醒
+                </label>
+                <small>修改阈值或开关后重新检查独立证书。进入提前提醒期即通知，剩余 7 天、3 天、1 天和到期时再提醒。已确认或读数失效时不提醒。已关联独立证书的网站单独判断访问状态。</small>
                 <div className="between">
                   <h3>维护窗口</h3>
                   <button

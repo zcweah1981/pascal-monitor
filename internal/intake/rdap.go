@@ -257,6 +257,41 @@ func (db *Store) registerDomains(ctx context.Context) {
 }
 
 // Crossing several thresholds during maintenance produces one current reminder.
+func expiryDue(expires, last, now int64) bool {
+	if last == 0 {
+		return true
+	}
+	for _, days := range []int64{7, 3, 1, 0} {
+		at := expires - days*86400
+		if last < at && at <= now {
+			return true
+		}
+	}
+	return false
+}
+
+func certificateReminder(tx *sql.Tx, space, key string, p policy, last, now int64) (string, error) {
+	var since int64
+	var name string
+	err := tx.QueryRow(`SELECT c.since,json_extract(CAST(n.node AS TEXT),'$.name') FROM checks c JOIN resources n ON n.space=c.space AND n.key=c.resource WHERE c.space=? AND c.resource=? AND c.kind='tls'`, space, key).Scan(&since, &name)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	v, err := lastPoint(tx, space, key, since)
+	if err != nil || v.TLSExpires <= 0 || v.At > now || now-v.At > 2*86400 || !expiryDue(v.TLSExpires, last, now) {
+		return "", err
+	}
+	pol, err := resolveResource(tx, space, key, p)
+	left := v.TLSExpires - now
+	if err != nil || left >= int64(pol.TLS)*86400 {
+		return "", err
+	}
+	return fmt.Sprintf("%s · 证书到期时间 %s UTC", name, time.Unix(v.TLSExpires, 0).UTC().Format("2006-01-02 15:04")), nil
+}
+
 func domainReminder(tx *sql.Tx, space, key string, p policy, last, now int64) (string, error) {
 	var r registration
 	var resource string
@@ -272,18 +307,8 @@ func domainReminder(tx *sql.Tx, space, key string, p policy, last, now int64) (s
 		return "", err
 	}
 	r.resolve(now, pol)
-	if p.DomainMilestones && last != 0 {
-		due := false
-		for _, days := range []int64{7, 3, 1, 0} {
-			at := r.Expires - days*86400
-			if last < at && at <= now {
-				due = true
-				break
-			}
-		}
-		if !due {
-			return "", nil
-		}
+	if p.DomainMilestones && !expiryDue(r.Expires, last, now) {
+		return "", nil
 	}
 	if r.State != "bad" {
 		return "", nil

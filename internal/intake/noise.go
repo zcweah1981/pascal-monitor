@@ -109,7 +109,7 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 	if e != nil {
 		return e
 	}
-	staged := rule == "expiry" && p.DomainMilestones
+	staged := rule == "expiry" && p.DomainMilestones || rule == "tls-expiry"
 	if count == 0 || mute > now || !staged && last != 0 && (p.Repeat == 0 || now-last < int64(p.Repeat)*60) {
 		return nil
 	}
@@ -118,6 +118,15 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 	}
 	if rule == "expiry" {
 		msg, e = domainReminder(tx, space, key, p, last, now)
+		if e != nil || msg == "" {
+			return e
+		}
+	}
+	if rule == "tls-expiry" {
+		if !p.TLSMilestones {
+			return nil
+		}
+		msg, e = certificateReminder(tx, space, key, p, last, now)
 		if e != nil || msg == "" {
 			return e
 		}

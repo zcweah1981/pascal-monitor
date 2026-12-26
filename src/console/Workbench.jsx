@@ -7,7 +7,7 @@ import { groups, Impact, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
 const tabs = ['概览', '拓扑图', '明细表', '性能', '回放']
-const rules = { offline: '设备离线', expiry: '注册到期', check: '监控检查' }
+const rules = { offline: '设备离线', expiry: '注册到期', 'tls-expiry': '证书到期', check: '监控检查' }
 function ResourcePicker({ nodes, value, choose }) {
   return (
     <select aria-label="选择监控资源" value={value} onChange={(e) => choose(e.target.value)}>

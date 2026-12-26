@@ -27,7 +27,7 @@ type policy struct {
 	Interval, Website, DNS, CPU, Memory, Disk, Latency, TLS, Domain int
 	Failures, Pressure, Recoveries, Repeat                          int
 	Start, End                                                      int64
-	Merge, DomainMilestones                                         bool
+	Merge, DomainMilestones, TLSMilestones                          bool
 	RawDays, HourDays, DayDays, EventDays, MaxRows                  int
 }
 
@@ -112,13 +112,22 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 				return conflict
 			}
 		}
+		previous, err := loadLevels(tx, o.Space)
+		if err != nil {
+			return err
+		}
 		domainChanged := p.Domain != in.Policy.Domain
+		if p.TLSMilestones && !in.Policy.TLSMilestones {
+			if _, e = tx.Exec("UPDATE incidents SET phase='disabled',ended=? WHERE space=? AND rule='tls-expiry' AND ended=0", now, o.Space); e != nil {
+				return e
+			}
+		}
 		p = *in.Policy
 		raw, _ := json.Marshal(p)
 		if _, e = tx.Exec("INSERT INTO policies VALUES(?,?) ON CONFLICT(space) DO UPDATE SET config=excluded.config", o.Space, raw); e != nil {
 			return e
 		}
-		if e = refreshChecks(tx, o.Space); e != nil {
+		if e = refreshPolicyChecks(tx, o.Space, &previous, now); e != nil {
 			return e
 		}
 		if _, e = tx.Exec("UPDATE spaces SET generation=generation+1 WHERE id=?", o.Space); e != nil {
@@ -134,6 +143,11 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 			details += " · 域名分档提醒开启"
 		} else {
 			details += " · 域名分档提醒关闭"
+		}
+		if p.TLSMilestones {
+			details += " · 证书分档提醒开启"
+		} else {
+			details += " · 证书分档提醒关闭"
 		}
 		if e = audit(tx, now, o.User, o.Space, op, details); e != nil {
 			return e

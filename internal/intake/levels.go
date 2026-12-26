@@ -152,6 +152,10 @@ func devicePolicy(tx *sql.Tx, space, host string) (policy, error) {
 }
 
 func refreshChecks(tx *sql.Tx, space string) error {
+	return refreshPolicyChecks(tx, space, nil, 0)
+}
+
+func refreshPolicyChecks(tx *sql.Tx, space string, previous *levels, now int64) error {
 	l, e := loadLevels(tx, space)
 	if e != nil {
 		return e
@@ -183,7 +187,17 @@ func refreshChecks(tx *sql.Tx, space string) error {
 		if r.kind == "job" || r.kind == "platform" {
 			continue
 		}
-		sec := l.resolve(r.key, r.names).seconds(r.kind)
+		current := l.resolve(r.key, r.names)
+		if previous != nil && r.kind == "tls" {
+			before := previous.resolve(r.key, r.names)
+			if before.TLS != current.TLS || before.TLSMilestones != current.TLSMilestones {
+				// Recheck only affected certificates. Ignore in-flight results for the old policy.
+				if _, e = tx.Exec("UPDATE checks SET since=? WHERE space=? AND resource=? AND kind='tls'", now+1, space, r.key); e != nil {
+					return e
+				}
+			}
+		}
+		sec := current.seconds(r.kind)
 		if sec != r.seconds {
 			if _, e = tx.Exec("UPDATE checks SET seconds=? WHERE space=? AND resource=? AND kind=?", sec, space, r.key, r.kind); e != nil {
 				return e
@@ -239,6 +253,10 @@ func (db *Store) saveScope(tx *sql.Tx, o *overview, in input, now int64) error {
 			return badBody
 		}
 	}
+	previous, e := loadLevels(tx, o.Space)
+	if e != nil {
+		return e
+	}
 	raw, _ := json.Marshal(in.Overrides)
 	if len(in.Overrides) == 0 {
 		_, e = tx.Exec("DELETE FROM scoped_policies WHERE space=? AND scope=? AND target=?", o.Space, in.Operation, target)
@@ -248,7 +266,7 @@ func (db *Store) saveScope(tx *sql.Tx, o *overview, in input, now int64) error {
 	if e != nil {
 		return e
 	}
-	if e = refreshChecks(tx, o.Space); e != nil {
+	if e = refreshPolicyChecks(tx, o.Space, &previous, now); e != nil {
 		return e
 	}
 	if e = db.evaluateDomains(tx, o.Space, p, now); e != nil {

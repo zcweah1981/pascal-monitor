@@ -19,7 +19,7 @@ func (db *Store) readBrief(tx *sql.Tx, o *overview, now int64) error {
  count(*) FILTER (WHERE opened>=?),
  count(*) FILTER (WHERE phase='resolved' AND ended>=?),
  count(*) FILTER (WHERE ended=0 AND opened<?),
- count(*) FILTER (WHERE ended=0 AND rule='expiry'),
+ count(*) FILTER (WHERE ended=0 AND rule IN ('expiry','tls-expiry')),
  count(*) FILTER (WHERE ended=0),
  count(DISTINCT coalesce(nullif(cluster,''),id)) FILTER (WHERE ended=0)
  FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?)

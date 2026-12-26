@@ -6,7 +6,7 @@ import { incidentScope } from './impact.js'
 /** @param {Incident} event @param {Resource | undefined} resource */
 function priority(event, resource) {
   if (event.Rule === 'check' && resource && ['site', 'job'].includes(resource.kind)) return 3
-  if (event.Rule === 'expiry') return 0
+  if (event.Rule === 'expiry' || event.Rule === 'tls-expiry') return 0
   if (event.Rule.startsWith('probe:')) return 1
   return 2
 }
@@ -35,7 +35,7 @@ export function briefing(catalog, now) {
       continue
     }
     if (event.Opened < since) ongoing++
-    if (event.Rule === 'expiry') expiry++
+    if (event.Rule === 'expiry' || event.Rule === 'tls-expiry') expiry++
     const scopeKey = (event.Rule === 'offline' ? 'offline:' : 'resource:') + event.Key
     let projects = scopes.get(scopeKey)
     if (!projects) {

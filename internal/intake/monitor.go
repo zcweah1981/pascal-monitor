@@ -43,7 +43,8 @@ type point struct {
 	Instance                         string `json:",omitempty"`
 	ServiceOnly                      bool   `json:",omitempty"`
 	MS, Days                         *int
-	Code                             int `json:",omitempty"`
+	TLSExpires                       int64 `json:",omitempty"`
+	Code                             int   `json:",omitempty"`
 }
 
 type incident struct {
@@ -183,7 +184,8 @@ func applyThresholds(p *point, pol policy) {
 
 func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error {
 	var since, seconds int64
-	if e := tx.QueryRow("SELECT since,seconds FROM checks WHERE space=? AND resource=?", space, key).Scan(&since, &seconds); e != nil {
+	var kind string
+	if e := tx.QueryRow("SELECT since,seconds,kind FROM checks WHERE space=? AND resource=?", space, key).Scan(&since, &seconds, &kind); e != nil {
 		return e
 	}
 	if p.At < since {
@@ -201,6 +203,17 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if e != nil {
 		return e
 	}
+	// When the certificate has its own monitored node, keep HTTP availability independent.
+	if kind == "http" && p.Days != nil && pol.TLSMilestones {
+		var separate bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM dependencies d JOIN checks c ON c.space=d.space AND c.resource=d.source
+   WHERE d.space=? AND d.target=? AND d.evidence='tls-site' AND c.kind='tls')`, space, key).Scan(&separate); err != nil {
+			return err
+		}
+		if separate {
+			pol.TLS = 0
+		}
+	}
 	applyThresholds(&p, pol)
 	p.Seconds = seconds
 	raw, e := json.Marshal(p)
@@ -216,6 +229,17 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	}
 	if e = rollup(tx, space, key, p); e != nil {
 		return e
+	}
+	if kind == "tls" && p.TLSExpires > 0 && pol.TLSMilestones {
+		// A verified NotAfter is direct evidence, independent of transient request failures.
+		expiring := p.TLSExpires-now < int64(pol.TLS)*86400
+		if err := db.incident(tx, space, key, "tls-expiry", expiring, p.Text, now); err != nil {
+			return err
+		}
+		if expiring {
+			return db.incident(tx, space, key, "check", false, "TLS 握手正常", now)
+		}
+
 	}
 	if p.State == "unknown" {
 		return nil

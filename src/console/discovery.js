@@ -235,7 +235,7 @@ export function rankCauses(event, catalog) {
   if (!target) return []
   const internal = ['host', 'container', 'database'].includes(target.kind)
   const paths =
-    event.Rule === 'offline' || event.Rule === 'expiry' ? new Map() : impactPaths(catalog.edges, event.Key)
+    event.Rule === 'offline' || event.Rule === 'expiry' || event.Rule === 'tls-expiry' ? new Map() : impactPaths(catalog.edges, event.Key)
   paths.set(target.key, [target.key])
   const active = new Map()
   for (const e of catalog.events || []) {

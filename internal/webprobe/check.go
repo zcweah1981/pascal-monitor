@@ -47,9 +47,10 @@ func (q Target) Valid() bool {
 
 // A reporter cannot supply a URL, an event text, a status verdict or a timestamp.
 type Result struct {
-	Outcome  string
-	Code     int
-	MS, Days *int
+	Outcome    string
+	Code       int
+	MS, Days   *int
+	TLSExpires int64 `json:"-"` // local TLS evidence only, never accepted from a reporter
 }
 
 func (r Result) Valid(q Target) bool {
@@ -198,6 +199,9 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
 		days := int(time.Until(resp.TLS.PeerCertificates[0].NotAfter).Hours() / 24)
 		p.Days = &days
+		if q.Kind == "tls" {
+			p.TLSExpires = resp.TLS.PeerCertificates[0].NotAfter.Unix()
+		}
 	}
 	if q.Kind == "http" && a != (Assertion{}) {
 		p.Outcome = "matched"
