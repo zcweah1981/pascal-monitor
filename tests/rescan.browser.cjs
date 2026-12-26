@@ -254,7 +254,7 @@ async function flow(browser) {
       const read = async (predicate) => {
         for (let i=0; i<55; i++) {
           const c = (await post('catalog',{operation:'daily'})).Catalog
-          const site = c.resources.find(n=>n.kind==='site')
+          const site = c.resources.find(n=>n.kind==='site' && n.name==='www.biztint.com/ready')
           const incident = c.events?.find(e=>e.Key===site?.key && e.Rule==='check')
           if (predicate(site?.latest,incident)) return {site,incident}
           await page.waitForTimeout(2000)
@@ -263,7 +263,8 @@ async function flow(browser) {
       }
       const rule = async text => {
         await nav(page,'资源')
-        await click('www.biztint.com/ready')
+        await page.locator('tr').filter({has:page.getByText('网站',{exact:true})})
+          .getByRole('button',{name:'www.biztint.com/ready',exact:true}).click()
         await page.getByText('网站断言',{exact:false}).first().click()
         await page.getByLabel('期望状态码').fill('200')
         await page.getByLabel('响应包含').fill(text)
