@@ -67,4 +67,6 @@ go test ./... -count=1 -timeout=12m
 go test ./internal/intake -run 'Test(Postgres|DailyBackup|Lifecycle|Dormant|Concurrent)' -count=1
 ```
 
+在该临时实例上运行 `go test ./internal/intake -run '^TestPostgresPortableBackup$' -count=1`，分别将 SQLite 和 PostgreSQL 的快照恢复到全新 PostgreSQL 库。使用恢复后的所有者重新登录，写入任务失败、重复回执、确认和成功，再备份至全新 SQLite 目录复查。两份恢复结果须保留同一条已恢复事件、确认记录、两条读数及两条尚未尝试的通知，原库与旁路副本未发生这些写入。测试不启动通知或维护执行器。
+
 可选的 `PASCAL_FLEET_SCALE=1` 与 `PASCAL_BROWSER=1` 运行规模和浏览器用例，前提见[复扫验证](rescan.md)。数据库用例也覆盖迁移冲突回滚、并发登录和授权、重连时库标识变化、不同空间同名资源、归档后历史、跨库备份回读及错误的通知密钥。

@@ -127,6 +127,64 @@ async function flow(browser) {
     await button(tab,'登录').waitFor()
     assert.equal(new URL(tab.url()).hash,'')
     await member.close()
+    if (process.env.PM_LOCAL_CLOCK === '1') {
+      stage = 'project filters and pagination'
+      await page.setViewportSize({width:1440,height:900})
+      const current = await catalog()
+      const preview = await post('web-preview',{name:current.projects[0].id,
+        generation:current.generation,target:'https://service.example/ready'})
+      await post('web-confirm',{previewId:preview.Plan.id})
+      for (let i = 1; i <= 11; i++) {
+        await post('project-create',{title:'Case '+i,generation:(await catalog()).generation})
+      }
+      await nav(page,'项目')
+      await click('全部项目')
+      const query = page.getByLabel('搜索',{exact:true})
+      await page.getByLabel('筛选入口类型').selectOption({label:'含网站入口'})
+      await page.getByText('1 条记录',{exact:true}).waitFor()
+      await button(page.locator('.records'),'周报').waitFor()
+      await query.fill('Case')
+      await page.getByLabel('筛选入口类型').selectOption({label:'无网站入口'})
+      await click('按项目名称排序')
+      const rows = page.locator('.records tbody tr')
+      assert.equal(await rows.count(),10)
+      await button(rows.first(),'Case 1').waitFor()
+      await click('下一页')
+      await button(rows.first(),'Case 11').waitFor()
+      assert.equal(await rows.count(),1)
+      await click('按项目名称排序')
+      assert.equal(await rows.count(),10)
+      await button(rows.first(),'Case 11').waitFor()
+      await query.fill('no-project-found')
+      await page.getByText('没有匹配的记录').waitFor()
+      await query.fill('')
+      await page.getByText('12 条记录').waitFor()
+      await layout(page)
+      stage = 'catalog loading and retry'
+      const endpoint = url + '/api/console/v1/catalog'
+      let release
+      const pending = new Promise(resolve => { release = resolve })
+      await page.route(endpoint, async route => {
+        await pending
+        await route.fulfill({status:503, body:''})
+      }, {times:1})
+      await page.goto(link)
+      await page.getByText('正在读取项目…').waitFor()
+      await layout(page)
+      release()
+      await page.getByText('读取项目失败，请刷新后重试。').waitFor()
+      await page.reload()
+      await page.locator('.impactPanel').waitFor()
+      stage = 'server session expiry'
+      assert.equal((await ctx.request.post(url+'/test/advance-session')).status(),204)
+      assert.equal((await ctx.request.post(endpoint,{headers:{'X-Pascal':'console'},data:{space}})).status(),401)
+      await page.reload()
+      await button(page,'登录').waitFor()
+      assert.equal(new URL(page.url()).hash,'')
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('pm-space')),null)
+      assert.equal(await page.locator('.impactPanel').count(),0)
+      console.log('PASS pending catalog, 503 recovery, expired session and cleared navigation')
+    }
     assert.deepEqual(errors,[])
     console.log('PASS role downgrade, removal, logout, mute, login, task failure, event link, refresh, themes, delivery filter, back, ack, recovery')
     return

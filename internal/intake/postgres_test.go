@@ -261,7 +261,8 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	session, e := db.authenticate("login", "", input{Name: "admin", Code: code, Password: secret()})
+	password := secret()
+	session, e := db.authenticate("login", "", input{Name: "admin", Code: code, Password: password})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -411,6 +412,11 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 	scanCount(t, copyDB, 2, "SELECT count(*) FROM pg_class WHERE oid IN ('samples'::regclass,'aggregates'::regclass) AND reltuples>0")
 	verify(copyDB)
 	assertPortableTables(t, local, copyDB)
+	verifyRecoveredWrites(t, copyDB, ov.Space, password, job.Code)
+	for _, unchanged := range []*Store{db, local} {
+		scanCount(t, unchanged, 1, "SELECT count(*) FROM incidents")
+		scanCount(t, unchanged, 0, "SELECT count(*) FROM deliveries")
+	}
 	if e = RestorePostgres(backup, filepath.Join(t.TempDir(), "unsafe"), copyPath); e == nil {
 		t.Fatal("overwrote existing schema")
 	}
@@ -424,6 +430,72 @@ func portableBackup(t *testing.T, fromPostgres bool) {
 			t.Fatal("reopen", e)
 		}
 		second.Close()
+	}
+}
+
+// Exercise the restored database without starting workers or delivering notifications.
+func verifyRecoveredWrites(t *testing.T, db *Store, space, password, token string) {
+	t.Helper()
+	session, err := db.authenticate("login", "", input{Name: "admin", Password: password})
+	if err != nil {
+		t.Fatal("fresh login after restore", err)
+	}
+	if _, err = db.manage("channel", session, input{Space: space, Target: "webhook", Name: "on"}); err != nil {
+		t.Fatal(err)
+	}
+	at := db.now().Unix() + 1
+	db.now = func() time.Time { return time.Unix(at, 0) }
+	send := func(event string) {
+		t.Helper()
+		data, err := json.Marshal(jobReceipt{Event: event, Run: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.receipt(token, strings.NewReader(string(data))); err != nil {
+			t.Fatal(event, err)
+		}
+	}
+	send("start")
+	send("failure")
+	send("failure")
+	daily := input{Space: space, Operation: "daily"}
+	v, err := db.manage("catalog", session, daily)
+	if err != nil || v.Catalog.Brief.Active != 1 || len(v.Catalog.Events) != 1 {
+		t.Fatal("incident after restore", err)
+	}
+	id := v.Catalog.Events[0].ID
+	if _, err = db.manage("ack", session, input{Space: space, Target: id}); err != nil {
+		t.Fatal(err)
+	}
+	at++
+	send("start")
+	send("success")
+	backup := filepath.Join(t.TempDir(), "after-writes")
+	if err = db.Backup(t.Context(), backup); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "second-restore")
+	if err = Restore(backup, target); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	for _, store := range []*Store{db, again} {
+		store.now = db.now
+		snapshot, err := store.manage("catalog", session, daily)
+		if err != nil || snapshot.Catalog.Brief.Active != 0 || snapshot.Catalog.Brief.Recovered != 1 || len(snapshot.Catalog.Events) != 1 {
+			t.Fatal("daily after recovery", err)
+		}
+		event := snapshot.Catalog.Events[0]
+		if event.ID != id || event.Phase != "resolved" || event.Actor != "admin" || event.Ended != at {
+			t.Fatal("lost incident history")
+		}
+		scanCount(t, store, 1, "SELECT count(*) FROM incident_actions WHERE incident=?", id)
+		scanCount(t, store, 2, "SELECT count(*) FROM deliveries WHERE cluster=? AND status='pending' AND attempts=0", id)
+		scanCount(t, store, 2, "SELECT count(*) FROM samples WHERE resource=? AND at>=?", event.Key, at-1)
 	}
 }
 

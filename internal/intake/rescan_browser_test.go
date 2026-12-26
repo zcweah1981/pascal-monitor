@@ -1,12 +1,15 @@
 package intake
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // This opt-in test boots only the embedded console and an empty loopback
@@ -31,10 +34,25 @@ func TestRescanBrowser(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	srv := httptest.NewTLSServer(db.Handler())
+	// This clock belongs only to the disposable browser fixture.
+	var expired atomic.Bool
+	db.now = func() time.Time {
+		if expired.Load() {
+			return time.Now().Add(sessionLife)
+		}
+		return time.Now()
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", db.Handler())
+	mux.HandleFunc("POST /test/advance-session", func(w http.ResponseWriter, r *http.Request) {
+		expired.Store(true)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
 	cmd := exec.CommandContext(t.Context(), "node", filepath.Join("tests", "rescan.browser.cjs"))
 	cmd.Dir = filepath.Join("..", "..")
+	cmd.Env = append(os.Environ(), "PM_LOCAL_CLOCK=1")
 	cmd.Stdin = strings.NewReader(srv.URL + "\n" + code + "\n")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if e = cmd.Run(); e != nil {

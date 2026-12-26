@@ -105,4 +105,4 @@ catalog 的 operation=incident 可带 target 指定事件 ID。若该事件已�
 
 项目、资源、事件可由控制台地址片段恢复定位。只在已登录且当前工作空间一致时恢复，空间不符或不支持的页面回到简报，不由链接切换身份或空间。过期事件不自动替换成其他事件。链接不保存授权码和渠道配置。
 
-按 README 的浏览器回归方式运行 TestRescanBrowser。另设 PM_BRIEF_ONLY=1 可单独运行任务故障、简报定位、刷新、投递筛选、返回、确认和恢复。TestReceipt 在临时 HTTPS 接收端逐条匹配试发、告警和恢复的 ID 与回执，再检查 503 重试上限。
+按[正式控制台回归](rescan.md)配置 Chrome、Playwright 和 PASCAL_BROWSER=1。另设 PM_BRIEF_ONLY=1 后执行 `go test ./internal/intake -run '^TestRescanBrowser$' -count=1`，验证任务故障、简报定位、刷新、投递筛选、静默、确认、恢复和角色变化。Go 测试启动的回环实例还会验证项目筛选、排序、分页、空结果、加载和 503 后刷新。最后将测试时钟推进一个会话周期，确认原会话返回 401、登录页清除对象链接和工作空间选择。时钟控制只存在于测试程序，不修改主机时间。TestReceipt 在临时 HTTPS 接收端逐条匹配试发、告警和恢复的 ID 与回执，再检查 503 重试上限。
