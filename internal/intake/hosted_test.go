@@ -99,7 +99,17 @@ func TestHostedLifecycle(t *testing.T) {
 		code  int
 		issue string
 	}{{429, "limited"}, {200, ""}, {401, "denied"}} {
-		now += 301
+		if s.code == 200 {
+			calls := upstream.calls
+			now += 899
+			db.pollHosted(context.Background())
+			if upstream.calls != calls {
+				t.Fatal("retried during rate limit cooldown")
+			}
+			now++
+		} else {
+			now += 301
+		}
 		upstream.status = s.code
 		db.pollHosted(context.Background())
 		a := manage("catalog", in).Catalog.Hosted[0]

@@ -176,7 +176,7 @@ func (db *Store) pollHosted(ctx context.Context) {
 		var space, id string
 		var raw, sealed []byte
 		now := db.now().Unix()
-		e := db.QueryRow("SELECT space,id,sealed,snapshot FROM hosted_apps WHERE attempted<=? AND issue NOT IN ('denied','missing') ORDER BY attempted,id LIMIT 1", now-300).Scan(&space, &id, &sealed, &raw)
+		e := db.QueryRow("SELECT space,id,sealed,snapshot FROM hosted_apps WHERE attempted<=? AND (issue<>'limited' OR attempted<=?) AND issue NOT IN ('denied','missing') ORDER BY attempted,id LIMIT 1", now-300, now-900).Scan(&space, &id, &sealed, &raw)
 		if e != nil {
 			return
 		}

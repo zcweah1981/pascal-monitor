@@ -174,7 +174,8 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <summary>{platforms[app.Provider][0]} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期' : state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
         <div className="hostedBody">
           <small>{owner?.title} · 最近成功同步 {date(app.Checked*1000)}</small>
-          {app.Issue && <span className="warn">{issues[app.Issue]}，仅保留上次证据。公网检查独立运行。</span>}
+          {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
+            {app.Issue === 'limited' && app.Attempted > 0 && <small>最近尝试 {date(app.Attempted*1000)} · 最早重试 {date((app.Attempted+900)*1000)}</small>}</span>}
           <Evidence snap={app.Snapshot} project={owner} resources={catalog.resources} go={go} attach={attach} issue={app.Issue}/>
           {!project && editable && app.ID && (removing === app.ID ? <>
             <small>{app.Provider === 'database' ? '停止该项目的直连检查。服务端账号配置保留。' : '停止同步并删除此关联的令牌。公网检查保留，平台原令牌需在供应商处撤销。'}</small>

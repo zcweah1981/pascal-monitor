@@ -264,7 +264,14 @@ func (p *api) Snapshot(c Choice) (Snapshot, error) {
 			resp.Body.Close()
 			return resp.StatusCode
 		}
-		h := &Health{AuthCode: status("GET", "/auth/v1/health"), RestCode: status("HEAD", "/rest/v1/")}
+		h := &Health{AuthCode: status("GET", "/auth/v1/health")}
+		if h.AuthCode == http.StatusTooManyRequests {
+			return s, Limited
+		}
+		h.RestCode = status("HEAD", "/rest/v1/")
+		if h.RestCode == http.StatusTooManyRequests {
+			return s, Limited
+		}
 		s.Health = h
 		s.State = "HEALTHY"
 		if h.AuthCode != 200 || h.RestCode != 200 {

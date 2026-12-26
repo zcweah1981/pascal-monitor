@@ -58,6 +58,8 @@ Snapshot.Health 记录对应来源的状态、耗时和汇总数值。约 5 分�
 
 A05 部分通过。自建实例在独立临时网络内验证，未验证生产 CA 与 Supabase 数据库网络，也未在用户项目上撤销真实平台密钥。
 
+Supabase 公开探测遇到 HTTP 429 时按[平台限流](hosting.md)处理，Auth 已限流时跳过本轮 REST 请求。不会用限流响应认定数据库故障，也不会用不完整结果覆盖上次成功记录。
+
 ### MySQL 登录诊断
 
 托管接口沿用 v1。按 [MySQL 错误编号](https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html)区分管理员锁定（3118，LOCKED）、临时锁定（3955，TEMP_LOCKED）、密码过期（1862，PASSWORD_EXPIRED）和授权被拒（1044、1045，DENIED）。其他连接失败保留 FAILED，不按错误正文猜测原因。旧控制台对新增状态显示未知，整体仍为 DEGRADED，升级时同步替换控制台。

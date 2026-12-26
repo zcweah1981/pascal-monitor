@@ -81,6 +81,27 @@ func TestPublicHealth(t *testing.T) {
 		t.Fatal("arbitrary host")
 	}
 }
+func TestPublicHealthLimited(t *testing.T) {
+	for _, limitedAt := range []int{1, 2} {
+		calls := 0
+		client := Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			code := 200
+			if calls == limitedAt {
+				code = 429
+			}
+			return &http.Response{StatusCode: code, Body: http.NoBody}, nil
+		})}
+		p := client.Open(context.Background(), Access{"supabase_public", "abcdefghijklmnopqrst", "sb_publishable_fixture"})
+		rows, err := p.List()
+		if err != nil || len(rows) != 1 {
+			t.Fatal("list")
+		}
+		if s, err := p.Snapshot(rows[0]); err != Limited || calls != limitedAt || s.Health != nil {
+			t.Errorf("limited at %d: calls %d, err %v", limitedAt, calls, err)
+		}
+	}
+}
 func TestDatabaseScope(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "databases.json")
