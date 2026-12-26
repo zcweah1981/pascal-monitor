@@ -6,6 +6,7 @@ export function useTable(rows, columns, values, filterKey) {
   const [cursor, move] = useState({ page: 0 })
   const pages = Math.ceil(rows.length / 10)
   const page = cursor.key === filterKey ? Math.max(0, Math.min(cursor.page, pages - 1)) : 0
+  if (cursor.page !== page) move({ key: filterKey, page })
   const sorted =
     sort && sort.index < columns.length
       ? [...rows].sort((a, b) => {

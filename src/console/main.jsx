@@ -405,6 +405,7 @@ function Form({ item, data, close, run, busy, error, discover }) {
 
 function Records({ data, page, query, open, switchTo, mark, discover, go, rescan, busy }) {
   const [filter, set] = useState('')
+  const [secondary, setSecondary] = useState('')
   const [group, setGroup] = useState('')
   const [tag, setTag] = useState('')
   const [result, setResult] = useState('')
@@ -479,9 +480,10 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
       (!tag || x.Tags.includes(tag)) &&
       (!result || scanStatus(x) === result) &&
       (!filter || list.values(x)[1] === filter) &&
+      (!secondary || list.values(x)[2] === secondary) &&
       [...list.values(x), fleet ? scanStatus(x) : ''].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   )
-  const table = useTable(shown, list.columns, list.values, [filter, group, tag, result, query].join('|'))
+  const table = useTable(shown, list.columns, list.values, [filter, secondary, group, tag, result, query].join('|'))
   const selected = shown.filter((d) => checked.includes(d.Host))
   const online = selected.filter((d) => d.State === 'online' && d.Rescan !== 'pending')
   const ops = list.buttons && (edit || page === 'spaces' || page === 'devices')
@@ -515,6 +517,14 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
               <option key={x}>{x}</option>
             ))}
           </select>
+          {!fleet && (
+            <select aria-label={'筛选' + list.columns[2]} value={secondary} onChange={(e) => setSecondary(e.target.value)}>
+              <option value="">全部{list.columns[2]}</option>
+              {[...new Set(rows.map((x) => list.values(x)[2]).concat(secondary))].filter(Boolean).map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+          )}
           {fleet && (
             <>
               <select aria-label="筛选分组" value={group} onChange={(e) => setGroup(e.target.value)}>
@@ -608,7 +618,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
       ) : (
         <div className="empty">
           {!rows.length && page === 'devices' && <Network mark={mark} />}
-          <h3>{query || filter ? '没有匹配的记录' : page === 'devices' ? '还没有接入设备' : '暂无记录'}</h3>
+          <h3>{query || filter || secondary || group || tag || result ? '没有匹配的记录' : page === 'devices' ? '还没有接入设备' : '暂无记录'}</h3>
           {!rows.length && page === 'devices' && (
             <p>
               {edit
