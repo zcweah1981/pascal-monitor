@@ -20,4 +20,20 @@ bash install.sh
 
 进入 instance 目录执行 `docker compose -f compose.yaml ps`。使用默认端口时，`curl --cacert tls/server.crt https://127.0.0.1:19443/ready` 应返回 ready。用 `docker compose -f compose.yaml restart server` 重启，登录后核对原项目仍存在。
 
-停止并移除本实例的容器和网络前，清除外部 COMPOSE_PROJECT_NAME 覆盖并核对当前目录及项目名。执行 `docker compose -f compose.yaml down`。镜像名记录在 compose.yaml，仅在确认无其他引用时移除该标签。保留 state、tls 和 compose.yaml，勿删除数据目录。state 含数据库、密钥和本机备份，必须配套保护。此候选不提供自动升级或数据清除。
+## 保留数据卸载和原版本复装
+
+仅适用于本版脚本新建且保留 instance/install.info 的实例。先做好独立备份。卸载会中断本实例监控，已安装在外部的 Agent 仍会尝试重连，应另行安排。回到原安装包所在目录执行以下命令。
+
+```sh
+bash install.sh uninstall
+```
+
+脚本核对安装位置、程序摘要、原 Compose 配置、项目名、容器归属和镜像。仅停止并移除本实例的容器和网络，没有其他容器引用时移除本实例镜像标签。保留整个 instance 目录，包括数据库、密钥、证书、配置和本机备份。尚未使用的激活码仍受原有效期限制。
+
+需要重新运行时，在相同路径使用相同版本，保持原端口可用。执行以下命令。
+
+```sh
+bash install.sh resume
+```
+
+从本地包重新载入镜像，沿用原账号、设备和证书，不生成新激活码。检查 /ready 后用原账号登录并核对项目和首次新读数。若仍在运行、配置变化、状态文件缺失或证书已过期，先核对原因，勿删除目录强制重装。原有的无 install.info 实例仍需人工核对后用原 Compose 项目停止与启动。此功能不提供版本升级、跨机迁移或数据清除。
