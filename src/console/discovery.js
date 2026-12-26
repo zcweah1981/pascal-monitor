@@ -326,3 +326,21 @@ export function rankCauses(event, catalog) {
       b.score - a.score || (a.opened ?? Infinity) - (b.opened ?? Infinity) || a.node.key.localeCompare(b.node.key),
   )
 }
+
+export function incidentScope(event, catalog, nodes) {
+  const { resources } = catalog
+  const edges = catalog.edges || []
+  const incoming = impactPaths(edges.filter(e => !['route-domain', 'tls-domain', 'tls-site'].includes(e.evidence)), event.Key, true)
+  const target = nodes.get(event.Key)
+  const { context, affected } = websiteSignals(edges, event.Key)
+  const impacted =
+    target && (event.Rule === 'offline' || target.kind === 'host')
+      ? resources.filter(
+          (n) =>
+            n.host === target?.host &&
+            n.key !== event.Key &&
+            (event.Rule !== 'offline' || ['host', 'container', 'database'].includes(n.kind)),
+        )
+      : [...new Set([...affected, ...incoming.keys()])].map((k) => nodes.get(k)).filter(Boolean)
+  return { incoming, target, context, impacted }
+}

@@ -622,6 +622,8 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
   )
 }
 
+import { consoleLink } from './briefing.js'
+
 function App() {
   const [night, toggle] = useState(() => localStorage.getItem('pm-theme') === 'dark')
   const [data, set] = useState()
@@ -650,7 +652,12 @@ function App() {
     focusHost(host)
     refresh(data.Space)
   }
-  function go(p, focus = '') {
+  function go(p, focus = '', record = true) {
+    if (record) {
+      const hash = data?.Space && focus && ['projects', 'resources', 'events'].includes(p)
+        ? '#' + new URLSearchParams({ space: data.Space, page: p, id: focus }) : ''
+      if (location.hash !== hash) history.pushState(null, '', location.pathname + location.search + hash)
+    }
     profile.current?.hidePopover()
     setShortcuts([])
     unfold('')
@@ -664,15 +671,21 @@ function App() {
   function reset() {
     epoch.current++
     set(null)
-    go('daily')
+    history.replaceState(null, '', location.pathname)
+    go('daily', '', false)
     sessionStorage.removeItem('pm-space')
   }
-  async function refresh(space, quiet = false) {
+  async function refresh(space, quiet = false, restore = false) {
     const n = ++epoch.current
     try {
       const o = await request('overview', { space })
       if (n !== epoch.current) return
       if (o.Space) sessionStorage.setItem('pm-space', o.Space)
+      if (restore) {
+        const route = consoleLink(location.hash, o.Space)
+        go(route.page, route.focus, false)
+        if (!route.focus && location.hash) history.replaceState(null, '', location.pathname)
+      }
       set(o)
       warn('')
       if (o.Role === 'viewer') open((m) => m?.pairs || m?.code || m?.action === 'pair-hosts' || m?.action === 'profile-hosts' ? null : m)
@@ -681,6 +694,7 @@ function App() {
       if (n !== epoch.current) return
       if (e.status === 403 && space) {
         open(null)
+        go('daily')
         return refresh('')
       }
       if (e.status === 401) {
@@ -691,8 +705,17 @@ function App() {
     }
   }
   useEffect(() => {
-    refresh(sessionStorage.getItem('pm-space') || '')
+    refresh(sessionStorage.getItem('pm-space') || '', false, true)
   }, [])
+  useEffect(() => {
+    function restore() {
+      const route = consoleLink(location.hash, data?.Space)
+      go(route.page, route.focus, false)
+      if (!route.focus && location.hash) history.replaceState(null, '', location.pathname)
+    }
+    window.addEventListener('hashchange', restore)
+    return () => window.removeEventListener('hashchange', restore)
+  }, [data?.Space])
   useEffect(() => {
     const pairing = modal?.code && modal.host
     if (!data || (modal && !pairing && !modal.pairs) || busy) return

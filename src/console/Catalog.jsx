@@ -280,7 +280,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
   const archived = stage === 'archived' || stage === 'removed'
   const start =
     page === 'projects' ? projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
-  const [id, pick] = useState(start?.id || '')
+  const id = start?.id || ''
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
   const [key, select] = useState(focus?.key || '')
   const [view, switchView] = useState(start && focus ? '拓扑图' : page === 'projects' ? '概览' : '明细表')
@@ -307,12 +307,7 @@ function Library({ catalog, data, query, page, request, go, reload, reloadDevice
   const selected = model.nodes.find((n) => n.key === key)
   const node = selected || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
-    pick(p?.id || '')
-    switchView('概览')
-    filter('')
-    select('')
-    action('')
-    warn('')
+    go('projects', p?.id || '')
   }
   async function save() {
     lock(true)

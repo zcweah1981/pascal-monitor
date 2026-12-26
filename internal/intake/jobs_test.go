@@ -3,7 +3,9 @@ package intake
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +69,34 @@ func TestReceipt(t *testing.T) {
 		scanCount(t, db, open, "SELECT count(*) FROM incidents WHERE ended=0")
 		return r
 	}
+	received := make(chan int64, 8)
+	fail := make(chan struct{})
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var msg struct{ ID int64 }
+		if json.NewDecoder(req.Body).Decode(&msg) != nil || msg.ID <= 0 {
+			t.Error("invalid notification")
+			w.WriteHeader(400)
+			return
+		}
+		select {
+		case <-fail:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		default:
+			received <- msg.ID
+		}
+		w.Header().Set("X-Pascal-Receipt", strconv.FormatInt(msg.ID, 10))
+		w.WriteHeader(204)
+	}))
+	defer receiver.Close()
+	original := http.DefaultTransport
+	http.DefaultTransport = receiver.Client().Transport
+	defer func() { http.DefaultTransport = original }()
+	db.channels = map[string]channels{"a": {Webhook: receiver.URL}}
+	in = input{Space: "a", Target: "webhook", Name: "on"}
+	manage("channel")
+	manage("test-channel")
+	db.deliver(t.Context())
 	state("waiting", 0)
 	post(400, `{"event":"heartbeat","output":"private"}`)
 	post(400, `{"event":"heartbeat","model":"ok"}`)
@@ -80,6 +110,7 @@ func TestReceipt(t *testing.T) {
 	if state("missed", 1).Job.Beat != now {
 		t.Fatal("missing independent heartbeat")
 	}
+	db.deliver(t.Context())
 	id := now
 	send(200, "start", id)
 	now += 4
@@ -107,6 +138,38 @@ func TestReceipt(t *testing.T) {
 	send(409, "success", id)
 	send(200, "success", now)
 	r := state("success", 0)
+	db.deliver(t.Context())
+	log := manage("notifications").Notify.Log
+	if len(log) != 3 || len(received) != 3 {
+		t.Fatal("expected test, alert and recovery")
+	}
+	for i, prefix := range []string{"Pascal Monitor", "告警", "恢复"} {
+		entry := log[2-i]
+		if entry.ID != <-received || !entry.Receipt || !strings.HasPrefix(entry.Body, prefix) || entry.Accepted == 0 {
+			t.Fatal("unmatched receipt", prefix)
+		}
+	}
+	in = input{Space: "a", Operation: "incident", Target: manage("catalog").Catalog.Events[0].ID}
+	group := manage("notifications").Notify.Log
+	if len(group) != 2 || group[0].ID != log[0].ID || group[1].ID != log[1].ID {
+		t.Fatal("incident filter")
+	}
+	in.Space = "b"
+	if len(manage("notifications").Notify.Log) != 0 {
+		t.Fatal("cross workspace delivery")
+	}
+	in = input{Space: "a", Target: "webhook"}
+	close(fail)
+	manage("test-channel")
+	for i, delay := range []int64{0, 30, 60, 120} {
+		now += delay
+		db.deliver(t.Context())
+		entry := manage("notifications").Notify.Log[0]
+		if entry.Attempts != int64(min(i+1, 3)) || entry.Accepted != 0 || entry.Receipt ||
+			(i < 2 && (entry.Status != "pending" || entry.Due != now+30*entry.Attempts)) || (i >= 2 && entry.Status != "failed") {
+			t.Fatal("unexpected retry state", i)
+		}
+	}
 	if r.Job.Model != "" {
 		t.Fatal("evidence inherited")
 	}

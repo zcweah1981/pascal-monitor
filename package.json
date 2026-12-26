@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "inventory": "node scripts/release-inventory.mjs",
     "build:console": "node scripts/build-console.mjs",
     "build:agents": "node scripts/build-agents.mjs",
     "dev": "vite --host 127.0.0.1 --port 5206 --strictPort",

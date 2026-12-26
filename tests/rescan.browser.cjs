@@ -31,7 +31,7 @@ function app(host, id, service = 'web') {
 
 async function flow(browser) {
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })
-  ctx.setDefaultTimeout(9000)
+  ctx.setDefaultTimeout(process.env.PM_BRIEF_ONLY === '1' ? 45000 : 9000)
   ctx.on('page', (p) => p.on('pageerror', (e) => errors.push(e.name)))
   const page = await ctx.newPage()
   const click = (s) => button(page, s).click()
@@ -51,6 +51,52 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
+  if (process.env.PM_BRIEF_ONLY === '1') {
+    stage = 'briefing setup'
+    await post('project-create', {title:'周报',generation:(await catalog()).generation})
+    const c = await catalog()
+    const {Code} = await post('job-create', {title:'生成周报',name:c.projects[0].id,operation:'worker',
+      revision:3600,cursor:120,generation:c.generation})
+    const run = Date.parse((await ctx.request.get(url+'/ready')).headers().date)/1000 - 2
+    const send = (event, id) => post('receipt',{event,run:id},Code)
+    await send('start',run)
+    await send('failure',run)
+    await page.reload()
+    stage = 'event drilldown'
+    await click('查看影响路径')
+    await page.locator('.impactPanel').waitFor()
+    const link = page.url()
+    assert.equal(new URLSearchParams(new URL(link).hash.slice(1)).get('id'),(await catalog()).events[0].ID)
+    await page.reload()
+    await page.locator('.impactPanel').waitFor()
+    await click('切换深色')
+    for (const [width,height] of [[1440,900],[1280,850],[390,844]]) {
+      await page.setViewportSize({width,height})
+      await layout(page)
+    }
+    stage = 'incident delivery log'
+    await click('本组投递记录')
+    await page.getByRole('heading',{name:'本组投递记录'}).waitFor()
+    await layout(page)
+    await page.goBack()
+    await page.locator('.impactPanel').waitFor()
+    stage = 'ack and recovery'
+    await click('确认告警')
+    await button(page,'确认告警').waitFor({state:'hidden'})
+    assert.equal((await catalog()).events[0].Ended,0)
+    const retry = Math.max(run+1, Date.parse((await ctx.request.get(url+'/ready')).headers().date)/1000)
+    await send('start',retry)
+    await send('success',retry)
+    await page.reload()
+    await page.locator('.impactPanel').waitFor()
+    assert((await catalog()).events[0].Ended>0)
+    await nav(page,'今日简报')
+    await page.getByText(/近 24 小时新增 1 条 · 恢复 1 条/).waitFor()
+    await layout(page)
+    assert.deepEqual(errors,[])
+    console.log('PASS login, task failure, event link, refresh, themes, delivery filter, back, ack, recovery')
+    return
+  }
   stage = 'navigation'
   const main = page.locator('aside:visible nav')
   assert.equal(await main.getByRole('button').count(), 5)
@@ -338,6 +384,12 @@ async function flow(browser) {
   await click('打开项目 独立官网')
   await page.getByRole('heading', { name: '独立官网', exact: true }).waitFor()
   await layout(page)
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('page'), 'projects')
+  await page.reload()
+  await page.getByRole('heading', { name: '独立官网', exact: true }).waitFor()
+  await page.evaluate(() => { location.hash = 'space=other&page=events&id=x' })
+  await page.locator('.dailyMonitor').waitFor()
+  assert.equal(new URL(page.url()).hash, '')
   stage = 'website assertions'
   await nav(page, '资源')
   await click('www.biztint.com/ready')
@@ -348,8 +400,6 @@ async function flow(browser) {
   const saved = page.waitForResponse(r => r.url().endsWith('/assertion'))
   await click('保存断言')
   assert.equal((await saved).status(), 200)
-  await page.reload()
-  await page.locator('.dailyMonitor').waitFor()
   assert.deepEqual((await readWeb()).resources.find(n => n.kind === 'site').assertion, {Status:200, Contains:'ready'})
   assert.deepEqual(errors, [])
   console.log('PASS concurrency, rescans, history, conflicts, archive, reactivation, removal, capacity and desktop/mobile themes')

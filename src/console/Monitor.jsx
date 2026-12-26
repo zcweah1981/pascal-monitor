@@ -278,12 +278,14 @@ export function summary(nodes) {
 const tone = (text) =>
   text === '正常' ? 'good' : text === '异常' || text === '外部异常' ? 'red' : text === '有风险' ? 'warn' : 'unknown'
 
-export function Monitor({ catalog, data, query, request, page, go, Table, reload }) {
+import { briefing } from './briefing.js'
+
+export function Monitor({ initial, catalog, data, query, request, page, go, Table, reload }) {
   const { projects, resources } = catalog,
     events = catalog.events || []
   const index = new Map(resources.map((n) => [n.key, n]))
   const [focused, inspect] = useState('')
-  const [chosen, pick] = useState(''),
+  const chosen = initial,
     [error, warn] = useState(''),
     [busy, wait] = useState(false)
   const time = Date.now() / 1000
@@ -296,8 +298,7 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
     e.Ended ? when(e.Ended) : Math.max(0, Math.floor((time - e.Opened) / 60)) + ' 分钟',
   ]
   const list = events.filter((e) => search(values(e), query))
-  const active = events.filter((e) => !e.Ended)
-  const event = list.find((e) => e.ID === chosen) || list[0]
+  const event = chosen ? list.find((e) => e.ID === chosen) : list[0]
   const item = index.get(event?.Key)
   const edit = data.Role !== 'viewer'
   async function ack(op = 'ack', revision = 0) {
@@ -315,6 +316,7 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
   if (page === 'events')
     return (
       <div className="scanPage">
+        {chosen && !event && <p role="status">当前列表中找不到指定事件，请检查筛选条件或选择其他事件。</p>}
         {event && (
           <section className="briefing">
             <div>
@@ -331,6 +333,7 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
               {error && <span role="alert">{error}</span>}
             </div>
             <div className="row">
+              {edit && <button className="border" onClick={() => go('notifications', event.ID)}>本组投递记录</button>}
               {edit && !event.Ended && (
                 <button
                   className="border"
@@ -360,14 +363,15 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
           items={list}
           columns={['事件', '状态', '资源', '项目', '首次发生', '结束或持续时间']}
           values={values}
-          select={(e) => pick(e.ID)}
+          select={(e) => go('events', e.ID)}
         />
       </div>
     )
   const groups = projects
     .map((p) => ({ p, nodes: resources.filter((n) => n.projects.includes(p.title)) }))
     .filter(({ p, nodes }) => search([p.title, ...nodes.map((n) => n.name)], query))
-  const lead = active.find((e) => e.Phase === 'open') || active[0]
+  const { pending, opened, recovered, ongoing, expiry } = briefing(catalog, time)
+  const lead = pending[0]?.event
   const target = index.get(lead?.Key)
   const count = resources.filter((n) => n.latest?.At).length
   const external = probeOverview(catalog.probes)
@@ -382,16 +386,16 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
             {lead
               ? (target?.name || lead.Key) + ' · ' + lead.Message
               : !projects.length
-                ? '接入第一台服务器'
+                ? '接入网址或服务器'
                 : count
                   ? '当前没有活动告警'
                   : '等待首次采样'}
           </h2>
           <p>
             {lead
-              ? target?.projects.join('、') + ' · ' + when(lead.Opened)
+              ? '可能影响 ' + pending[0].projects.size + ' 个项目 · ' + when(lead.Opened)
               : !projects.length
-                ? '添加设备，确认发现的项目和监控资源。'
+                ? '输入公网网址，或安装 Agent 发现服务。'
                 : count +
                   ' 项资源有近期读数，' +
                   resources.filter((n) => n.checks.length && !n.latest?.At).length +
@@ -400,11 +404,15 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
         </div>
         <button
           className="primary"
-          onClick={() => (lead ? go('projects', lead.Key) : go(projects.length ? 'projects' : 'devices'))}
+          onClick={() => (lead ? go('events', lead.ID) : go(projects.length ? 'projects' : 'discovery'))}
         >
-          {lead ? '查看影响路径' : projects.length ? '全部项目' : '设备管理'} <ArrowRight />
+          {lead ? '查看影响路径' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
+      {projects.length > 0 && <small>
+        近 24 小时新增 {opened} 条 · 恢复 {recovered} 条 · 持续超 24 小时 {ongoing} 条 · 到期提醒 {expiry} 条
+        {events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
+      </small>}
       {external && (
         <button className="item between" onClick={() => go('probes')}>
           <span><b>外部探针</b><small>{external}</small></span>
@@ -433,23 +441,23 @@ export function Monitor({ catalog, data, query, request, page, go, Table, reload
         </section>
         <section>
           <div className="between">
-            <h2>待处理 · {active.length}</h2>
+            <h2>待处理 · {pending.length} 组</h2>
             <button onClick={() => go('events')}>
               全部事件 <ArrowRight />
             </button>
           </div>
-          {active.slice(0, 8).map((e) => (
-            <button key={e.ID} className="item between" onClick={() => go('resources', e.Key)}>
+          {pending.slice(0, 8).map(({ event: e, projects: affected, count }) => (
+            <button key={e.ID} className="item between" onClick={() => go('events', e.ID)}>
               <span>
                 <b>{e.Message}</b>
                 <small>
-                  {index.get(e.Key)?.name} · {when(e.Opened)}
+                  {index.get(e.Key)?.name} · {when(e.Opened)} · {affected.size} 个项目{count > 1 && ' · 合并 ' + count + ' 条'}
                 </small>
               </span>
               <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
             </button>
           ))}
-          {!active.length && <small>没有待处理事件</small>}
+          {!pending.length && <small>没有待处理事件</small>}
         </section>
       </div>
     </div>
@@ -485,14 +493,14 @@ function ProjectTrend({ nodes, space, request }) {
   )
 }
 
-export function Notifications({ data, request, Table, query, Modal }) {
+export function Notifications({ data, request, Table, query, Modal, initial, go }) {
   const [channel, open] = useState(''),
     [message, info] = useState('')
   const [view, set] = useState(null),
     [error, warn] = useState(''),
     [busy, wait] = useState(false)
   const load = () =>
-    request('notifications', { space: data.Space })
+    request('notifications', { space: data.Space, ...(initial ? { operation: 'incident', target: initial } : {}) })
       .then((r) => set(r.Notify))
       .catch((e) => warn(e.message))
   useEffect(() => {
@@ -571,14 +579,15 @@ export function Notifications({ data, request, Table, query, Modal }) {
           )
         })}
       <div className="between">
-        <h2>投递记录</h2>
+        <h2>{initial ? '本组投递记录' : '投递记录'}</h2>
+        {initial && <button onClick={() => go('notifications')}>全部投递记录</button>}
         <button className="border" disabled={busy} onClick={load}>刷新投递记录</button>
       </div>
       {view?.Log?.some((r) => r.Status === 'uncertain') && (
         <p role="status">部分消息的送达结果待核对。请先按消息编号和时间检查接收端，系统已停止自动重发。</p>
       )}
       <small>
-        显示最近 100 条。渠道接受不代表用户已读。Webhook 返回与消息编号一致的 X-Pascal-Receipt 时，显示接收端回执。
+        显示最近 100 条。明确失败最多尝试 3 次，重试间隔为 30 秒、60 秒。渠道接受不代表用户已读。Webhook 返回与消息编号一致的 X-Pascal-Receipt 时，显示接收端回执。
       </small>
       <Table
         items={(view?.Log || []).filter((r) => search(values(r), query))}

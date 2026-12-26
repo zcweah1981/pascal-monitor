@@ -115,14 +115,23 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 		}, o.Space); e != nil {
 			return e
 		}
-		return scanRows(tx, "SELECT id,created,attempts,channel,body,status,accepted,receipt,due FROM deliveries WHERE space=? ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
+		query := "SELECT id,created,attempts,channel,body,status,accepted,receipt,due FROM deliveries WHERE space=?"
+		args := []any{o.Space}
+		if in.Operation == "incident" {
+			if in.Target == "" {
+				return badBody
+			}
+			query += " AND cluster<>'' AND cluster=(SELECT cluster FROM incidents WHERE space=? AND id=?)"
+			args = append(args, o.Space, in.Target)
+		}
+		return scanRows(tx, query+" ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
 			var a delivery
 			if e := r.Scan(&a.ID, &a.Created, &a.Attempts, &a.Channel, &a.Body, &a.Status, &a.Accepted, &a.Receipt, &a.Due); e != nil {
 				return e
 			}
 			v.Log = append(v.Log, a)
 			return nil
-		}, o.Space)
+		}, args...)
 	}
 	cfg, _, e := db.destination(tx, o.Space, in.Target)
 	if e != nil {
