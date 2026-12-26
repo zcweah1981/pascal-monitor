@@ -4,7 +4,7 @@ import React, { useState } from 'react'
 import { Globe, HardDrives } from '@phosphor-icons/react'
 import { kinds } from './discovery.js'
 
-export function Entry({ catalog, data, request, go, Modal, add, reload, initial, schedule }) {
+export function Entry({ page, catalog, data, request, go, Modal, add, reload, initial, schedule }) {
   const [mode, show] = useState('')
   const [project, choose] = useState(initial || '')
   const [title, edit] = useState('')
@@ -14,6 +14,9 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
   const [error, warn] = useState('')
   const current = catalog.projects.find(p => p.id === project) || catalog.projects.find(p => p.title === project) || catalog.projects[0]
   const creating = mode === 'create' || mode === 'before-web'
+  const first = !catalog.resources.length
+  const devices = (data.Devices || []).filter(d => d.State !== 'revoked')
+  const ready = devices.find(d => d.State === 'online' && d.Revision && !d.AwaitingScan)
   const stale = plan && plan.generation !== catalog.generation
   function open(next) {
     warn('')
@@ -57,15 +60,25 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
         <h2>接入中心{current && <small> · {current.title}</small>}</h2>
         <button className="border" onClick={() => open('create')}>创建项目</button>
       </div>
+      {first && page === 'daily' && (
+        <section className="taskSummary">
+          <b>{ready ? '已收到发现结果，下一步确认资源' : devices.length ? '等待设备配对或上报' : current ? '选择第一项监控' : '先接入一个网站或一台服务器'}</b>
+          <span>{ready ? '请核对项目归属，排除不需要的资源。只有确认后才会开始监控。'
+            : '选择入口 → 预览并确认资源 → 查看首次检测 → 试发通知'}</span>
+          {devices.length > 0 && <button className="border" onClick={() => ready ? go('discovery', ready.Host) : go('devices')}>
+            {ready ? '核对 ' + ready.Host + ' 的发现结果' : '查看配对进度'}
+          </button>}
+        </section>
+      )}
       <div className="entryOptions">
         <section className="taskSummary">
           <b><HardDrives /> VPS 自动发现</b>
-          <span>安装轻量 Agent，发现容器和反向代理，确认归属后开始监控。</span>
+          <span>安装轻量 Agent。需要发现容器和代理时，选择自动检测并预检权限。</span>
           <button className="border" onClick={add}>安装 Agent</button>
         </section>
         <section className="taskSummary">
           <b><Globe /> 网址接入</b>
-          <span>无需 Agent。检查公网解析、网页响应和 HTTPS 证书。</span>
+          <span>无需安装软件。填写公网网址，检查域名解析、网页响应和 HTTPS 证书。</span>
           <button className="primary" onClick={() => open(current ? 'web' : 'before-web')}>接入网址</button>
         </section>
       </div>
@@ -91,8 +104,9 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
             <h2>{creating ? '创建项目' : plan ? '网址监控预览' : '接入网址'}</h2>
             {creating ? <>
               <label>项目名称<input autoFocus required maxLength={48} value={title} onChange={e => edit(e.target.value)} /></label>
-              <small>创建后可接入网址，也可在 VPS 初始化时选择此项目。</small>
+              <small>{mode === 'before-web' ? '下一步填写网址。取消预览会保留空项目，可稍后继续。' : '创建后可接入网址，也可在 VPS 初始化时选择此项目。'}</small>
             </> : plan ? <>
+              <small>项目 · {current?.title} · {plan.web.length} 项资源</small>
               <small>{url} · 预览有效至 {new Date(plan.expires * 1000).toLocaleTimeString()}</small>
               {plan.rows.map((r,i) => <div className="taskSummary" key={r.key}>
                 <b>{kinds[plan.web[i].kind]} · {plan.web[i].name}</b>
@@ -106,7 +120,7 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
                 {catalog.projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
               </select></label>
               <label>公开网址<input autoFocus required type="url" placeholder="https://example.com/health" value={url} onChange={e => change(e.target.value)} /></label>
-              <small>仅接入有权检测的公网地址。使用标准端口和公开路径，不含密钥或参数，不跟随跳转。</small>
+              <small>仅接入有权检测的公网地址。使用标准端口和公开路径，不含密钥或参数。请优先填写跳转后的网址。</small>
             </>}
             {error && <p role="alert" className="red">{error}</p>}
             <div className="row">

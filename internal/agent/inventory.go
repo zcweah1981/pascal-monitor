@@ -2,6 +2,7 @@ package agent
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
@@ -20,7 +22,17 @@ type Report struct {
 }
 
 func Inventory(host, scope string) (Report, error) {
-	return inventory(host, scope, containerList, proxyFile, os.Lstat)
+	r, err := inventory(host, scope, containerList, proxyFile, os.Lstat)
+	if err == nil && len(r.Snapshot.Routes) > 0 {
+		deadline := time.Now().Add(3 * time.Second)
+		resolveAliases(&r.Snapshot, func(path string) ([]byte, error) {
+			if time.Now().After(deadline) {
+				return nil, invalid
+			}
+			return dockerRead(context.Background(), "/run/docker.sock", path)
+		})
+	}
+	return r, err
 }
 
 type containerInfo struct {
@@ -112,6 +124,19 @@ func inventory(host, scope string, list, read reader, stat func(string) (os.File
 		}
 	}
 	s.Routes = unique
+	// Never export an external redirect domain or any part of its path.
+	for _, r := range unique {
+		for k, b := range r.Bindings {
+			if b.Redirect == "" {
+				continue
+			}
+			if !slices.ContainsFunc(unique, func(t discovery.Route) bool { return t.Proxy == r.Proxy && t.Domain == b.Redirect }) {
+				r.Bindings[k].Redirect = ""
+			} else {
+				s.Version = 3
+			}
+		}
+	}
 	slices.SortFunc(s.Routes, func(a, b discovery.Route) int { return cmp.Compare(a.Domain, b.Domain) })
 	slices.SortFunc(s.Services, func(a, b discovery.Service) int { return cmp.Compare(a.Name, b.Name) })
 	if len(s.Routes) > 1024 || s.Validate() != nil {
@@ -147,7 +172,7 @@ func detectProxy(kind string, containers []containerInfo, read reader, stat func
 		}
 		var found []discovery.Route
 		if kind == "caddy" {
-			found, err = caddySites(proxy, data)
+			found, err = parseCaddy(proxy, data, true)
 		} else {
 			found, err = nginxSites(proxy, data)
 		}

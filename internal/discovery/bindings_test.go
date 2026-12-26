@@ -56,3 +56,22 @@ func TestBindingValidation(t *testing.T) {
 		t.Fatal("unknown version")
 	}
 }
+
+func TestRedirectOwnership(t *testing.T) {
+	s := orion(t)
+	s.Version = 3
+	s.Routes = []Route{{Domain: "go.example", Proxy: "caddy-edge", Bindings: []Binding{{Unresolved: "redirect", Redirect: "pine.example"}}}, {Domain: "pine.example", Proxy: "caddy-edge", Bindings: []Binding{{Upstream: "pine-web"}}}}
+	v := find(t, preview(t, s), "site", "go.example")
+	if v.Recommended || !slices.Equal(v.Projects, []string{"pine"}) {
+		t.Fatal(v)
+	}
+	s.Version = 2
+	if s.valid() {
+		t.Fatal("v2 accepted a new field")
+	}
+	s.Version = 3
+	s.Routes[1].Proxy = "different"
+	if s.valid() {
+		t.Fatal("other proxy accepted")
+	}
+}

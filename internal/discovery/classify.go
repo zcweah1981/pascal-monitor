@@ -183,6 +183,30 @@ func Classify(s Snapshot) (Preview, error) {
 			p.Edges = append(p.Edges, Edge{dns.Key, tls.Key, "tls-domain"}, Edge{tls.Key, site.Key, "tls-site"})
 		}
 	}
+	// A direct same-proxy redirect suggests ownership, never a forwarding edge.
+	if s.Version == 3 {
+		bySite := map[string]Candidate{}
+		for _, n := range p.Candidates {
+			if n.Kind == "site" {
+				bySite[n.Name] = n
+			}
+		}
+		for _, r := range s.Routes {
+			if len(r.Bindings) != 1 || r.Bindings[0].Redirect == "" {
+				continue
+			}
+			target := bySite[r.Bindings[0].Redirect]
+			if len(target.Projects) != 1 || !target.Recommended {
+				continue
+			}
+			for i, n := range p.Candidates {
+				if n.Name == r.Domain && (n.Kind == "domain" || n.Kind == "site" || n.Kind == "certificate") {
+					p.Candidates[i].Projects = slices.Clone(target.Projects)
+					p.Candidates[i].Evidence = "redirect-to:" + target.Name
+				}
+			}
+		}
+	}
 	for _, c := range services {
 		targets := proxyTargets[c.Name]
 		slices.Sort(targets)

@@ -36,13 +36,14 @@ const sources = {
   'route-unresolved': '上游缺失或匹配不唯一',
   'conditional-only': '仅有条件分支',
   'route-unresolved:redirect': '重定向',
-  'route-unresolved:unix': '本机套接字',
+  'route-unresolved:unix': '本机套接字 · 请核对本机服务后指定归属',
   'route-unresolved:external': '外部上游',
 }
 
 export const origin = n => n.host || n.provider || (n.kind === 'job' ? '任务回执' : '公网直连')
 export const envName = env => ({ production: '生产', preview: '预览' }[env] || env)
 export function evidence(node) {
+  if (node.evidence?.startsWith('redirect-to:')) return '跳转到 ' + node.evidence.slice(12) + ' · 请确认项目归属'
   if (node.provider) return [node.provider, envName(node.environment), '已确认关联'].filter(Boolean).join(' · ')
   if (node.evidence === 'public-url') return '由工作空间成员确认的公网目标'
   const proof = node.evidence.replace(/^tls\+/, '')

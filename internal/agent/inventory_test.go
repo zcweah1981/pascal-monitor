@@ -110,3 +110,25 @@ func TestInventoryReadOnlyBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestRedirectScope(t *testing.T) {
+	list := func(string) ([]byte, error) {
+		return []byte("[{\"Id\":\"aaa\",\"Names\":[\"/edge\"],\"State\":\"running\",\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"/data/Caddyfile\",\"Destination\":\"/etc/caddy/Caddyfile\"}]}]"), nil
+	}
+	read := func(path string) ([]byte, error) {
+		if path != "/data/Caddyfile" {
+			return nil, os.ErrNotExist
+		}
+		return []byte("alias.example {\n redir https://shop.example/private?token=value\n}\nshop.example {\n reverse_proxy app:80\n}\nother.example {\n redir https://external.example/hidden\n}"), nil
+	}
+	report, err := inventory("lab", "caddy", list, read, func(string) (os.FileInfo, error) { return nil, os.ErrNotExist })
+	b, _ := json.Marshal(report.Snapshot)
+	if err != nil || report.Snapshot.Version != 3 || !strings.Contains(string(b), "\"redirect\":\"shop.example\"") {
+		t.Fatal(err, string(b))
+	}
+	for _, field := range []string{"external.example", "hidden", "private", "token"} {
+		if strings.Contains(string(b), field) {
+			t.Fatal("redirect details leaked")
+		}
+	}
+}

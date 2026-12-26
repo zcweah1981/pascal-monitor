@@ -176,7 +176,7 @@ async function flow(browser) {
     async function enable() {
       stage = 'notification'
       await nav(page, '通知中心')
-      const channel = page.locator('.channelRow').filter({hasText:'Webhook'})
+      const channel = page.locator('.channelRow').filter({hasText:process.env.PM_RELAY === '1' ? '异地接收端' : 'Webhook'})
       await button(channel, '试发').click()
       await page.getByText(/已加入试发队列/).waitFor()
       await deliver('Pascal Monitor')
@@ -195,6 +195,7 @@ async function flow(browser) {
       const {Policy} = await post('policy')
       await post('save-policy',{policy:{...Policy, Website:60, Failures:1, Recoveries:1}})
       await page.reload()
+      await page.getByText('先接入一个网站或一台服务器', {exact:true}).waitFor()
       await click('接入网址')
       const box = page.locator('dialog')
       await box.getByLabel('项目名称').fill('独立官网')

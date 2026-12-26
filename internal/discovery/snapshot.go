@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -44,6 +45,7 @@ type Route struct {
 }
 
 type Binding struct {
+	Redirect    string `json:"redirect,omitempty"`
 	Upstream    string `json:"upstream,omitempty"`
 	Conditional bool   `json:"conditional,omitempty"`
 	Unresolved  string `json:"unresolved,omitempty"`
@@ -84,7 +86,7 @@ func (s Snapshot) Validate() error {
 }
 
 func (s Snapshot) valid() bool {
-	if (s.Version != 1 && s.Version != 2) || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
+	if (s.Version != 1 && s.Version != 2 && s.Version != 3) || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
 		!moduleValid(s.Docker, len(s.Services)) || !moduleValid(s.Proxy, len(s.Routes)) {
 		return false
 	}
@@ -128,6 +130,9 @@ func (s Snapshot) valid() bool {
 		}
 		defaultSeen := false
 		for _, b := range r.Bindings {
+			if b.Redirect != "" && (s.Version != 3 || b.Conditional || b.Unresolved != "redirect" || b.Redirect == r.Domain || !slices.ContainsFunc(s.Routes, func(t Route) bool { return t.Domain == b.Redirect && t.Proxy == r.Proxy })) {
+				return false
+			}
 			if b.Unresolved != "" {
 				if b.Upstream != "" || (b.Unresolved != "external" && b.Unresolved != "unix" && b.Unresolved != "redirect") {
 					return false

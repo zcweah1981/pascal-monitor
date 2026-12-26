@@ -59,6 +59,12 @@ func (i *inbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "pull" {
+		if err := pull(os.Args[2]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	const path = "/inbox/receipt.sock"
 	if s, e := os.Lstat(path); e == nil && s.Mode()&os.ModeSocket != 0 {
 		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {

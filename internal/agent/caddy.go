@@ -44,6 +44,9 @@ func upstream(args []string, conditional bool) (discovery.Binding, error) {
 // match expressions, authentication records, environment variables or TLS data.
 // Only snippets containing non-routing settings may be referenced.
 func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
+	return parseCaddy(proxy, data, false)
+}
+func parseCaddy(proxy string, data []byte, redirects bool) ([]discovery.Route, error) {
 	routes := []discovery.Route{}
 	snippets := map[string]bool{}
 	var site discovery.Route
@@ -141,7 +144,15 @@ func caddySites(proxy string, data []byte) ([]discovery.Route, error) {
 				return nil, invalid
 			}
 			conditional := matched || strings.HasPrefix(args[0], "@") || (len(args) > 1 && strings.HasPrefix(args[0], "/"))
-			site.Bindings = append(site.Bindings, discovery.Binding{Conditional: conditional, Unresolved: "redirect"})
+			b := discovery.Binding{Conditional: conditional, Unresolved: "redirect"}
+			if redirects && !conditional && strings.HasPrefix(args[0], "https://") {
+				host, _, _ := strings.Cut(strings.TrimSuffix(strings.TrimPrefix(args[0], "https://"), "{uri}"), "/")
+				host = strings.ToLower(host)
+				if discovery.ValidDomain(host) && host != site.Domain {
+					b.Redirect = host
+				}
+			}
+			site.Bindings = append(site.Bindings, b)
 		case "route", "invoke", "php_fastcgi":
 			return nil, invalid
 		}

@@ -29,6 +29,7 @@ import (
 // Destinations are provisioned on the server per workspace. The browser
 // only receives channel names and delivery states, never endpoints or secrets.
 type channels struct {
+	RelayHash                                           string
 	WeCom, Feishu, Webhook, TelegramToken, TelegramChat string
 	SMTP, User, Password, From, To                      string
 }
@@ -49,6 +50,8 @@ type notificationView struct {
 
 func (c channels) has(channel string) bool {
 	switch channel {
+	case "relay":
+		return len(c.RelayHash) == 64
 	case "feishu":
 		return c.Feishu != ""
 	case "wecom":
@@ -77,7 +80,7 @@ func (db *Store) loadChannels(dir string) error {
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if d.Decode(&db.channels) != nil || d.Decode(new(any)) != io.EOF {
+	if d.Decode(&db.channels) != nil || d.Decode(new(any)) != io.EOF || !validRelays(db.channels) {
 		return invalid
 	}
 	return nil
@@ -88,12 +91,15 @@ func enqueue(tx *sql.Tx, space, body string, now int64, cluster string) error {
 }
 func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input, now int64) error {
 	if op == "save-destination" || op == "remove-destination" {
+		if in.Target == "relay" {
+			return invalid
+		}
 		return db.saveDestination(tx, o, op, in, now)
 	}
 	if op == "notifications" {
 		v := new(notificationView)
 		o.Notify = v
-		for _, k := range []string{"webhook", "email", "telegram", "feishu", "wecom"} {
+		for _, k := range []string{"relay", "webhook", "email", "telegram", "feishu", "wecom"} {
 			cfg, custom, e := db.destination(tx, o.Space, k)
 			if e != nil {
 				return e
@@ -138,7 +144,7 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 		return e
 	}
 	switch in.Target {
-	case "webhook", "email", "telegram", "wecom", "feishu":
+	case "relay", "webhook", "email", "telegram", "wecom", "feishu":
 	default:
 		return badBody
 	}

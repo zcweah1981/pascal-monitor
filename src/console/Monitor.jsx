@@ -4,7 +4,7 @@ import { ArrowRight } from '@phosphor-icons/react'
 import { probeOverview } from './vantage.js'
 
 const phase = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
-const channels = { wecom: '企业微信', feishu: '飞书', email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
+const channels = { relay: '异地接收端', wecom: '企业微信', feishu: '飞书', email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
 const delivery = {
   pending: '等待投递',
   sending: '投递中',
@@ -433,6 +433,12 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           {lead ? '查看影响路径' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
+      {coverage && monitored > 0 && !coverage.Enabled && !lead && (
+        <div className="between item">
+          <span>{count ? '已有检测结果。试发通知并核对收件后启用渠道。' : '正在等待有效读数。可先配置通知，或到资源详情核对检测状态。'}</span>
+          <button className="border" onClick={() => go('notifications')}>设置并试发通知</button>
+        </div>
+      )}
       {projects.length > 0 && <small>
         近 24 小时新增 {opened} 条 · 恢复 {recovered} 条 · 持续超 24 小时 {ongoing} 条 · 到期提醒 {expiry} 条
         {!catalog.brief && events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
@@ -592,6 +598,7 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
         Object.entries(channels).map(([k, title]) => {
           const ready = view.Available?.includes(k),
             on = view.Enabled?.includes(k)
+          if (k === 'relay' && !ready && !on) return null
           return (
             <div key={k} className="between item channelRow">
               <strong>
@@ -599,9 +606,9 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
                 <small>{ready ? (on ? '已启用' : '未启用') : '未配置'}</small>
               </strong>
               <div className="row">
-                <button className="border" onClick={() => open(k)}>
+                {k !== 'relay' && <button className="border" onClick={() => open(k)}>
                   配置{title}
-                </button>
+                </button>}
                 {ready ? (
                   <button className="border" disabled={busy} onClick={() => act('test-channel', k, '')}>
                     试发
