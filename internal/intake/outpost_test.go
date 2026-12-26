@@ -358,3 +358,47 @@ func TestProbeBacklogAndIdentity(t *testing.T) {
 		t.Fatal("stale dialog revoked a replacement", e)
 	}
 }
+
+func TestExternalPathLease(t *testing.T) {
+	db := probeStore(t)
+	if _, err := db.Exec("UPDATE resources SET node=? WHERE space='a' AND key='site'", []byte(`{"key":"site","kind":"site","name":"app.example/status/live"}`)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := db.manage("probe-invite", "admin", input{Space: "a", Host: "south", Title: "South", Resources: []string{"site", "dns"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := db.probeExchange("probe-pair", v.Code, strings.NewReader(`{"Host":"south"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := pair.(map[string]string)["token"]
+	pull := func(body string) webprobe.Job {
+		b, err := db.probeExchange("probe-pull", token, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobs := b.(webprobe.Batch).Jobs
+		if len(jobs) != 1 {
+			t.Fatalf("jobs %d", len(jobs))
+		}
+		return jobs[0]
+	}
+	if pull(`{"Control":"ready"}`).Kind != "dns" {
+		t.Fatal("legacy path dispatch")
+	}
+	job := pull(`{"Control":"ready","Paths":true}`)
+	raw, _ := json.Marshal(job)
+	if job.Domain != "app.example" || !bytes.Contains(raw, []byte(`"Path":"/status/live"`)) {
+		t.Fatal("lost path")
+	}
+	ms, days := 15, 90
+	report, _ := json.Marshal(webprobe.Report{Lease: job.Lease, Result: webprobe.Result{Outcome: "http", Code: 503, MS: &ms, Days: &days}})
+	if _, err = db.probeExchange("probe-report", token, bytes.NewReader(report)); err != nil {
+		t.Fatal(err)
+	}
+	o, err := db.manage("catalog", "viewer", input{Space: "a"})
+	if err != nil || len(o.Catalog.Events) != 1 || o.Catalog.Events[0].Key != "site" {
+		t.Fatal("wrong affected resource", err)
+	}
+}

@@ -69,6 +69,13 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
           <button className="primary" onClick={() => open(current ? 'web' : 'before-web')}>接入网址</button>
         </section>
       </div>
+      <details>
+        <summary>如何选择接入方式和授权范围？</summary>
+        <p>只关心网站能否访问时，直接填写公开网址。预览域名、证书和网页后再确认。要从其他网络复查，可在「资源 → 外部探针」单独授权。</p>
+        <p>要看主机和容器运行情况，在 VPS 安装 Agent。先检查采集权限，再核对服务归属和监控项。远程维护需要单独启用。</p>
+        <p>要看部署与环境，使用下方托管应用的只读 API 授权。断开关联后公网检查继续，原令牌需在平台撤销。更换令牌后重新关联。</p>
+        <p>Supabase 管理接口与数据库直连分开配置。直连需要管理员先在服务端登记只读账号。定时任务用运行回执判断完成情况，网关在线不能证明任务成功。</p>
+      </details>
       <Hosted {...{ catalog, data, request, reload, go }}
         attach={(id,domain) => { choose(id); change('https://' + domain); open('web') }} />
       <JobEntry key={data.Space} {...{ catalog, data, request, reload, current }} />
@@ -92,7 +99,7 @@ export function Entry({ catalog, data, request, go, Modal, add, reload, initial,
                 <span>{r.reactivate ? '重新纳管' : r.reused ? '复用' : '新增'} · {schedule(r.checks)}</span>
                 <small>{r.projects.join('、')}</small>
               </div>)}
-              <small>确认后开始检测，首次采样前显示待验证。复用资源保留原有项目和历史。</small>
+              <small>确认后由控制台检测所填路径，首次采样前显示待验证。复用资源保留原有项目和历史。</small>
               {stale && <span className="warn">预览已失效，请返回修改。</span>}
             </> : <>
               <label>所属项目<select required value={current?.id || ''} onChange={e => choose(e.target.value)}>

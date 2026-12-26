@@ -81,12 +81,17 @@ func (p probeIdentity) pull(tx *sql.Tx, beat webprobe.Heartbeat, now int64) (web
  WHERE t.space=? AND t.name=? AND t.deadline<=? AND c.kind IN ('http','tls','dns') AND c.since<=?
  AND NOT EXISTS(SELECT 1 FROM probe_samples x WHERE x.space=t.space AND x.serial=? AND x.resource=t.resource
  AND x.at>=c.since AND x.at>=? AND x.at>?-c.seconds)
- ORDER BY coalesce((SELECT max(at) FROM probe_samples x WHERE x.space=t.space AND x.serial=? AND x.resource=t.resource),0),t.resource LIMIT 4`,
+ ORDER BY coalesce((SELECT max(at) FROM probe_samples x WHERE x.space=t.space AND x.serial=? AND x.resource=t.resource),0),t.resource LIMIT 16`,
 		func(row *sql.Rows) error {
 			var job webprobe.Job
 			var key string
 			if err := row.Scan(&key, &job.Kind, &job.Scheme, &job.Domain); err != nil {
 				return err
+			}
+			job.SplitName()
+			// Up to 16 assigned targets. Skip unsupported paths before the batch cap.
+			if len(batch.Jobs) >= 4 || job.Path != "" && !beat.Paths {
+				return nil
 			}
 			if !job.Valid() {
 				return invalid
@@ -109,7 +114,7 @@ func (p probeIdentity) pull(tx *sql.Tx, beat webprobe.Heartbeat, now int64) (web
 
 func (db *Store) recordProbe(tx *sql.Tx, p probeIdentity, report webprobe.Report, now int64) error {
 	var key string
-	var q webprobe.Target
+	var q webprobe.Job
 	var since, seconds int64
 	e := tx.QueryRow(`SELECT t.resource,c.kind,coalesce(s.scheme,'https'),json_extract(CAST(r.node AS TEXT),'$.name'),c.since,c.seconds
  FROM probe_targets t JOIN checks c ON c.space=t.space AND c.resource=t.resource
@@ -122,7 +127,8 @@ func (db *Store) recordProbe(tx *sql.Tx, p probeIdentity, report webprobe.Report
 	if e != nil {
 		return e
 	}
-	if !q.Valid() || !report.Result.Valid(q) {
+	q.SplitName()
+	if !q.Valid() || !report.Result.Valid(q.Target) {
 		return badBody
 	}
 	if _, e = tx.Exec("UPDATE probe_targets SET lease=NULL,deadline=0 WHERE space=? AND name=? AND resource=?", p.space, p.name, key); e != nil {
@@ -132,7 +138,7 @@ func (db *Store) recordProbe(tx *sql.Tx, p probeIdentity, report webprobe.Report
 	if e != nil {
 		return e
 	}
-	v := webPoint(q, report.Result, now)
+	v := webPoint(q.Target, report.Result, now)
 	v.Seconds = seconds
 	applyThresholds(&v, pol)
 	raw, e := json.Marshal(v)

@@ -3,7 +3,7 @@ import { Copy, Plus } from '@phosphor-icons/react'
 import { Table } from './Discovery.jsx'
 import { describe, kinds } from './discovery.js'
 import { when } from './Monitor.jsx'
-import { installCommand, publicDomain } from './install.js'
+import { installCommand, probeScope } from './install.js'
 import { compareChecks, localCheck } from './vantage.js'
 
 const states = { online: '在线', offline: '离线', paired: '等待心跳', pending: '待配对' }
@@ -11,16 +11,18 @@ const readiness = { ready: '就绪', unready: '就绪检查未通过', unreachab
 const matches = (items, q) => items.join(' ').toLowerCase().includes(q.trim().toLowerCase())
 const control = (p) => (p.State === 'online' ? readiness[p.Control] || '待检查' : '未知')
 
+const scope = n => n.name.includes('/') ? n.protocol + '://' + n.name : n.name
+
 function Register({ catalog, submit, busy, error, close }) {
   const [name, change] = useState('')
   const [location, edit] = useState('')
   const [query, search] = useState('')
   const [selected, pick] = useState([])
   const options = catalog.resources.filter(
-    (n) => n.checks.some((c) => ['http', 'tls', 'dns'].includes(c.kind)) && publicDomain(n.name),
+    (n) => n.checks.some((c) => ['http', 'tls', 'dns'].includes(c.kind)) && probeScope(scope(n)),
   )
   const values = (n) => [
-    n.name,
+    scope(n),
     kinds[n.kind],
     n.host,
     n.projects.join('、'),
@@ -30,7 +32,7 @@ function Register({ catalog, submit, busy, error, close }) {
   return (
     <section className="fields devicePanel">
       <h2>添加外部探针</h2>
-      <small>在不同网络的 Linux 主机上使用普通用户运行。仅检查已授权的网站、域名和 TLS 证书。</small>
+      <small>在不同网络的 Linux 主机上使用普通用户运行。带路径的网址按协议、域名和路径精确授权，仅检查可用性。内容断言由控制台执行。</small>
       <label>
         探针标识
         <input
@@ -98,7 +100,7 @@ function Register({ catalog, submit, busy, error, close }) {
                 resources: chosen.map((n) => n.key),
                 generation: catalog.generation,
               },
-              [...new Set(chosen.map((n) => n.name))],
+              [...new Set(chosen.map(scope))],
             )
           }
         >
@@ -157,7 +159,7 @@ function InstallProbe({ item, current, close }) {
               <option value="user">普通用户常驻运行</option>
             </select>
           </label>
-          <small>在异地 Linux 主机使用 Bash，需 curl 和 sha256sum。仅访问指定公网域名和本控制台。</small>
+          <small>在异地 Linux 主机使用 Bash，需 curl 和 sha256sum。请使用本次生成的命令，旧版探针不检查非根路径。</small>
           {resident && <small>需 systemd 用户服务。开机启动取决于该用户是否启用 linger。</small>}
           {command ? (
             <>
@@ -227,12 +229,12 @@ export function Probes({ catalog, data, request, query, go, Modal, reload }) {
     (node.vantages || []).filter((v) => !filter || filter === v.Host).map((v) => ({ node, v })),
   )
   const row = ({ node, v }) => [
-    node.name,
+    scope(node),
     kinds[node.kind],
     node.host,
     v.Title + ' · ' + v.Host,
     localCheck(node)?.Text || describe(node),
-    v.Latest?.Text || states[v.State],
+    v.Latest?.Text || (v.State === 'online' && node.name.includes('/') ? '路径待验证，请核对探针版本与授权' : states[v.State]),
     when(v.Latest?.At),
     compareChecks(node) || '检查已停用',
   ]
@@ -267,7 +269,7 @@ export function Probes({ catalog, data, request, query, go, Modal, reload }) {
       ) : (
         <div className="empty">
           <h3>尚未接入独立探针</h3>
-          <p>先在资源发现中确认公网目标，再从另一网络接入探针。</p>
+          <p>先通过网址接入或 VPS 发现确认公网目标，再从另一网络接入探针。</p>
         </div>
       )}
       {!!probes.length && (

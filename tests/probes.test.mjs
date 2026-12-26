@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { compareChecks, probeOverview } from '../src/console/vantage.js'
-import { publicDomain } from '../src/console/install.js'
+import { publicDomain, installCommand } from '../src/console/install.js'
 
 test('多点判断只使用在线的新读数，离线和证书风险不等于网站故障', () => {
   const point = (State, At = 500) => ({ State, At })
@@ -62,4 +62,13 @@ test('简报单列探针状态和控制台连通性，区分待配对与失联',
   for (const addr of ['127.1', '010.0.1.1', 'intranet.internal', 'a.example/login'])
     assert.equal(publicDomain(addr), false)
   assert.equal(publicDomain('site-2.example'), true)
+})
+
+test('探针精确授权非根路径，不接受查询、转义、路径跳转和命令字符', () => {
+  const cmd = target => installCommand({mode:'probe',domains:[target],host:'edge',origin:'https://app.example',
+    hashes:{amd64:'a'.repeat(64),arm64:'b'.repeat(64)}})
+  assert.ok(cmd('https://app.example/status/live').includes('-domains https://app.example/status/live'))
+  for (const target of ['app.example/path','https://app.example/a/../b','https://app.example/%2f','https://app.example/a?x','https://app.example/a;id','https://app.example//b','https://app.example/a#b']) {
+    assert.equal(cmd(target),'')
+  }
 })

@@ -67,3 +67,40 @@ func TestHTTPSAndHTTPFailure(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestPathScopeAndDistinctReadings(t *testing.T) {
+	j := Job{Target: Target{"http", "https", "app.example/Status/live"}}
+	j.SplitName()
+	if !j.Valid() || j.Scope() != "https://app.example/Status/live" || j.Domain != "app.example" {
+		t.Fatal("scope mismatch")
+	}
+	for _, path := range []string{"/", "//other", "/a/./b", "/a/..", "/a?b", "/a#b", "/%2E", "/a b", "/" + strings.Repeat("a", 256)} {
+		other := j
+		other.Path = path
+		if other.Valid() {
+			t.Errorf("accepted %q", path)
+		}
+	}
+	for _, kind := range []string{"dns", "tls"} {
+		other := j
+		other.Kind = kind
+		if other.Valid() {
+			t.Error("non HTTP path")
+		}
+	}
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.WriteHeader(200)
+			return
+		}
+		if r.URL.Path != j.Path {
+			t.Error("unexpected target")
+		}
+		w.WriteHeader(503)
+	}))
+	defer receiver.Close()
+	target := Target{"http", "http", strings.TrimPrefix(receiver.URL, "http://")}
+	if webCheck(context.Background(), target, receiver.Client(), "/").Code != 200 || webCheck(context.Background(), target, receiver.Client(), j.Path).Code != 503 {
+		t.Fatal("path result lost")
+	}
+}

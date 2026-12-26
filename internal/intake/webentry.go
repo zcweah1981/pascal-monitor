@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -40,11 +39,9 @@ ALTER TABLE resources ALTER COLUMN revision DROP NOT NULL,
 ALTER TABLE imports ALTER COLUMN revision DROP NOT NULL, ADD CHECK((host='')=(revision IS NULL));
 UPDATE pascal_meta SET version=12 WHERE singleton;`
 
-var publicPath = regexp.MustCompile("^[A-Za-z0-9_./~-]{0,256}$")
-
 func website(raw string) (*scanView, string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || u.Host != u.Hostname() || strings.ContainsAny(raw, "?#%") || !publicPath.MatchString(u.Path) || strings.Contains(u.Path, "//") || slices.Contains(strings.Split(u.Path, "/"), "..") || slices.Contains(strings.Split(u.Path, "/"), ".") {
+	if err != nil || u.User != nil || u.Host != u.Hostname() || strings.ContainsAny(raw, "?#%") || !webprobe.ValidPath(u.Path) {
 		return nil, "", badBody
 	}
 	domain := strings.ToLower(u.Hostname())

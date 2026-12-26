@@ -19,6 +19,15 @@ func PairProbe(ctx context.Context, path, server, name, ca, domains string, in i
 		return invalid
 	}
 	for _, domain := range allowed {
+		scheme, name, pathScope := strings.Cut(domain, "://")
+		if pathScope {
+			job := webprobe.Job{Target: webprobe.Target{Kind: "http", Scheme: scheme, Domain: name}}
+			job.SplitName()
+			if !job.Valid() || job.Path == "" {
+				return invalid
+			}
+			continue
+		}
 		if !(webprobe.Target{Kind: "dns", Scheme: "https", Domain: domain}).Valid() {
 			return invalid
 		}
@@ -47,14 +56,18 @@ func (c *Client) control(ctx context.Context) string {
 
 func (c *Client) probeRound(ctx context.Context) (int, error) {
 	var batch webprobe.Batch
-	if err := c.post(ctx, "probe-pull", webprobe.Heartbeat{Control: c.control(ctx)}, &batch); err != nil {
+	beat := webprobe.Heartbeat{
+		Control: c.control(ctx),
+		Paths:   slices.ContainsFunc(c.id.Domains, func(scope string) bool { return strings.Contains(scope, "://") }),
+	}
+	if err := c.post(ctx, "probe-pull", beat, &batch); err != nil {
 		return 0, err
 	}
 	if len(batch.Jobs) > 4 {
 		return 0, invalid
 	}
 	for _, j := range batch.Jobs {
-		if len(j.Lease) != 64 || !j.Valid() || !slices.Contains(c.id.Domains, j.Domain) {
+		if len(j.Lease) != 64 || !j.Valid() || !slices.Contains(c.id.Domains, j.Scope()) {
 			return 0, invalid
 		}
 	}
@@ -62,7 +75,11 @@ func (c *Client) probeRound(ctx context.Context) (int, error) {
 	done := make(chan error, len(batch.Jobs))
 	for _, j := range batch.Jobs {
 		go func() {
-			result := webprobe.Measure(ctx, j.Target)
+			path := j.Path
+			if path == "" {
+				path = "/"
+			}
+			result := webprobe.MeasurePath(ctx, j.Target, path)
 			var ack struct{ OK bool }
 			err := c.post(ctx, "probe-report", webprobe.Report{Lease: j.Lease, Result: result}, &ack)
 			if err == nil && !ack.OK {

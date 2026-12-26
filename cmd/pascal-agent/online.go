@@ -22,7 +22,7 @@ func online(ctx context.Context, args []string, in io.Reader, diag io.Writer) er
 		host := flags.String("host", "", "host")
 		var domains string
 		if args[0] == "probe-pair" {
-			flags.StringVar(&domains, "domains", "", "allowed domain names")
+			flags.StringVar(&domains, "domains", "", "allowed domains or exact public HTTP(S) URLs with non-root paths")
 		}
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *file == "" {
 			return bad

@@ -83,7 +83,7 @@ func (o *overview) manageProbe(tx *sql.Tx, op string, in input, now int64) error
 			return badBody
 		}
 		seen[key] = true
-		var q webprobe.Target
+		var q webprobe.Job
 		e = tx.QueryRow(`SELECT c.kind,coalesce(p.scheme,'https'),json_extract(CAST(r.node AS TEXT),'$.name')
    FROM resources r JOIN checks c ON c.space=r.space AND c.resource=r.key
    LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
@@ -94,6 +94,7 @@ func (o *overview) manageProbe(tx *sql.Tx, op string, in input, now int64) error
 		if e != nil {
 			return e
 		}
+		q.SplitName()
 		if !q.Valid() {
 			return badBody
 		}

@@ -63,7 +63,7 @@ func TestProbeCredentialAndLocalScope(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	for _, domains := range []string{"", "127.0.0.1", "demo.local", "*.example", "www.example,other:80"} {
+	for _, domains := range []string{"", "127.0.0.1", "demo.local", "*.example", "www.example,other:80", "https://app.example/a?token", "https://app.example/../b", "app.example/path", "https://app.example/", "https://app.example:8080/a", "http://app.local/status"} {
 		if PairProbe(ctx, path, server.URL, "edge", ca, domains, strings.NewReader(code)) == nil {
 			t.Fatal("unbounded probe")
 		}
@@ -85,5 +85,38 @@ func TestProbeCredentialAndLocalScope(t *testing.T) {
 	err = c.RunProbe(ctx, &diag)
 	if err != invalid || polls.Load() != 2 || strings.Contains(diag.String(), key) || strings.Contains(diag.String(), code) {
 		t.Fatal("allowlist and retry", err, polls.Load())
+	}
+}
+
+func TestProbePathRequiresExactLocalApproval(t *testing.T) {
+	for _, tc := range []struct {
+		local, scheme, path string
+		paths               bool
+	}{
+		{"app.example", "https", "/health", false},
+		{"https://app.example/health", "https", "/other", true},
+		{"https://app.example/health", "http", "/health", true},
+		{"https://app.example/health", "https", "", true},
+	} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/ready":
+				io.WriteString(w, `{"Service":"Pascal Monitor","Status":"ready"}`)
+			case "/api/pascal/v1/probe-pull":
+				var h webprobe.Heartbeat
+				if json.NewDecoder(r.Body).Decode(&h) != nil || h.Paths != tc.paths {
+					t.Error("unexpected capability")
+				}
+				json.NewEncoder(w).Encode(webprobe.Batch{Jobs: []webprobe.Job{{Lease: strings.Repeat("a", 64), Target: webprobe.Target{Kind: "http", Scheme: tc.scheme, Domain: "app.example"}, Path: tc.path}}})
+			default:
+				t.Error("unexpected report")
+			}
+		}))
+		c := Client{id: Identity{Domains: []string{tc.local}, Server: srv.URL}, http: srv.Client()}
+		_, err := c.probeRound(t.Context())
+		srv.Close()
+		if err != invalid {
+			t.Fatal("unapproved path", err)
+		}
 	}
 }

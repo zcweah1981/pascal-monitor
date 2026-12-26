@@ -13,7 +13,7 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
     return ''
   if (!['amd64', 'arm64'].every((arch) => /^[a-f0-9]{64}$/.test(hashes?.[arch]))) return ''
   const probe = mode === 'probe'
-  if (probe && (!Array.isArray(domains) || !domains.length || domains.length > 16 || !domains.every(publicDomain))) return ''
+  if (probe && (!Array.isArray(domains) || !domains.length || domains.length > 16 || !domains.every(probeScope))) return ''
   const connect = probe ? 'probe' : 'connect'
   const baseDir = (probe ? 'pascal-probe-' : 'pascal-') + host
   let flags = ''
@@ -97,6 +97,13 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
     ...start,
     ')',
   ].join('\n')
+}
+
+export function probeScope(value) {
+  if (publicDomain(value)) return true
+  const match = typeof value === 'string' && /^https?:\/\/([^/]+)(\/[A-Za-z0-9_./~-]{1,255})$/.exec(value)
+  return !!match && publicDomain(match[1]) && !match[2].includes('//') &&
+    !match[2].split('/').some(part => part === '.' || part === '..')
 }
 
 export function publicDomain(domain) {
