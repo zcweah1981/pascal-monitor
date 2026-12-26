@@ -8,7 +8,10 @@ if (!server || process.argv.length !== 3) throw new Error('用法 npm run invent
 
 function artifact(path, name) {
   if (!lstatSync(path).isFile()) throw new Error('需要普通文件 ' + name)
-  const data = readFileSync(path)
+  return digest(readFileSync(path), name)
+}
+
+function digest(data, name) {
   return { name, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }
 }
 
@@ -52,4 +55,12 @@ for (const name of [...expected.map(name => web + name), 'internal/intake/instal
   if (!data.length || !embedded.includes(data)) throw new Error('服务端没有嵌入当前文件 ' + name)
 }
 inventory.files.push(artifact('internal/intake/installer.sh', 'installer.sh'))
+// Match the installer served by internal/intake/discovery.go, keeping the template separately.
+let installer = readFileSync('internal/intake/installer.sh', 'utf8').replaceAll('\r\n', '\n')
+for (const arch of ['amd64', 'arm64']) {
+  const marker = '__' + arch.toUpperCase() + '__'
+  if (!installer.includes(marker)) throw new Error('安装脚本缺少架构摘要 ' + arch)
+  installer = installer.replaceAll(marker, inventory.binaries.find(b => b.name === 'pascal-agent-linux-' + arch).sha256)
+}
+inventory.files.push(digest(Buffer.from(installer.replace(/\n+$/, '') + '\n'), 'downloads/install.sh'))
 console.log(JSON.stringify(inventory, null, 2))

@@ -103,6 +103,6 @@ npm run check:discovery
 
 ## 内部构建清单
 
-按仓库构建顺序生成双架构 Agent、正式控制台和 Linux 服务端。执行 `npm run --silent inventory -- <服务端二进制路径>`，标准输出为 JSON。检查服务端和 Agent 的 Go 包身份、目标系统、架构和静态构建设置，拒绝额外的嵌入目录文件，逐个核对嵌入的安装脚本、Agent、HTML、JS 和 CSS 与当前文件一致。
+按仓库构建顺序生成双架构 Agent、正式控制台和 Linux 服务端。执行 `npm run --silent inventory -- <服务端二进制路径>`，标准输出为 JSON。检查服务端和 Agent 的 Go 包身份、目标系统、架构和静态构建设置，拒绝额外的嵌入目录文件，逐个核对嵌入的安装脚本、Agent、HTML、JS 和 CSS 与当前文件一致。清单中 `installer.sh` 是模板，`downloads/install.sh` 是按服务端规则替换双架构摘要、统一换行后的响应。部署后从测试机分别下载脚本和两个 Agent，逐个比较 SHA-256。脚本与模板的摘要不同是预期行为。
 
 清单列出三个程序的 SHA-256、字节数、Go 工具链和链接模块，另列静态资源、安装脚本源文件、Compose、锁文件和 npm 锁定包的许可证声明。安装脚本下载时会代入摘要，下载内容应对照 /downloads/agents.json 单独核验。npm 包包含构建工具与可选依赖，不能据此断言全部进入前端。该清单只用于内部核对，不提供作者签名、最终镜像审计或开源授权结论。
