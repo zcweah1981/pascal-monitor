@@ -282,6 +282,15 @@ const tone = (text) =>
 import { useTable } from '../prototype/Table.jsx'
 import { briefing } from './briefing.js'
 
+function Filter({ label, value, options, change }) {
+  return (
+    <select aria-label={'筛选' + label} value={value} onChange={(e) => change(e.target.value)}>
+      <option value="">全部{label}</option>
+      {Object.entries(options).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+    </select>
+  )
+}
+
 export function Monitor({ initial, catalog, data, query, request, page, go, Table, reload }) {
   const { projects, resources } = catalog,
     events = catalog.events || []
@@ -299,7 +308,14 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
     when(e.Opened),
     e.Ended ? when(e.Ended) : Math.max(0, Math.floor((time - e.Opened) / 60)) + ' 分钟',
   ]
-  const list = events.filter((e) => search(values(e), query))
+  const [status, setStatus] = useState('')
+  const [project, setProject] = useState('')
+  const projectNames = Object.fromEntries(projects.map((p) => [p.id, p.title]))
+  const list = events.filter((e) =>
+    (!status || e.Phase === status) &&
+    (!project || index.get(e.Key)?.projects.includes(projectNames[project])) &&
+    search(values(e), query),
+  )
   const event = chosen ? list.find((e) => e.ID === chosen) : list[0]
   const item = index.get(event?.Key)
   const edit = data.Role !== 'viewer'
@@ -365,6 +381,12 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         {event && <Impact event={event} catalog={catalog} go={go} />}
         <Table
           items={list}
+          filterKey={JSON.stringify([status, project, query])}
+          filters={<>
+            <Filter label="状态" value={status} options={phase} change={setStatus} />
+            <Filter label="所属项目" value={project} change={setProject}
+              options={project && !projectNames[project] ? { ...projectNames, [project]: '项目已不可用' } : projectNames} />
+          </>}
           columns={['事件', '状态', '资源', '项目', '首次发生', '结束或持续时间']}
           values={values}
           select={(e) => go('events', e.ID)}
@@ -508,6 +530,8 @@ function ProjectTrend({ nodes, space, request }) {
 }
 
 export function Notifications({ data, request, Table, query, Modal, initial, go }) {
+  const [method, setMethod] = useState('')
+  const [status, setStatus] = useState('')
   const [channel, open] = useState(''),
     [message, info] = useState('')
   const [view, set] = useState(null),
@@ -604,7 +628,16 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
         显示最近 100 条。明确失败最多尝试 3 次，重试间隔为 30 秒、60 秒。渠道接受不代表用户已读。Webhook 返回与消息编号一致的 X-Pascal-Receipt 时，显示接收端回执。
       </small>
       <Table
-        items={(view?.Log || []).filter((r) => search(values(r), query))}
+        items={(view?.Log || []).filter((r) =>
+          (!method || r.Channel === method) &&
+          (!status || (r.Receipt ? 'receipt' : r.Status) === status) &&
+          search(values(r), query),
+        )}
+        filterKey={JSON.stringify([status, method, query])}
+        filters={<>
+          <Filter label="状态" value={status} options={{ ...delivery, receipt: '接收端已回执' }} change={setStatus} />
+          <Filter label="渠道" value={method} options={channels} change={setMethod} />
+        </>}
         columns={['通知', '状态', '渠道', '创建时间', '尝试次数', '预计重试', '接受时间', '消息编号']}
         values={values}
       />

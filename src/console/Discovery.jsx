@@ -41,21 +41,21 @@ function matches(n, text) {
     .toLowerCase()
     .includes(text.toLowerCase().trim())
 }
-export function Table({ items, columns, values, select, renderLast }) {
+export function Table({ items, columns, values, select, renderLast, filters, filterKey }) {
   const [filter, set] = useState('')
   const rows = items.filter((x) => !filter || values(x)[1] === filter)
-  const table = useTable(rows, columns, values, filter)
+  const table = useTable(rows, columns, values, filterKey ?? filter)
   const options = [...new Set(items.map((x) => values(x)[1]))]
   return (
     <>
       <div className="between recordTools">
         <div className="row">
-          <select aria-label={'筛选' + columns[1]} value={filter} onChange={(e) => set(e.target.value)}>
+          {filters ?? <select aria-label={'筛选' + columns[1]} value={filter} onChange={(e) => set(e.target.value)}>
             <option value="">全部{columns[1]}</option>
             {options.map((x) => (
               <option key={x}>{x}</option>
             ))}
-          </select>
+          </select>}
           <small>{rows.length} 条记录</small>
         </div>
         {table.sortMenu}
