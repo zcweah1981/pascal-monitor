@@ -22,9 +22,33 @@ copy=instance/state/manual-baseline
 cmp instance/state/channels.key "$copy/channels.key"
 if bash install.sh backup baseline >/dev/null 2>&1; then exit 1; fi
 bash install.sh verify-backup baseline
+bash install.sh restore-copy baseline
+restored=instance/restored-manual-baseline
+cmp "$copy/channels.key" "$restored/channels.key"
+[[ -s $restored/intake.sqlite && $(stat -c %a "$restored") == 700 ]]
+if bash install.sh restore-copy baseline >/dev/null 2>&1; then exit 1; fi
+# Only write to the throwaway restored copy. No server or worker is started.
+offline() {
+  docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    --memory 512m --cpus 0.75 --pids-limit 96 --user 19643:19643 \
+    -v "$PWD/$restored:/drill" "$image_id" "$@"
+}
+offline invite -workspace Community -host RestoreLab -state /drill >/dev/null
+offline backup -state /drill -backup /drill/second
+offline restore -backup /drill/second -state /drill/readback
+cmp "$copy/channels.key" "$restored/readback/channels.key"
+python3 - "$copy" "$restored" <<'PY'
+import sqlite3, sys
+for directory, count in [(sys.argv[1], 0), (sys.argv[2], 1), (sys.argv[2] + "/readback", 1)]:
+    db = sqlite3.connect(f"file:{directory}/intake.sqlite?immutable=1", uri=True)
+    assert db.execute("SELECT count(*) FROM invitations WHERE workspace='Community' AND host='RestoreLab'").fetchone()[0] == count
+    db.close()
+PY
 bash install.sh backup damaged
 printf 'tampered' >> instance/state/manual-damaged/channels.key
 if bash install.sh verify-backup damaged >/dev/null 2>&1; then exit 1; fi
+if bash install.sh restore-copy damaged >/dev/null 2>&1; then exit 1; fi
+[[ ! -e instance/restored-manual-damaged ]]
 [[ $(containers) == "$before" && $(fingerprint) == "$original" ]]
 if bash install.sh resume >/dev/null 2>&1; then exit 1; fi
 if bash install.sh "$port" >/dev/null 2>&1; then exit 1; fi

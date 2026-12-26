@@ -11,7 +11,7 @@ case "$(uname -m):$(cat ARCH)" in
 esac
 mode=install
 case ${1:-} in
-  backup|verify-backup)
+  backup|verify-backup|restore-copy)
     mode=$1
     [[ $# == 2 && $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$ ]] || exit 2
     copy="manual-$2"
@@ -49,7 +49,7 @@ compose() { docker compose --env-file /dev/null -f compose.yaml -p "$project" "$
 compose config --quiet
 existing=$(docker image ls --no-trunc -q "$image")
 containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project")
-if [[ $mode == uninstall || $mode == backup || $mode == verify-backup ]]; then
+if [[ $mode != install && $mode != resume ]]; then
   [[ -z $existing || $existing == "$imageID" ]]
   if [[ -n $containers ]]; then
     [[ $containers != *$'\n'* ]]
@@ -57,7 +57,7 @@ if [[ $mode == uninstall || $mode == backup || $mode == verify-backup ]]; then
     [[ $actual == "$imageID server $(pwd -P)" ]] || { echo '实例归属不匹配。' >&2; exit 1; }
   fi
 fi
-if [[ $mode == backup || $mode == verify-backup ]]; then
+if [[ $mode == backup || $mode == verify-backup || $mode == restore-copy ]]; then
   [[ $existing == "$imageID" && -d state && ! -L state ]]
   if [[ $mode == backup ]]; then
     [[ -n $containers && ! -e state/$copy && ! -L state/$copy ]] ||
@@ -75,6 +75,11 @@ if [[ $mode == backup || $mode == verify-backup ]]; then
     compose exec -T server /pascal-server backup -state /state -backup "/state/$copy" </dev/null
     echo "备份已保存到 instance/state/$copy，请将整份目录作为敏感数据保护。"
   else
+    target="restored-$copy"
+    if [[ $mode == restore-copy && ( -e $target || -L $target ) ]]; then
+      echo '目标已存在，禁止覆盖。' >&2
+      exit 1
+    fi
     scratch=$(mktemp -d "$PWD/.verify-XXXXXXXX")
     trap 'rm -r --one-file-system -- "$scratch"' EXIT
     chown 19643:19643 "$scratch"
@@ -82,7 +87,13 @@ if [[ $mode == backup || $mode == verify-backup ]]; then
       --memory 512m --cpus 0.75 --pids-limit 96 --user 19643:19643 \
       -v "$PWD/$source:/source:ro" -v "$scratch:/drill" "$imageID" \
       restore -backup /source -state /drill/state
-    echo "备份 $copy 隔离恢复校验通过，未启动服务。"
+    if [[ $mode == restore-copy ]]; then
+      mv -T -n -- "$scratch/state" "$target"
+      [[ ! -e $scratch/state ]]
+      echo "已恢复到 instance/$target，未启动副本或切换当前实例。请保护副本中的密钥。"
+    else
+      echo "备份 $copy 隔离恢复校验通过，未启动服务。"
+    fi
   fi
   exit 0
 fi
