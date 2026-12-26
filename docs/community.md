@@ -20,6 +20,21 @@ bash install.sh
 
 进入 instance 目录执行 `docker compose -f compose.yaml ps`。使用默认端口时，`curl --cacert tls/server.crt https://127.0.0.1:19443/ready` 应返回 ready。用 `docker compose -f compose.yaml restart server` 重启，登录后核对原项目仍存在。
 
+## 手动备份和离线恢复校验
+
+适用于本安装包创建的 SQLite 实例。回到安装包目录，先确认在线实例正常，用新的备份名执行以下两条命令。名称限 1 至 48 个英文字母、数字、连字符或下划线，首字符必须是字母或数字。
+
+```sh
+bash install.sh backup before-update
+bash install.sh verify-backup before-update
+```
+
+备份位于 `instance/state/manual-before-update`，同名不会覆盖。含数据库、配套渠道密钥、摘要及存在时的 notifications.json，可能包含用户和设备授权信息。手动备份不会随每日备份轮换。单独保护数据库目标配置 databases.json、证书和实例配置。将核验过的备份另存到受保护的异地位置，妥善管理保留期限。
+
+校验时使用原镜像，在无网络的临时容器中将只读备份恢复到全新目录，检查摘要、数据库完整性、外键和受保护的渠道与托管授权，退出后移除临时副本。此操作不覆盖当前数据库，不启动告警或远程维护。两条命令均要求原镜像仍在、可用空间超过数据库大小的两倍加 256 MiB。请在卸载前完成校验。摘要只能校验一致性，不能证明来源可信。
+
+真实切换前须保全现有状态，核对备份时间之后的新增写入、撤销、未决通知和维护任务。禁止把校验当作自动回退，或直接在旧目录覆盖恢复。
+
 ## 保留数据卸载和原版本复装
 
 仅适用于本版脚本新建且保留 instance/install.info 的实例。先做好独立备份。卸载会中断本实例监控，已安装在外部的 Agent 仍会尝试重连，应另行安排。回到原安装包所在目录执行以下命令。

@@ -11,6 +11,11 @@ case "$(uname -m):$(cat ARCH)" in
 esac
 mode=install
 case ${1:-} in
+  backup|verify-backup)
+    mode=$1
+    [[ $# == 2 && $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$ ]] || exit 2
+    copy="manual-$2"
+    ;;
   uninstall|resume) mode=$1; [[ $# == 1 ]] || exit 2 ;;
   *) port=${1:-19443}; [[ $# -le 1 ]] || exit 2 ;;
 esac
@@ -44,14 +49,45 @@ compose() { docker compose --env-file /dev/null -f compose.yaml -p "$project" "$
 compose config --quiet
 existing=$(docker image ls --no-trunc -q "$image")
 containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project")
-if [[ $mode == uninstall ]]; then
+if [[ $mode == uninstall || $mode == backup || $mode == verify-backup ]]; then
   [[ -z $existing || $existing == "$imageID" ]]
   if [[ -n $containers ]]; then
     [[ $containers != *$'\n'* ]]
     actual=$(docker inspect -f '{{.Image}} {{index .Config.Labels "com.docker.compose.service"}} {{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$containers")
     [[ $actual == "$imageID server $(pwd -P)" ]] || { echo '实例归属不匹配。' >&2; exit 1; }
-    compose down
   fi
+fi
+if [[ $mode == backup || $mode == verify-backup ]]; then
+  [[ $existing == "$imageID" && -d state && ! -L state ]]
+  if [[ $mode == backup ]]; then
+    [[ -n $containers && ! -e state/$copy && ! -L state/$copy ]] ||
+      { echo '需要运行中的原实例和未使用的备份名。' >&2; exit 1; }
+    source=state
+  else
+    source=state/$copy
+    [[ -d $source && ! -L $source ]]
+  fi
+  [[ -f $source/intake.sqlite && ! -L $source/intake.sqlite && -f $source/channels.key && ! -L $source/channels.key ]]
+  size=$(stat -c %s "$source/intake.sqlite")
+  available=$(df -B1 --output=avail . | tail -1)
+  (( size > 0 && available > 2 * size + 268435456 )) || { echo '请核对数据库大小及可用空间。' >&2; exit 1; }
+  if [[ $mode == backup ]]; then
+    compose exec -T server /pascal-server backup -state /state -backup "/state/$copy" </dev/null
+    echo "备份已保存到 instance/state/$copy，请将整份目录作为敏感数据保护。"
+  else
+    scratch=$(mktemp -d "$PWD/.verify-XXXXXXXX")
+    trap 'rm -r --one-file-system -- "$scratch"' EXIT
+    chown 19643:19643 "$scratch"
+    docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+      --memory 512m --cpus 0.75 --pids-limit 96 --user 19643:19643 \
+      -v "$PWD/$source:/source:ro" -v "$scratch:/drill" "$imageID" \
+      restore -backup /source -state /drill/state
+    echo "备份 $copy 隔离恢复校验通过，未启动服务。"
+  fi
+  exit 0
+fi
+if [[ $mode == uninstall ]]; then
+  if [[ -n $containers ]]; then compose down; fi
   references=
   if [[ -n $existing ]]; then references=$(docker ps -aq --filter "ancestor=$imageID"); fi
   if [[ -n $existing && -z $references ]]; then
