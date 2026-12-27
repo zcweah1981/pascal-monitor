@@ -57,6 +57,11 @@ func (c config) valid() bool {
 			if t.Key == "" || len(t.Key) > 512 || t.Type != "list" && t.Type != "zset" && t.Type != "stream" {
 				return false
 			}
+		case "pg_worker", "pg_sync", "pg_queue":
+			if t.Key == "" || len(t.Key) > 64 {
+				return false
+			}
+			fallthrough
 		case "postgres", "worker_stats":
 			if t.Database == "" || t.User == "" || t.User == "postgres" {
 				return false
@@ -90,6 +95,9 @@ func (t target) pg(ctx context.Context) business.Sample {
 		return failure(e)
 	}
 	defer conn.Close()
+	if strings.HasPrefix(t.Source, "pg_") {
+		return t.report(ctx, conn)
+	}
 	if t.Source == "worker_stats" {
 		var done, failed, waiting int64
 		if e = conn.QueryRowContext(ctx, "SELECT succeeded, failed, pending FROM pascal_metrics.worker_summary").Scan(&done, &failed, &waiting); e != nil {
@@ -109,6 +117,41 @@ func (t target) pg(ctx context.Context) business.Sample {
 	}
 	ms := time.Since(start).Milliseconds()
 	return business.Sample{MS: &ms, Clients: &clients}
+}
+
+// Keys select an aggregate row, never a table name or an SQL fragment.
+func (t target) report(ctx context.Context, conn *sql.Conn) business.Sample {
+	var s business.Sample
+	var statement string
+	var fields []any
+	switch t.Source {
+	case "pg_worker":
+		statement = "SELECT succeeded, failed, last_ok, last_bad FROM pascal_metrics.worker_results WHERE stream=$1 LIMIT 2"
+		fields = []any{&s.Succeeded, &s.Failed, &s.LastOK, &s.LastBad}
+	case "pg_queue":
+		statement = "SELECT pending FROM pascal_metrics.queue_depth WHERE stream=$1 LIMIT 2"
+		fields = []any{&s.Depth}
+	case "pg_sync":
+		statement = "SELECT age_seconds, failed FROM pascal_metrics.sync_status WHERE stream=$1 LIMIT 2"
+		fields = []any{&s.Age, &s.Failed}
+	default:
+		return business.Sample{Failure: "query"}
+	}
+	rows, err := conn.QueryContext(ctx, statement, t.Key)
+	if err != nil {
+		return failure(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err = rows.Err(); err != nil {
+			return failure(err)
+		}
+		return business.Sample{Failure: "missing"}
+	}
+	if rows.Scan(fields...) != nil || rows.Next() || rows.Err() != nil {
+		return business.Sample{Failure: "query"}
+	}
+	return s
 }
 
 func (t target) cache(ctx context.Context) business.Sample {
@@ -171,7 +214,7 @@ func (t target) measure() business.Sample {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var s business.Sample
-	if t.Source == "postgres" || t.Source == "worker_stats" {
+	if t.Source == "postgres" || t.Source == "worker_stats" || strings.HasPrefix(t.Source, "pg_") {
 		s = t.pg(ctx)
 	} else {
 		s = t.cache(ctx)

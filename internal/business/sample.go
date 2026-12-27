@@ -14,12 +14,15 @@ type Sample struct {
 	Evicted   *int64 `json:",omitempty"`
 	Depth     *int64 `json:",omitempty"`
 	Succeeded *int64 `json:",omitempty"`
+	LastOK    *int64 `json:",omitempty"`
+	LastBad   *int64 `json:",omitempty"`
+	Age       *int64 `json:",omitempty"`
 	Failed    *int64 `json:",omitempty"`
 }
 
 func Source(s string) bool {
 	switch s {
-	case "postgres", "redis", "queue", "worker_stats":
+	case "postgres", "redis", "queue", "worker_stats", "pg_worker", "pg_queue", "pg_sync":
 		return true
 	}
 	return false
@@ -27,7 +30,7 @@ func Source(s string) bool {
 
 // Empty state rejects incomplete, out-of-range or mixed-source measurements.
 func (v Sample) Result(source string, limit int64) (state, text string) {
-	fields := []*int64{v.MS, v.Clients, v.Used, v.Maximum, v.Hits, v.Misses, v.Evicted, v.Depth, v.Succeeded, v.Failed}
+	fields := []*int64{v.MS, v.Clients, v.Used, v.Maximum, v.Hits, v.Misses, v.Evicted, v.Depth, v.Succeeded, v.Failed, v.LastOK, v.LastBad, v.Age}
 	var mask int
 	for i, p := range fields {
 		if p == nil {
@@ -72,7 +75,30 @@ func (v Sample) Result(source string, limit int64) (state, text string) {
 			return "ok", fmt.Sprintf("PONG · %d ms · %d 个连接", *v.MS, *v.Clients)
 		}
 		return "ok", fmt.Sprintf("SELECT 1 通过 · %d ms · %d 个连接", *v.MS, *v.Clients)
-	case "queue":
+	case "pg_worker":
+		// Unix seconds, with zero reserved for no recorded result.
+		if mask != (1<<8|1<<9|1<<10|1<<11) || *v.LastOK > 253402300799 || *v.LastBad > 253402300799 || *v.Succeeded > 0 && *v.LastOK == 0 || *v.Failed > 0 && *v.LastBad == 0 {
+			return
+		}
+		if *v.Failed >= limit {
+			return "bad", fmt.Sprintf("近 15 分钟失败 %d 项", *v.Failed)
+		}
+		if *v.Succeeded == 0 {
+			return "unknown", "近 15 分钟无成功终态"
+		}
+		return "ok", fmt.Sprintf("近 15 分钟成功 %d 项 · 失败 %d 项", *v.Succeeded, *v.Failed)
+	case "pg_sync":
+		if mask != (1<<9|1<<12) || *v.Failed > 1 || *v.Age > 253402300799 {
+			return
+		}
+		if *v.Failed == 1 {
+			return "bad", "最近同步出错"
+		}
+		if *v.Age >= limit {
+			return "warn", fmt.Sprintf("距上次同步 ≥ %d 秒", limit)
+		}
+		return "ok", fmt.Sprintf("%d 秒前同步成功", *v.Age)
+	case "queue", "pg_queue":
 		if mask != 128 {
 			return
 		}

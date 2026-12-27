@@ -184,3 +184,18 @@ hermes cron list
 4. 在项目拓扑中把使用方指向被依赖的检查节点，共享检查先加入同一环境的其他项目。核对资源详情、简报、影响面和回放。故障、压力和恢复沿用有效分级策略，超过失联期限单独报错。下线时停止对应目标，归档并撤销凭据。
 
 `POST /api/pascal/v1/receipt` 使用原 Bearer 凭据。示例结构为 `{"event":"sample","run":<采样开始的 Unix 秒>,"sample":{"Depth":42}}`。PostgreSQL 上报 MS、Clients，Redis 再加 Used、Maximum、Hits、Misses、Evicted，Worker 上报 Succeeded、Failed、Depth。失败时仅传 Failure 枚举 connect、query、permission 或 missing。拒收未知字段、混合来源、负数、过期和倒序样本。同一秒完全相同的重复回执不续期。地址、队列键、任务内容和原始错误均不出站。
+
+### PostgreSQL 任务、队列和同步
+
+以下为 v1 的增量来源，仍使用 sample 回执和 v17 数据库。先升级服务端，再部署新版观察器。保留原 worker_stats 的单行三列约定。原任务不需要换令牌。新来源使用 PostgreSQL 连接参数，另填本地 `Key`（1 至 64 字节），它只作为绑定参数选择一个 stream，不会作为 SQL、表名或上报内容。
+
+| 来源 | pascal_metrics 下的只读视图和每个 stream 的列 | 策略 |
+| --- | --- | --- |
+| pg_worker | worker_results 的 succeeded、failed、last_ok、last_bad | 近 15 分钟失败数达到阈值报错。近 15 分钟无成功且未到失败阈值时为未知，不关闭故障。收到足够的成功窗口才恢复 |
+| pg_queue | queue_depth 的 pending | 已到时间且可重试或重新领取的待处理数量达到阈值，按压力次数判定 |
+| pg_sync | sync_status 的 age_seconds、failed | 最近同步报错直接作为失败样本，否则按距上次成功的秒数判断积压 |
+
+- 每个视图须返回 stream 和对应的非负整数列。终态时间用 UTC Unix 秒，零表示统计范围内无记录。同步失败标志只能为 0 或 1。统计窗口以业务库时间为准。查询不到行报 missing，重复行、空值、负数、无效组合报 query，权限不足报 permission。回执只用 Succeeded、Failed、LastOK、LastBad，或 Depth，或 Age、Failed。每个来源单独绑定令牌。客户端不提交账户名、任务标识、服务地址和错误内容。
+- 数据库所有者为每个库分别配置只读登录，使用固定搜索路径、连接上限、默认只读事务、短语句和锁等待超时。仅给所属角色 CONNECT、汇总 schema 的 USAGE 与汇总视图的 SELECT。禁止对业务表、其他库的汇总或监控 schema 授予写权限。检查 PUBLIC 继承权限和其他账号的可见范围。观察器只在受控业务网络运行。变更业务表列前检查视图依赖。
+- 业务侧明确终态及重试条件。过期租约可以重新领取，未来重试、人工确认、已失效版本不作为到期待办。任务表只保存最近状态时，统计当前终态，不推算历史重试次数。邮件同步仅记录最后状态，不推算邮件数量或收件结果。历史回放读取当时的采样。
+- 在项目中把实际使用方指向对应的检查，检查再指向其逻辑库，逻辑库指向共享实例。避免一个逻辑库出错时误报其他业务。回退先停对应观察器，解绑并归档新增检查，再按库撤销视图访问和登录。只处理专用对象，不级联删除，不修改业务任务或应用账号。

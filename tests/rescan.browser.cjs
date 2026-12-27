@@ -414,7 +414,7 @@ async function flow(browser) {
       await box.waitFor({state:'hidden'})
       const form = entry.locator('details').filter({hasText:'任务与 AI 助手'})
       await form.locator('summary').click()
-      await form.getByLabel('来源').selectOption('queue')
+      await form.getByLabel('来源').selectOption(process.env.PM_PG_QUEUE ? 'pg_queue' : 'queue')
       await form.getByLabel('任务名称').fill('报表队列')
       await form.getByLabel('队列深度（条）').fill('5')
       await click('预览任务')

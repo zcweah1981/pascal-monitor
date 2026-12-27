@@ -27,7 +27,7 @@ function readings(n, device) {
         ['部署实例', v.Instance || '未提供'],
       ]
     case 'job':
-      if (['postgres', 'redis', 'queue', 'worker_stats'].includes(n.job?.Source)) return [
+      if (['postgres', 'redis', 'queue', 'worker_stats', 'pg_worker', 'pg_queue', 'pg_sync'].includes(n.job?.Source)) return [
         ['检查结果', v.Text || '待验证'],
         ['最近正常', n.job.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],
         ['下次采样期限', n.job.Due ? when(n.job.Due) : '已逾期'],

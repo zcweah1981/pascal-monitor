@@ -8,6 +8,11 @@ import (
 )
 
 func TestBusinessSampleLifecycle(t *testing.T) {
+	for _, src := range []string{"queue", "pg_queue"} {
+		t.Run(src, func(t *testing.T) { checkQueueLifecycle(t, src) })
+	}
+}
+func checkQueueLifecycle(t *testing.T, src string) {
 	db := fleetStore(t)
 	now := int64(fleetNow)
 	db.now = func() time.Time { return time.Unix(now, 0) }
@@ -25,7 +30,7 @@ func TestBusinessSampleLifecycle(t *testing.T) {
 	in.Name = c.Projects[0].ID
 	in.Title = "Queue"
 	in.Generation = c.Generation
-	in.Operation = "queue"
+	in.Operation = src
 	in.Revision = 30
 	in.Cursor = 5
 	if _, e := db.manage("job-create", "viewer", in); e != invalid {

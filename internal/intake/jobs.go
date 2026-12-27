@@ -7,7 +7,6 @@ import (
 	"reflect"
 
 	"github.com/zcweah1981/pascal-monitor/internal/business"
-
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
 
@@ -39,9 +38,10 @@ type jobState struct {
 func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	switch in.Operation {
 	case "worker", "hermes", "openclaw", "n8n":
-	case "postgres", "redis", "queue", "worker_stats":
 	default:
-		return badBody
+		if !business.Source(in.Operation) {
+			return badBody
+		}
 	}
 	if !validProject(in.Title) || in.Revision < 10 || in.Revision > 2592000 || in.Cursor < 1 || in.Cursor > 604800 || !business.Source(in.Operation) && in.Cursor < 5 {
 		return badBody
