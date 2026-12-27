@@ -13,7 +13,9 @@ export function Entry({ page, catalog, data, request, go, Modal, add, reload, in
   const [plan, preview] = useState(null)
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
-  const current = catalog.projects.find(p => p.id === project) || catalog.projects.find(p => p.title === project) || catalog.projects[0]
+  const [createdAtGeneration, markCreated] = useState(null)
+  const updating = createdAtGeneration !== null && createdAtGeneration === catalog.generation
+  const current = updating ? undefined : catalog.projects.find(p => p.id === project) || catalog.projects.find(p => p.title === project) || catalog.projects[0]
   const creating = mode === 'create' || mode === 'before-web'
   const first = !catalog.resources.length
   const devices = (data.Devices || []).filter(d => d.State !== 'revoked')
@@ -33,6 +35,7 @@ export function Entry({ page, catalog, data, request, go, Modal, add, reload, in
       if (action === 'project-create') {
         if (infrastructureName(title)) return warn('请填写业务名称。主机和 Supabase 请作为资源接入。')
         await request(action, { space, title: title.trim(), generation })
+        markCreated(generation)
         choose(title.trim())
         edit('')
         reload()
@@ -60,8 +63,9 @@ export function Entry({ page, catalog, data, request, go, Modal, add, reload, in
     <section className="scanPage entry">
       <div className="between">
         <h2>接入中心{current && <small> · {current.title}</small>}</h2>
-        <button className="border" onClick={() => open('create')}>创建项目</button>
+        <button className="border" disabled={updating} onClick={() => open('create')}>创建项目</button>
       </div>
+      {updating && <small role="status">项目已创建，正在更新项目列表…</small>}
       {first && page === 'daily' && (
         <section className="taskSummary">
           <b>{ready ? '已收到发现结果，下一步确认资源' : devices.length ? '等待设备配对或上报' : current ? '选择第一项监控' : '先接入一个网站或一台服务器'}</b>
@@ -81,7 +85,7 @@ export function Entry({ page, catalog, data, request, go, Modal, add, reload, in
         <section className="taskSummary">
           <b><Globe /> 网址接入</b>
           <span>无需安装软件。填写公网网址，检查域名解析、网页响应和 HTTPS 证书。</span>
-          <button className="primary" onClick={() => open(current ? 'web' : 'before-web')}>接入网址</button>
+          <button className="primary" disabled={updating} onClick={() => open(current ? 'web' : 'before-web')}>接入网址</button>
         </section>
       </div>
       <details>

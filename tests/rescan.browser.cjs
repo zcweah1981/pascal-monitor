@@ -344,9 +344,14 @@ async function flow(browser) {
     }
     if (siteFlow) {
       stage = 'site setup'
-      const {Policy} = await post('policy')
-      await post('save-policy',{policy:{...Policy, Website:60, Failures:1, Recoveries:1}})
-      await page.reload()
+      await nav(page, '监控策略')
+      const settings = page.locator('.policyPage')
+      for (const [name, value] of Object.entries({ Website: 60, Failures: 1, Recoveries: 1 })) {
+        await settings.locator(`input[name="${name}"]`).fill(String(value))
+      }
+      await button(settings,'保存策略').click()
+      await page.getByText(/策略已保存/).waitFor()
+      await nav(page, '今日简报')
       await page.getByText('先接入一个网站或一台服务器', {exact:true}).waitFor()
       await click('接入网址')
       const box = page.locator('dialog')
@@ -410,7 +415,22 @@ async function flow(browser) {
       await button(entry,'创建项目').click()
       const box = page.locator('dialog')
       await box.getByLabel('项目名称').fill('探针验证')
-      await button(box,'创建项目').click()
+      let release
+      const pending = new Promise(resolve => { release = resolve })
+      await page.route('**/api/console/v1/catalog', async route => {
+        await pending
+        await route.continue()
+      }, { times: 1 })
+      try {
+        await button(box,'创建项目').click()
+        await box.waitFor({state:'hidden'})
+        assert(await button(entry,'接入网址').isDisabled(), 'stale project list')
+      } finally {
+        release()
+      }
+      await button(entry,'接入网址').click()
+      assert.equal(await box.getByLabel('所属项目').locator('option:checked').innerText(), '探针验证')
+      await button(box,'取消').click()
       await box.waitFor({state:'hidden'})
       const form = entry.locator('details').filter({hasText:'任务与 AI 助手'})
       await form.locator('summary').click()
