@@ -1,3 +1,4 @@
+import { classifyBusinesses } from './business.js'
 import { impactPaths } from './impact.js'
 export { impactPaths, incidentScope, websiteSignals } from './impact.js'
 
@@ -161,15 +162,18 @@ export function businessCandidates(graph, catalog) {
     const site = n.kind === 'site' && (n.evidence.startsWith('route:') || n.evidence.startsWith('systemd-'))
     const app = n.kind === 'container' && n.evidence.startsWith('compose:')
     if (!site && !app) continue
-    if (!groups.has(title)) groups.set(title, { title, host: graph.host, sites: [], services: [] })
+    if (!groups.has(title)) groups.set(title, { title, host: graph.host, sites: [], services: [], roles: [] })
     const group = groups.get(title)
     if (site) group.sites.push(n.name)
-    else group.services.push(n.name)
+    else {
+      group.services.push(n.name)
+      group.roles.push(n.evidence.split('/').at(-1))
+    }
   }
-  return [...groups.values()].sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title))
+  return classifyBusinesses([...groups.values()], catalog).sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title))
 }
 
-export function reviewScan({ graph, business }, catalog) {
+export function reviewScan({ graph, business, needsOwner }, catalog) {
   const { host, candidates } = graph
   const known = new Map(catalog.resources.filter((n) => n.host === host).map((n) => [n.key, n]))
   const inactive = new Map((catalog.inactive || []).filter((n) => n.host === host).map((n) => [n.key, n]))
@@ -188,6 +192,10 @@ export function reviewScan({ graph, business }, catalog) {
   }
   const before = links(catalog.edges)
   const after = links(graph.edges)
+  const suggestions = businessCandidates(graph, catalog)
+  const restricted = new Set(suggestions.filter(p => p.needsOwner).map(p => p.title))
+  const applications = new Set(suggestions.map(p => p.title))
+  if (business && needsOwner) restricted.add(business)
   const rows = candidates.map((node) => {
     const { key, projects, kind } = node
     const prior = known.get(key)
@@ -203,6 +211,9 @@ export function reviewScan({ graph, business }, catalog) {
     if (!prior) {
       if (ignored.has(key)) return { ...row, mode: 'ignore', change: '已跳过' }
       if (!initial) return { ...row, mode: 'defer', change: '新增待确认' }
+      if (kind !== 'host' && node.evidence !== 'proxy-routes' && projects.some(p => restricted.has(p) || (kind === 'database' && !applications.has(p)))) {
+        return { ...row, mode: 'defer', change: '待核对归属' }
+      }
       return { ...row, mode: node.recommended && kind !== 'systemd' && !node.excluded && (kind === 'host' || row.projects.length) ? 'monitor' : 'ignore', change: '首次发现' }
     }
     const partial = (graph.docker !== 'ok' && ['site', 'certificate', 'domain'].includes(kind)) ||
@@ -225,7 +236,8 @@ export function reviewScan({ graph, business }, catalog) {
         row.mode = 'defer'
         continue
       }
-      row.projects = [...new Set([...(prior?.projects || []), business])]
+      const assigned = restricted.has(business) ? [] : [business]
+      row.projects = [...new Set([...(prior?.projects || []), ...assigned])]
       if (!prior) row.mode = node.recommended ? 'monitor' : 'record'
     }
   } else if (initial) {

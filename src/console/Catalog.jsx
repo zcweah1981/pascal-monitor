@@ -1,3 +1,4 @@
+import { bindingProofs, classifyBusinesses } from './business.js'
 import { JobStatus } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { Entry } from './Entry.jsx'
@@ -78,6 +79,15 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   const [catalog] = useState(initial)
   const { host } = scan.graph
   const [review] = useState(() => reviewScan(scan, catalog))
+  const [groupTitle, setGroupTitle] = useState('')
+  function assignGroup(title) {
+    update(rows.map(r => {
+      if (!included(r) || r.lifecycle) return r
+      if (!r.prior) return { ...r, projects: [title] }
+      if (!scan.business) return r
+      return { ...r, projects: [...new Set([...r.prior.projects, title])] }
+    }))
+  }
   const [rows, update] = useState(review.rows)
   const [editing, edit] = useState(null)
   const [plan, preview] = useState(null)
@@ -211,18 +221,22 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
           <small>
             主机可独立监控，Supabase 随业务项目接入。点击名称修改归属。选择「仅登记」暂停检查，选择「纳入监控」恢复检查，预览确认后生效。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
           </small>
+          {scan.business && (
+            <div className="row scanGroups">
+              <small>{scan.hint}</small>
+              <label>业务项目 <input value={groupTitle} maxLength={48} placeholder="输入业务项目名"
+                onChange={e => setGroupTitle(e.target.value)} /></label>
+              <button className="border" disabled={busy || !groupTitle.trim() || infrastructureName(groupTitle)}
+                onClick={() => assignGroup(groupTitle.trim())}>应用到已选资源</button>
+            </div>
+          )}
           {!!catalog.projects.length && (
             <div className="row scanGroups">
               <label>将已选新资源归入
                 <select value="" disabled={busy || !active.some(r => !r.prior && !r.lifecycle)}
                   onChange={e => {
                     const title = e.target.value
-                    if (title) update(rows.map(r => {
-                      if (!included(r) || r.lifecycle) return r
-                      if (!r.prior) return { ...r, projects: [title] }
-                      if (!scan.business) return r
-                      return { ...r, projects: [...new Set([...r.prior.projects, title])] }
-                    }))
+                    if (title) assignGroup(title)
                   }}>
                   <option value="">选择已有项目</option>
                   {catalog.projects.map(p => <option key={p.id} value={p.title}>{p.title}</option>)}
@@ -273,6 +287,8 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
 
 function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }) {
   const [result, setResult] = useState(null)
+  const [category, setCategory] = useState('')
+  const [env, setEnv] = useState('')
   const sources = JSON.stringify((data.Devices || [])
     .filter(d => d.Revision && d.State !== 'revoked' && !d.AwaitingScan)
     .map(d => [d.Host, d.Revision, d.State]))
@@ -291,7 +307,7 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }
         }))
       }
       items.sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title) || a.host.localeCompare(b.host))
-      if (active) setResult({ sources, items, failed })
+      if (active) setResult({ sources, items: classifyBusinesses(items, catalog), failed })
     }
     load()
     return () => { active = false }
@@ -306,23 +322,31 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }
     if (Date.now() / 1000 - p.scan.received > 900 || Date.now() - Date.parse(p.scan.graph.collectedAt) > 900000) return '更新发现'
     return '核对归属'
   }
-  const row = p => [
-    p.title, p.sites.length ? '网站路由' : '仅 Compose 线索', p.host,
-    p.sites.join('、') || p.services.join('、'), p.online ? action(p) : '离线快照',
-  ]
+  const reason = p => [
+    ...p.platforms, p.owner && '可能属于 ' + p.owner, p.peer && '同名业务线索 ' + p.peer,
+    p.duplicates > 1 && '同一入口见于 ' + p.duplicates + ' 台主机',
+    p.sites.length ? p.sites.join('、') : 'Compose · ' + p.services.join('、'),
+  ].filter(Boolean).join(' · ')
+  const row = p => [p.title, p.category, p.environment, p.host, reason(p), p.online ? action(p) : '离线快照']
+  const options = key => Object.fromEntries(items.map(p => [p[key], p[key]]))
+  const visible = items.filter(p => (!category || p.category === category) && (!env || p.environment === env) && matches(row(p), query))
   function open(p) {
     const next = action(p)
     if (next === '更新发现') return rescan([p.host])
     if (next === '查看发现') return go('discovery', p.host)
-    if (next === '核对归属') start({ ...p.scan, business: p.title })
+    if (next === '核对归属') start({ ...p.scan, business: p.title, needsOwner: p.needsOwner, hint: [p.category, p.environment, reason(p)].join(' · ') })
   }
   return <>
     {!!failed.length && <p role="alert" className="warn">未能读取 {failed.join('、')} 的发现记录，请刷新重试。</p>}
     {!!items.length && <>
       <h3>待确认的业务线索 · {items.length}</h3>
-      <small>按主机分别列出。核对后可归入已有项目，预览确认前不会新建监控。</small>
-      <Table key={query} items={items.filter(p => matches(row(p), query))} values={row}
-        columns={['建议归属', '来源', '主机', '入口或服务', '操作']} select={open}
+      <small>归类和环境为建议。跨主机同名服务分别核对，基础设施按实际使用方关联，确认前不创建监控。</small>
+      <Table key={query} items={visible} values={row} filterKey={JSON.stringify([category, env])}
+        filters={<>
+          <Filter label="建议分类" value={category} options={options('category')} change={setCategory} />
+          <Filter label="环境" value={env} options={options('environment')} change={setEnv} />
+        </>}
+        columns={['发现名称', '建议分类', '环境', '主机', '归属线索', '操作']} select={open}
         renderLast={p => <button disabled={pending(p)} onClick={() => open(p)}>{action(p)}</button>} />
     </>}
   </>
@@ -377,6 +401,8 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const current = hosts.includes(host) || (unbound && host === '?') ? host : ''
   const scan = { graph: { candidates: list.filter((n) => !current || (n.host || '?') === current), edges } }
   const model = routes(scan.graph, '')
+  const proofs = graph && project ? bindingProofs(model.nodes, catalog.hosted, project.id)
+    .filter(p => matches([p.left.name, p.right.name, p.type, p.left.provider, p.right.provider], query)) : []
   const node = model.nodes.find((n) => n.key === key) || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
     go('projects', p?.id || '')
@@ -553,6 +579,20 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                 showAll={(k) => { filter(''); select(k) }} />
             )}
             </div>
+          )}
+          {!!proofs.length && (
+            <details>
+              <summary>平台关联证据 · {proofs.length}</summary>
+              <small>来自当前项目的有效平台快照。绑定和同环境关系不参与故障传播。点击节点查看详情。</small>
+              {proofs.map(({left, right, type}) => (
+                <div className="row scanGroups" key={JSON.stringify([left.key, right.key])}>
+                  <strong>{type}</strong>
+                  {[left, right].map(n => <button key={n.key} onClick={() => select(n.key)}>
+                    {origin(n)} · {n.name}
+                  </button>)}
+                </div>
+              ))}
+            </details>
           )}
           {graph && node ? (
             <Topology
