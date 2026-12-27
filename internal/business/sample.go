@@ -3,7 +3,20 @@ package business
 
 import "fmt"
 
+const BatchSize = 8
+const MaxAge int64 = 7 * 86400
+
+type Buffer struct {
+	Pending     int
+	Dropped     int64
+	Unavailable bool
+}
+type Observation struct {
+	Run    int64
+	Sample Sample
+}
 type Sample struct {
+	Status    *int64 `json:",omitempty"`
 	WorkerMS  *int64 `json:",omitempty"`
 	Failure   string `json:",omitempty"`
 	MS        *int64 `json:",omitempty"`
@@ -23,7 +36,7 @@ type Sample struct {
 
 func Source(s string) bool {
 	switch s {
-	case "postgres", "redis", "queue", "worker_stats", "pg_worker", "pg_queue", "pg_sync":
+	case "health_http", "health_tcp", "postgres", "redis", "queue", "worker_stats", "pg_worker", "pg_queue", "pg_sync":
 		return true
 	}
 	return false
@@ -42,7 +55,7 @@ func (v Sample) Result(source string, limit int64) (state, text string) {
 		}
 		mask |= 1 << i
 	}
-	if !Source(source) {
+	if !Source(source) || v.Status != nil && (source != "health_http" || v.Failure != "") {
 		return
 	}
 	if v.WorkerMS != nil && (source != "pg_worker" || v.Failure != "" || *v.WorkerMS < 0 || *v.WorkerMS > 90*86400000 || v.Succeeded == nil || v.Failed == nil || *v.Succeeded+*v.Failed == 0) {
@@ -65,6 +78,24 @@ func (v Sample) Result(source string, limit int64) (state, text string) {
 		return
 	}
 	switch source {
+	case "health_http", "health_tcp":
+		if mask != 1 || *v.MS > 60000 {
+			return
+		}
+		label := "TCP 已连接"
+		if source == "health_http" {
+			if v.Status == nil || *v.Status < 100 || *v.Status > 599 {
+				return
+			}
+			label = fmt.Sprintf("HTTP %d", *v.Status)
+			if *v.Status < 200 || *v.Status >= 300 {
+				return "bad", label + " · 健康检查未通过"
+			}
+		}
+		if *v.MS >= limit {
+			return "warn", fmt.Sprintf("健康探针耗时 ≥ %d ms", limit)
+		}
+		return "ok", fmt.Sprintf("%s · %d ms", label, *v.MS)
 	case "postgres", "redis":
 		if (source == "postgres" && mask != 3) || (source == "redis" && mask != 127) || *v.MS > 60000 {
 			return

@@ -99,7 +99,7 @@ function Spark({ points: rows, metric, small }) {
                 fill={a.p.State === 'bad' ? 'var(--bad)' : a.p.peak || a.p.State === 'warn' ? 'var(--warn)' : 'currentColor'}
               >
                 <title>
-                  {a.p.peak && '采样峰值 · '}{when(a.p.At)} · {metric === 'State' ? a.p.Text : fixed(a.v) + fields[metric][1]}
+                  {a.p.Job?.Received && '历史补传 · '}{a.p.peak && '采样峰值 · '}{when(a.p.At)} · {metric === 'State' ? a.p.Text : fixed(a.v) + fields[metric][1]}
                   {a.p.Instance && ' · ' + a.p.Instance.slice(0, 12)}
                   {a.p.ServiceOnly && ' · 逻辑服务汇总'}
                 </title>
@@ -216,6 +216,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0 }
             ))}
           </select>
           <Spark points={rows} metric={selected} />
+          {rows.some(p => p.Job?.Received) && <small>包含离线补传读数，按采样时间显示。历史补传不会触发或解除当前告警。</small>}
           {high && <small>实测峰值 {fixed(high.Value / (fields[selected][2] || 1))} {fields[selected][1]} · {when(high.At)}{high.Instance && ' · 实例 ' + high.Instance.slice(0,12)}</small>}
           {rows.some(p => p.Signals?.Partial) && <small>部分旧汇总未记录峰值，无法还原完整范围。</small>}
           {fault && <small className="warn">{cursor ? '距告警最近的异常' : '最近异常'} · {when(fault.At)} · {fault.Text}{fault.Instance && ' · 实例 ' + fault.Instance.slice(0,12)}</small>}

@@ -25,7 +25,7 @@ func consecutiveSeries(tx *sql.Tx, query string, seconds int64, cur point, want 
 		if e := json.Unmarshal(raw, &p); e != nil {
 			return e
 		}
-		if p.State != cur.State || last-p.At > seconds*2+10 || p.State == "warn" && p.Text != cur.Text || p.Instance != cur.Instance {
+		if p.Job != nil && p.Job.Received != 0 || p.State != cur.State || last-p.At > seconds*2+10 || p.State == "warn" && p.Text != cur.Text || p.Instance != cur.Instance {
 			n = -100
 		}
 		n++

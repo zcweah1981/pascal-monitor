@@ -18,17 +18,24 @@ const jobSchema = `CREATE TABLE job_monitors(
 
 type evidenceFlags struct{ Model, Tool, Channel string }
 type jobReceipt struct {
-	Sample *business.Sample `json:",omitempty"`
+	Buffer *business.Buffer       `json:",omitempty"`
+	Points []business.Observation `json:",omitempty"`
+	Sample *business.Sample       `json:",omitempty"`
 	Event  string
 	Run    int64
 	evidenceFlags
 }
 type jobEvidence struct {
+	Received         int64            `json:",omitempty"`
 	Sample           *business.Sample `json:",omitempty"`
 	Run, LastSuccess int64
 	evidenceFlags
 }
 type jobState struct {
+	Buffer                                                           *business.Buffer `json:",omitempty"`
+	Backfilled                                                       int64            `json:",omitempty"`
+	LastBackfill                                                     int64            `json:",omitempty"`
+	Skipped                                                          int64            `json:",omitempty"`
 	Expected                                                         int64            `json:",omitempty"`
 	Sample                                                           *business.Sample `json:",omitempty"`
 	Source, Phase, Fault                                             string
@@ -208,7 +215,10 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	if d.Decode(&r) != nil || d.Decode(new(any)) != io.EOF {
 		return nil, badBody
 	}
-	if (r.Event == "sample") != (r.Sample != nil) {
+	if (r.Event == "backfill") != (len(r.Points) > 0) || (r.Event == "sample") != (r.Sample != nil) {
+		return nil, badBody
+	}
+	if b := r.Buffer; b != nil && (r.Event != "sample" || b.Pending < 0 || b.Pending > 10080 || b.Dropped < 0 || b.Dropped > 1<<53-1) {
 		return nil, badBody
 	}
 	switch r.Event {
@@ -216,7 +226,7 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 		if r.Run <= 0 {
 			return nil, badBody
 		}
-	case "heartbeat":
+	case "backfill", "heartbeat":
 		if r.Run != 0 {
 			return nil, badBody
 		}
@@ -249,6 +259,12 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	if err = json.Unmarshal(raw, &j); err != nil {
 		return nil, err
 	}
+	if r.Event == "backfill" {
+		if err = backfill(tx, space, key, &j, now, r.Points); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, tx.Commit()
+	}
 	if business.Source(j.Source) != (r.Sample != nil) {
 		return nil, badBody
 	}
@@ -270,7 +286,11 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	ok := map[string]bool{"ok": true}
 	if r.Sample != nil {
 		j.Run, j.Beat, j.Due, j.Sample = r.Run, now, now+j.Interval, r.Sample
+		j.Buffer = r.Buffer
 		j.Phase, j.Fault = j.observation()
+		if j.Buffer != nil && j.Buffer.Unavailable && j.Phase != "bad" {
+			j.Phase, j.Fault = "warn", "观察器本地缓冲不可用"
+		}
 		if j.Phase == "ok" {
 			j.LastSuccess = now
 		}

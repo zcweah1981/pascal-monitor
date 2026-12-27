@@ -26,6 +26,7 @@ import (
 )
 
 type target struct {
+	Path                                             string
 	Duration                                         bool
 	Source, Token, Address, User, Password, Database string
 	Plaintext                                        bool
@@ -52,11 +53,18 @@ func (c config) valid() bool {
 		if e != nil || host == "" || err != nil || n < 1 || n > 65535 || bad != nil || len(t.Token) != 64 || seen[t.Token] || !business.Source(t.Source) {
 			return false
 		}
-		if t.Duration && t.Source != "pg_worker" {
+		if t.Path != "" && t.Source != "health_http" || t.Duration && t.Source != "pg_worker" {
 			return false
 		}
 		seen[t.Token] = true
 		switch t.Source {
+		case "health_http", "health_tcp":
+			if t.User != "" || t.Password != "" || t.Database != "" || t.Key != "" || t.Type != "" || t.DB != 0 || strings.ContainsAny(host, "@/?#%") {
+				return false
+			}
+			if t.Source == "health_http" && !healthPath.MatchString(t.Path) {
+				return false
+			}
 		case "queue":
 			if t.Key == "" || len(t.Key) > 512 || t.Type != "list" && t.Type != "zset" && t.Type != "stream" {
 				return false
@@ -222,7 +230,9 @@ func (t target) measure() business.Sample {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var s business.Sample
-	if t.Source == "postgres" || t.Source == "worker_stats" || strings.HasPrefix(t.Source, "pg_") {
+	if t.Source == "health_http" || t.Source == "health_tcp" {
+		s = t.probe(ctx)
+	} else if t.Source == "postgres" || t.Source == "worker_stats" || strings.HasPrefix(t.Source, "pg_") {
 		s = t.pg(ctx)
 	} else {
 		s = t.cache(ctx)
@@ -235,28 +245,33 @@ func (t target) measure() business.Sample {
 
 // Retry only idempotent sample receipts, within the server freshness window.
 // A lost response reuses exactly the same source, observation time and body.
-func (t target) deliver(ctx context.Context, client *http.Client, origin string, raw []byte, backoff time.Duration) bool {
+func (t target) deliver(ctx context.Context, client *http.Client, origin string, raw []byte, backoff time.Duration) (ack, keep bool) {
 	for {
 		req, err := http.NewRequestWithContext(ctx, "POST", origin+"/api/pascal/v1/receipt", bytes.NewReader(raw))
 		if err != nil {
-			return false
+			return false, false
 		}
 		req.Header.Set("Authorization", "Bearer "+t.Token)
 		req.Header.Set("Content-Type", "application/json")
 		res, err := client.Do(req)
 		if err == nil {
+			var reply struct{ OK bool }
+			if res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&reply) == nil && reply.OK {
+				res.Body.Close()
+				return true, true
+			}
 			res.Body.Close()
 			switch res.StatusCode {
 			case 401, 403:
-				return false
-			case 408, 429, 500, 502, 503, 504:
+				return false, false
+			case 200, 408, 429, 500, 502, 503, 504:
 			default:
-				return true
+				return false, true
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return true
+			return false, true
 		case <-time.After(backoff):
 		}
 		backoff = min(backoff*2, 5*time.Second)
@@ -266,6 +281,8 @@ func (t target) deliver(ctx context.Context, client *http.Client, origin string,
 func (t target) run(c config, once bool) bool {
 	client := http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	interval := time.Duration(c.Seconds) * time.Second
+	var q *spool
+	dir := os.Getenv("PASCAL_SPOOL")
 	for {
 		start := time.Now()
 		s := t.measure()
@@ -273,9 +290,28 @@ func (t target) run(c config, once bool) bool {
 			fmt.Println(t.Source, s.Failure == "")
 			return s.Failure == ""
 		}
-		raw, _ := json.Marshal(map[string]any{"event": "sample", "run": start.Unix(), "sample": s})
+		body := map[string]any{"event": "sample", "run": start.Unix(), "sample": s}
+		if dir != "" {
+			if q == nil {
+				q, _ = t.openSpool(dir, c.Origin)
+			}
+			stats := business.Buffer{}
+			if q == nil || q.push(business.Observation{Run: start.Unix(), Sample: s}) != nil {
+				stats.Unavailable = true
+				fmt.Fprintln(os.Stderr, "observer: local buffer unavailable")
+			}
+			if q != nil {
+				stats.Pending = max(len(q.Pending)-1, 0)
+				stats.Dropped = q.Dropped
+			}
+			body["buffer"] = stats
+		}
+		raw, _ := json.Marshal(body)
 		ctx, cancel := context.WithDeadline(context.Background(), start.Add(min(50*time.Second, interval-time.Second)))
-		keep := t.deliver(ctx, &client, c.Origin, raw, time.Second)
+		ack, keep := t.deliver(ctx, &client, c.Origin, raw, time.Second)
+		if ack && q != nil {
+			keep = q.flush(ctx, t, &client, c.Origin, start.Unix())
+		}
 		cancel()
 		if !keep {
 			return false

@@ -27,7 +27,9 @@ func (a *aggregate) add(p point) {
 		a.Signals = &signals{Partial: a.Samples > 0}
 	}
 	a.Signals.observe(p)
-	a.Last = p
+	if a.Samples == 0 || p.At >= a.Last.At {
+		a.Last = p
+	}
 	a.Samples++
 	if a.Worst == "" || p.State == "bad" || p.State == "warn" && a.Worst != "bad" || a.Worst == "ok" {
 		a.Worst = p.State

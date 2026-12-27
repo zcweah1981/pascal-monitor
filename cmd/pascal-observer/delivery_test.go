@@ -23,13 +23,15 @@ func TestReceiptSurvivesShortOutage(t *testing.T) {
 			}
 			if calls == 1 {
 				w.WriteHeader(tc.status)
+			} else {
+				io.WriteString(w, `{"ok":true}`)
 			}
 		}))
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		keep := (target{Token: "scope"}).deliver(ctx, server.Client(), server.URL, []byte("same sample"), time.Millisecond)
+		ack, keep := (target{Token: "scope"}).deliver(ctx, server.Client(), server.URL, []byte("same sample"), time.Millisecond)
 		cancel()
 		server.Close()
-		if keep != tc.keep || calls != tc.requests {
+		if ack != (tc.requests == 2) || keep != tc.keep || calls != tc.requests {
 			t.Fatal(tc.status, keep, calls)
 		}
 	}
@@ -39,7 +41,7 @@ func TestExpiryStopsRetry(t *testing.T) {
 	defer s.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if !(target{}).deliver(ctx, s.Client(), s.URL, nil, time.Second) || ctx.Err() == nil {
+	if _, keep := (target{}).deliver(ctx, s.Client(), s.URL, nil, time.Second); !keep || ctx.Err() == nil {
 		t.Fatal("did not stop at deadline")
 	}
 }

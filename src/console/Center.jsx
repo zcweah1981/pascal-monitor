@@ -432,6 +432,20 @@ export function Impact({ event, catalog, go }) {
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
             : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
+      {target?.job && <div>
+        <b>{event.Message}</b>
+        <p>{event.Message === '超过采样期限'
+          ? '观察器未及时上报。先检查观察器、网络和本地缓冲，再对照关联服务。'
+          : event.Message === '观察器本地缓冲不可用'
+            ? '检查观察器的存储空间、挂载和目录权限。'
+            : '请对照关联组件的独立健康检查，确认实际影响。'}</p>
+        <div className="row">
+          <button className="border" onClick={() => go('resources',target.key)}>检查采样与趋势</button>
+          {catalog.edges.filter(e => e.from === target.key).map(e => nodes.get(e.to)).filter(Boolean).map(n =>
+            <button key={n.key} className="border" onClick={() => go('resources',n.key)}>{n.name} · {n.latest?.Text || '暂无读数'}</button>
+          )}
+        </div>
+      </div>}
       {internal && <div className="row">
         <b>当前主机 · {target.host}</b>
         {target.latest?.Instance && <small>实例 {target.latest.Instance.slice(0,12)}</small>}

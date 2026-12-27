@@ -403,6 +403,47 @@ async function flow(browser) {
       await page.getByLabel('回放时间').fill(String(failed.incident.Opened))
       await page.getByText(/当时响应 · HTTP 200/).waitFor()
       await page.locator('.impactPanel').waitFor()
+    } else if (metricFlow && process.env.PM_PROBE_FLOW) {
+      stage = 'health setup'
+      await nav(page,'安装与集成')
+      const entry = page.locator('.entry')
+      await button(entry,'创建项目').click()
+      const box = page.locator('dialog')
+      await box.getByLabel('项目名称').fill('探针验证')
+      await button(box,'创建项目').click()
+      await box.waitFor({state:'hidden'})
+      const form = entry.locator('details').filter({hasText:'任务与 AI 助手'})
+      await form.locator('summary').click()
+      await form.getByLabel('来源').selectOption('health_http')
+      await form.getByLabel('任务名称').fill('就绪探针')
+      await click('预览任务')
+      await click('确认接入任务')
+      const token = await form.locator('code').innerText()
+      const job = (await catalog()).resources[0].job
+      await click('已保存令牌')
+      await enable()
+      stage = 'health incident'
+      const report = async Status => {
+        await page.waitForTimeout(1200)
+        const run = Date.parse((await ctx.request.get(url+'/ready')).headers().date)/1000
+        await post('receipt',{event:'sample',run,buffer:{Pending:0},sample:{MS:7,Status}},token)
+      }
+      await report(503)
+      await deliver('告警')
+      await post('receipt',{event:'backfill',points:[{run:job.Created-1,sample:{Status:204,MS:50}}]},token)
+      await acknowledge()
+      await page.getByText('检查采样与趋势').first().waitFor()
+      assert.equal((await catalog()).resources[0].job.Phase,'bad')
+      await report(200)
+      await deliver('恢复')
+      await nav(page,'项目')
+      await click('打开项目 探针验证')
+      await page.locator('summary').filter({hasText:'就绪探针'}).first().click()
+      await page.getByText(/累计补传 1 项/).first().waitFor()
+      await page.getByText(/HTTP 200 · 7 ms/).first().waitFor()
+      await click('回放')
+      await page.getByLabel('回放时间').fill(String((await catalog()).events[0].Opened))
+      await page.getByText(/HTTP 503 · 7 ms/).first().waitFor()
     } else if (metricFlow) {
       stage = 'queue setup'
       await nav(page, '安装与集成')
@@ -559,7 +600,7 @@ async function flow(browser) {
     }
     assert.deepEqual(errors,[])
     await ctx.close()
-    console.log('PASS',siteFlow?'site':metricFlow?'queue':'task','alert, ack, recovery and replay',received)
+    console.log('PASS',siteFlow?'site':process.env.PM_PROBE_FLOW?'probe':metricFlow?'queue':'task','alert, ack, recovery and replay',received)
     return
   }
   if (process.env.PM_BRIEF_ONLY === '1') {

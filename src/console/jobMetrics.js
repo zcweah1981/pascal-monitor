@@ -27,6 +27,6 @@ export function jobValue(point, key) {
 // Raw receipt times can differ from source timestamps during a rollout.
 export function observationPoint(p) {
   if (!p.Job?.Sample || !p.Job.Run) return p
-  const lag = p.At - p.Job.Run
+  const lag = (p.Job.Received || p.At) - p.Job.Run
   return {...p, At:p.Job.Run, ReceiptLag:lag >= 0 ? lag : null}
 }
