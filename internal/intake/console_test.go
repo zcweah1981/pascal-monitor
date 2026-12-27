@@ -298,6 +298,8 @@ func TestUpgradeAndConsole(t *testing.T) {
 	edit.Title = c.Projects[1].Title
 	do(&admin, "project-merge", edit, 409)
 	edit.Generation++
+	do(&admin, "project-merge", edit, 409)
+	edit.Digest = do(&admin, "merge-preview", edit, 200).Merge.Digest
 	do(&admin, "project-merge", edit, 200)
 	draft.Generation = 3
 	draft.Choices[0].Mode = "ignore"

@@ -1,3 +1,4 @@
+import { scopeLabel } from './console/business.js'
 import React, { useState } from 'react'
 
 const sources = { worker: 'Worker / Cron', hermes: 'Hermes Agent', openclaw: 'OpenClaw', n8n: 'n8n' }
@@ -71,7 +72,7 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
       <form onSubmit={submit}>
         <fieldset disabled={busy}>
           {!plan ? <>
-            <label>所属项目<select name="project" defaultValue={current?.id}>{catalog.projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
+            <label>所属项目<select name="project" defaultValue={current?.id}>{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}</select></label>
             <label>任务名称<input name="task" required maxLength={48} /></label>
             <label>来源<select name="source">{Object.entries(sources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
             <label>等待开始上限（秒）<input type="number" name="interval" required min={10} max={2592000} defaultValue={3900} /></label>

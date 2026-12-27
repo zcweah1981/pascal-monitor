@@ -185,6 +185,9 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 		if e = addPlatform(tx, o.Space, in.Name, id, a.Provider, *v.Snapshot, now); e != nil {
 			return e
 		}
+		if e = validateStage(tx, o.Space, in.Name, in.Name, ""); e != nil {
+			return e
+		}
 	}
 	if e = db.record(tx, o.Space, platformPrefix+id, platformPoint(*v.Snapshot, "", now), now); e != nil {
 		return e

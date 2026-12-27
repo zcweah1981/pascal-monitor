@@ -1,3 +1,4 @@
+import { scopeLabel } from './console/business.js'
 import React, { useState } from 'react'
 import { Cloud, ShieldCheck, ArrowRight } from '@phosphor-icons/react'
 import './hosted.css'
@@ -200,7 +201,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
           {choices.filter(c => c.ID === selected.ID).map(c => <option key={c.Env} value={c.Env}>{c.Label}</option>)}
         </select></label>
         <label>关联到 Pascal 项目<select value={current?.id || ''} onChange={e => select(e.target.value)}>
-          {catalog.projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+          {catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}
         </select></label>
         {!current && <small>请先在接入中心创建项目。</small>}
         <div className="row"><button onClick={() => reset(1)}>上一步</button><button className="primary" disabled={!current} onClick={() => act('hosted-preview')}>预览关联</button></div>

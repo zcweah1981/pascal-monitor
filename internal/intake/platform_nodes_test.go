@@ -14,7 +14,7 @@ func TestPlatformMigration(t *testing.T) {
 	}
 	_, err := db.Exec(`INSERT INTO projects VALUES('a','p','Store');
  INSERT INTO hosted_apps VALUES('a','bound','p','vercel','unique',X'01','{"Name":"Shop","Label":"生产","Env":"production","State":"READY","Deployment":"old"}',1,1,'');
- PRAGMA user_version=15;`)
+ DROP TABLE dismissed_dependencies; DROP TABLE project_environments; PRAGMA user_version=15;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestPlatformMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	scanCount(t, db, 16, "PRAGMA user_version")
+	scanCount(t, db, 17, "PRAGMA user_version")
 	scanCount(t, db, 1, "SELECT count(*) FROM project_resources WHERE resource='@web/platform/bound'")
 	scanCount(t, db, 1, "SELECT count(*) FROM checks WHERE kind='platform'")
 	scanCount(t, db, 1, "SELECT count(*) FROM topology_versions")

@@ -1,3 +1,4 @@
+import { scopeLabel } from './business.js'
 import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
 import React, { useState } from 'react'
@@ -118,7 +119,7 @@ export function Entry({ page, catalog, data, request, go, Modal, add, reload, in
               {stale && <span className="warn">预览已失效，请返回修改。</span>}
             </> : <>
               <label>所属项目<select required value={current?.id || ''} onChange={e => choose(e.target.value)}>
-                {catalog.projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                {catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}
               </select></label>
               <label>公开网址<input autoFocus required type="url" placeholder="https://example.com/health" value={url} onChange={e => change(e.target.value)} /></label>
               <small>仅接入有权检测的公网地址。使用标准端口和公开路径，不含密钥或参数。请优先填写跳转后的网址。</small>

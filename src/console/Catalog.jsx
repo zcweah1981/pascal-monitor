@@ -1,4 +1,5 @@
-import { bindingProofs, classifyBusinesses } from './business.js'
+import { Environments, Deployments } from './Environments.jsx'
+import { bindingProofs, classifyBusinesses, scopeLabel } from './business.js'
 import { JobStatus } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { Entry } from './Entry.jsx'
@@ -224,6 +225,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
           {scan.business && (
             <div className="row scanGroups">
               <small>{scan.hint}</small>
+              {scan.remembered && <button type="button" className="border" onClick={() => assignGroup(scan.remembered)}>沿用已确认归属 · {scan.remembered}</button>}
               <label>业务项目 <input value={groupTitle} maxLength={48} placeholder="输入业务项目名"
                 onChange={e => setGroupTitle(e.target.value)} /></label>
               <button className="border" disabled={busy || !groupTitle.trim() || infrastructureName(groupTitle)}
@@ -239,7 +241,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
                     if (title) assignGroup(title)
                   }}>
                   <option value="">选择已有项目</option>
-                  {catalog.projects.map(p => <option key={p.id} value={p.title}>{p.title}</option>)}
+                  {catalog.projects.map(p => <option key={p.id} value={p.title}>{scopeLabel(p)}</option>)}
                 </select>
               </label>
               <small>{scan.business ? '已选共享节点保留原有归属，并关联到所选项目。' : '应用于全部已选的新资源，包括筛选隐藏项。已登记资源保持原归属。'}</small>
@@ -323,7 +325,7 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }
     return '核对归属'
   }
   const reason = p => [
-    ...p.platforms, p.owner && '可能属于 ' + p.owner, p.peer && '同名业务线索 ' + p.peer,
+    ...p.platforms, p.remembered ? '同机服务已归入 ' + p.owner : p.owner && '可能属于 ' + p.owner, p.peer && '同名业务线索 ' + p.peer,
     p.duplicates > 1 && '同一入口见于 ' + p.duplicates + ' 台主机',
     p.sites.length ? p.sites.join('、') : 'Compose · ' + p.services.join('、'),
   ].filter(Boolean).join(' · ')
@@ -334,7 +336,7 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }
     const next = action(p)
     if (next === '更新发现') return rescan([p.host])
     if (next === '查看发现') return go('discovery', p.host)
-    if (next === '核对归属') start({ ...p.scan, business: p.title, needsOwner: p.needsOwner, hint: [p.category, p.environment, reason(p)].join(' · ') })
+    if (next === '核对归属') start({ ...p.scan, business: p.title, needsOwner: p.needsOwner, remembered: p.remembered, hint: [p.category, p.environment, reason(p)].join(' · ') })
   }
   return <>
     {!!failed.length && <p role="alert" className="warn">未能读取 {failed.join('、')} 的发现记录，请刷新重试。</p>}
@@ -392,6 +394,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const [title, edit] = useState('')
   const [error, warn] = useState('')
   const [busy, lock] = useState(false)
+  const [merge, setMerge] = useState(null)
   const project = projects.find((p) => p.id === id)
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
   const list = project ? members(project) : groups[stage]
@@ -411,11 +414,19 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     lock(true)
     try {
       if (op === 'project-rename' && infrastructureName(title)) return warn('请使用业务项目名称')
-      await request(op, { space: data.Space, generation, name: id, title: title.trim() })
+      const body = { space: data.Space, generation, name: id, title: title.trim() }
+      if (op === 'project-merge' && !merge) {
+        const result = await request('merge-preview', body)
+        setMerge(result.Merge)
+        warn('')
+        return
+      }
+      await request(op, { ...body, digest: merge?.Digest })
       choose()
       reload()
     } catch (e) {
-      warn(e.message)
+      setMerge(null)
+      warn(op === 'project-merge' && e.status === 409 ? '请刷新目录并核对环境与来源策略。有关联环境或独立策略的来源不能直接合并。' : e.message)
     } finally {
       lock(false)
     }
@@ -431,14 +442,15 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     )
   if (page === 'projects' && !project) {
     const projectRow = (p) => {
-      const all = members(p)
+      const test = projects.find(t => t.parent === p.id)
+      const all = test ? resources.filter(n => n.projects.includes(p.title) || n.projects.includes(test.title)) : members(p)
       return [
         p.title,
         all.some((n) => n.kind === 'site') ? '含网站入口' : '无网站入口',
         new Set(all.map((n) => n.host).filter(Boolean)).size,
         all.length,
         all.filter((n) => n.projects.length > 1).length,
-        summary(all),
+        test ? '生产 · ' + summary(members(p)) + ' / 测试 · ' + summary(members(test)) : summary(all),
       ]
     }
     return (
@@ -446,7 +458,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
         {data.Role !== 'viewer' && <button className="border" onClick={() => go('discovery')}>创建项目与接入资源</button>}
         <Table
           key={query}
-          items={projects.filter((p) => matches(projectRow(p), query))}
+          items={projects.filter((p) => !p.parent && matches([...projectRow(p), ...projects.filter(t => t.parent === p.id).map(t => t.title)], query))}
           columns={['项目名称', '入口类型', '主机', '资源', '共享资源', '监控状态']}
           values={projectRow}
           select={choose}
@@ -494,18 +506,20 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
         <div className="between scanGroups">
           <div className="row">
             <button onClick={() => choose()}>全部项目</button>
-            <h2>{project.title}</h2>
+            <h2>{projects.find(p => p.id === project.parent)?.title || project.title}</h2>
+            <Environments {...{ project, catalog, data, choose, request, reload, Modal }} />
             <small>{hosts.length} 台主机 · {list.length} 项资源</small>
           </div>
           {data.Role !== 'viewer' && (
             <div className="row">
-              {data.Role === 'owner' && list.length > 0 && list.every(n => n.kind === 'host') &&
+              {data.Role === 'owner' && !project.stage && list.length > 0 && list.every(n => n.kind === 'host') &&
                 <button disabled={busy} onClick={() => { action('project-release-hosts'); edit(project.title); warn('') }}>转为独立主机</button>}
               {['project-rename', 'project-merge'].map((k, i) => (
                 <button
                   key={k}
-                  disabled={busy || (i === 1 && projects.length === 1)}
+                  disabled={busy || (i === 1 && (projects.length === 1 || !!project.stage))}
                   onClick={() => {
+                    setMerge(null)
                     action(k)
                     edit('')
                     warn('')
@@ -532,20 +546,26 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
             />
           ) : (
             <>
-              <select aria-label="合并目标" value={title} onChange={(e) => edit(e.target.value)}>
+              <select aria-label="合并目标" disabled={busy} value={title} onChange={(e) => { edit(e.target.value); setMerge(null); warn('') }}>
                 <option value="">选择目标项目</option>
                 {projects
                   .filter((p) => p.id !== id)
                   .map((p) => (
-                    <option key={p.id}>{p.title}</option>
+                    <option key={p.id} value={p.title}>{scopeLabel(p)}</option>
                   ))}
               </select>
-              <small>归属将移到目标项目，原项目及其项目策略将移除。资源级策略保留。</small>
+              {merge ? (
+                <div>
+                  <strong>{project.title} → {title} · {merge.Hosts.length} 台主机</strong>
+                  <p>{merge.Hosts.join('、') || '无主机'} · 共 {merge.Resources} 项资源 · 两边共有 {merge.Shared} 项 · {merge.Archived} 项非在管</p>
+                  <small>{merge.Checks} 项检查 · {merge.Dependencies} 条依赖。来源归入目标，沿用目标的项目策略，保留资源级策略与历史。</small>
+                </div>
+              ) : <small>先预览去重结果。来源有独立策略或环境关联时不可直接合并。</small>}
             </>
           )}
-          <button onClick={() => action('')}>取消</button>
+          <button disabled={busy} onClick={() => { action(''); setMerge(null) }}>取消</button>
           <button className="primary" disabled={busy || !title.trim()} onClick={save}>
-            {op === 'project-release-hosts' ? '确认转为独立主机' : op === 'project-rename' ? '确认改名' : '确认合并'}
+            {op === 'project-release-hosts' ? '确认转为独立主机' : op === 'project-rename' ? '确认改名' : merge ? '确认合并' : '预览合并'}
           </button>
           {error && (
             <span className="red" role="alert">
@@ -554,6 +574,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
           )}
         </div>
       )}
+      {project && view === '概览' && !!list.length && <Deployments list={list} query={query} show={n => openView('明细表', n)} />}
       {project && view === '概览' && <JobStatus {...{ catalog, project }} />}
       {project && view === '概览' && <Hosted {...{ catalog, data, project, go }} />}
       {project && (

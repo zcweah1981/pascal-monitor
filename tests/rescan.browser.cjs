@@ -34,7 +34,10 @@ async function flow(browser) {
   ctx.setDefaultTimeout(process.env.PM_LIVE === '1' ? 60000 : process.env.PM_BRIEF_ONLY === '1' ? 45000 : 9000)
   ctx.on('page', (p) => p.on('pageerror', (e) => errors.push(e.name)))
   const page = await ctx.newPage()
-  const click = (s) => button(page, s).click()
+  const click = async s => {
+    try { await button(page, s).click() }
+    catch (e) { if (process.env.PM_ENV_FLOW === '1') stage += ' · ' + s; throw e }
+  }
   await page.goto(url)
   await click('使用邀请码')
   await page.locator('[name=name]').fill('admin')
@@ -51,7 +54,7 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
-  if (process.env.PM_BUSINESS_FLOW === '1') {
+  if (process.env.PM_BUSINESS_FLOW === '1' || process.env.PM_ENV_FLOW === '1') {
     stage = 'business grouping'
     const host = 'west'
     const { Pairs } = await post('pair-hosts', { hosts: [host] })
@@ -113,6 +116,65 @@ async function flow(browser) {
     assert.equal(after.resources.length,3)
     assert.deepEqual(after.resources.find(n=>n.kind==='host').projects.sort(),['photos','shop'])
     assert.deepEqual(errors,[])
+    if (process.env.PM_ENV_FLOW === '1') {
+      stage = 'environment pair'
+      const prod = after.projects.find(p => p.title === 'shop').id
+      const test = after.projects.find(p => p.title === 'photos').id
+      await click('打开项目 shop')
+      await click('添加测试环境')
+      await page.getByLabel('测试环境来源').selectOption(test)
+      await click('确认添加环境')
+      const picker = page.getByLabel('切换环境')
+      await picker.selectOption(test)
+      await page.getByText(/部署与共享资源/).click()
+      assert.equal((await catalog()).projects.find(p => p.id === test).parent, prod)
+      await click('分级策略')
+      await page.locator('input[name=Failures]').fill('5')
+      await click('保存分级策略')
+      await page.getByText('分级策略已保存').waitFor()
+      const policy = async target => (await post('workbench',{target,revision:1})).Board.Project?.Failures
+      assert.equal(await policy(test),5)
+      assert.notEqual(await policy(prod),5)
+      await page.reload()
+      await nav(page,'项目')
+      await click('打开项目 shop')
+      await picker.waitFor()
+      assert.equal(await picker.inputValue(),prod)
+      await page.setViewportSize({width:390,height:844})
+      await click('管理环境')
+      await layout(page)
+      await click('确认解除关联')
+      await picker.waitFor({state:'detached'})
+      await page.setViewportSize({width:1440,height:900})
+      stage = 'cross-host merge'
+      const east = (await post('pair-hosts',{hosts:['east']})).Pairs[0]
+      const reg = await post('pair',{host:'east'},east.Code)
+      await post('heartbeat',{},reg.token)
+      await post('snapshots',{version:2,host:'east',docker:'ok',proxy:'unchecked',collectedAt:new Date().toISOString(),
+        routes:[],services:[{...app('east','f'),project:'annex'}]},reg.token)
+      await page.reload()
+      await nav(page,'项目')
+      await click('全部项目')
+      await page.getByRole('button',{name:'annex',exact:true}).first().waitFor()
+      await click('annex')
+      await click('初始化预览')
+      await click('确认入库')
+      await button(page,'确认入库').waitFor({state:'detached'})
+      await page.locator('td[data-field="项目名称"]').getByRole('button',{name:'annex',exact:true}).click()
+      await click('合并项目')
+      await page.getByLabel('合并目标').selectOption('shop')
+      await click('预览合并')
+      await page.getByText(/annex → shop · 2 台主机/).waitFor()
+      assert.equal((await catalog()).projects.length,3)
+      await click('确认合并')
+      await button(page,'确认合并').waitFor({state:'detached'})
+      const result = await catalog()
+      assert.equal(result.projects.length,2)
+      assert.equal(result.resources.filter(n=>n.projects.includes('shop')).length,4)
+      assert.equal(await policy(test),5)
+      assert.deepEqual(errors,[])
+      console.log('PASS environment persistence, scoped policy, detach, two-host merge')
+    }
     console.log('PASS separate businesses, one shared host, preview gate, themes and widths')
     await ctx.close()
     return

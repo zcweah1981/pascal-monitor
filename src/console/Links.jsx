@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { dependencyHints } from './business.js'
 import { kinds, origin, envName } from './discovery.js'
 
 const label = (n) => [origin(n), n.name, kinds[n.kind], n.key.slice(-6)].filter(Boolean).join(' · ')
@@ -12,6 +13,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
     (e) => e.evidence.startsWith('manual:') && nodes.has(e.from) && nodes.has(e.to),
   )
   const sources = list.filter(n => ['site', 'container', 'systemd', 'database', 'job', 'platform'].includes(n.kind))
+  const suggestions = dependencyHints(list, catalog, project)
   const mode = editing?.mode
   const sharing = mode === 'share' || mode === 'unshare'
   const options = catalog.resources.filter(n => n.kind !== 'host' && (mode === 'share'
@@ -27,6 +29,15 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
     const n = sources.find((v) => v.key === focus) || sources[0]
     edit({ mode, source: n?.key || '', target: '', env: '', generation: catalog.generation })
     warn('')
+  }
+  async function dismiss(left, right) {
+    if (busy) return
+    lock(true)
+    warn('')
+    try {
+      await request('dismiss-dependency', {space, name: project.id, generation: catalog.generation, source: left.key, target: right.key})
+      reload()
+    } catch (e) { warn(e.message) } finally { lock(false) }
   }
   async function save(e) {
     e.preventDefault()
@@ -52,6 +63,23 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
       <button className="border" onClick={() => start()}>
         管理依赖 · {links.length}
       </button>
+      {!editing && error && <span role="alert" className="red">{error}</span>}
+      {!!suggestions.length && (
+        <details>
+          <summary>待确认依赖 · {suggestions.length}</summary>
+          <small>按平台绑定与网站域名精确匹配，请核对重定向和实际流量再确认。忽略后仍可通过管理依赖手动关联。</small>
+          {suggestions.map(({left, right, type}) => (
+            <div key={left.key} className="row">
+              <span>{type} · {left.name} → {right.name}</span>
+              <button className="border" onClick={() => {
+                edit({mode:'link',source:left.key,target:right.key,env:project.stage === 'testing' ? 'preview' : 'production',generation:catalog.generation})
+                warn('')
+              }}>核对依赖</button>
+              <button disabled={busy} onClick={() => dismiss(left, right)}>不再推荐</button>
+            </div>
+          ))}
+        </details>
+      )}
       {editing && (
         <Modal close={() => edit(null)}>
           <form className="fields" onSubmit={save}>

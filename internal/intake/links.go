@@ -24,6 +24,21 @@ func editDependency(tx *sql.Tx, space, op string, in input) error {
 	if !valid {
 		return conflict
 	}
+	if op == "dismiss-dependency" {
+		res, e := tx.Exec(`INSERT INTO dismissed_dependencies
+ SELECT a.space,a.key,b.key FROM active_resources a JOIN active_resources b ON a.space=b.space
+ WHERE a.space=? AND a.key=? AND b.key=? AND a.host='' AND b.host=''
+ AND json_extract(CAST(a.node AS TEXT),'$.kind')='site' AND json_extract(CAST(b.node AS TEXT),'$.kind')='platform'
+ AND NOT EXISTS(SELECT 1 FROM dependencies d WHERE d.space=a.space AND d.source=a.key AND d.target=b.key)
+ ON CONFLICT DO NOTHING`, space, in.Source, in.Target)
+		if e != nil {
+			return e
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return conflict
+		}
+		return nil
+	}
 	var result sql.Result
 	if op == "unlink" {
 		result, err = tx.Exec(`DELETE FROM dependencies WHERE space=? AND source=? AND target=? AND evidence LIKE 'manual:%'`, space, in.Source, in.Target)
@@ -48,8 +63,16 @@ func editDependency(tx *sql.Tx, space, op string, in input) error {
 		return err
 	}
 	n, err := result.RowsAffected()
-	if err == nil && n != 1 {
+	if err != nil {
+		return err
+	}
+	if n != 1 {
 		return conflict
+	}
+	if op == "unlink" {
+		_, err = tx.Exec(`INSERT INTO dismissed_dependencies SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM resources WHERE space=? AND key=? AND json_extract(CAST(node AS TEXT),'$.kind')='platform') ON CONFLICT DO NOTHING`, space, in.Source, in.Target, space, in.Target)
+	} else {
+		_, err = tx.Exec("DELETE FROM dismissed_dependencies WHERE space=? AND source=? AND target=?", space, in.Source, in.Target)
 	}
 	return err
 }

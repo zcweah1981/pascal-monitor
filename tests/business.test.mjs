@@ -31,7 +31,7 @@ test('按业务预览仅选中该业务与必要共享节点，保留原归属�
  assert.equal(rows[5].mode,'defer')
 })
 
-import { classifyBusinesses, bindingProofs } from '../src/console/business.js'
+import { classifyBusinesses, bindingProofs, dependencyHints, deploymentRows } from '../src/console/business.js'
 
 const group = (title, site, service='web', machine='east') => ({
   title, host:machine, sites:site ? [site] : [], services:[service], roles:[service],
@@ -103,4 +103,29 @@ test('跨机线索只按相同业务且域名配对识别生产候选，平台�
   const standalone=reviewScan({graph:{...graph,candidates:[host,db]}},catalog)
   assert.equal(standalone.rows[1].mode,'defer')
   assert.deepEqual(standalone.rows[0].projects,[])
+})
+
+test('同机部署沿用用户归属，冲突、异机、空空间不套用记忆',()=>{
+  const local={...store,host:'east',projects:['Renamed'],evidence:'compose:api/db'}
+  const remote={...local,host:'west',projects:['Other']}
+  const review=resources=>classifyBusinesses([group('api','api.example')],{...catalog,resources})[0]
+  assert.equal(review([local,remote]).remembered,'Renamed')
+  assert.equal(review([remote]).remembered,undefined)
+  assert.equal(review([]).remembered,undefined)
+  assert.equal(review([local,{...remote,host:'east'}]).owner,'')
+  assert.equal(deploymentRows([local,remote]).length,2)
+})
+
+test('只给出同环境唯一精确入口，已纠正、歧义和失效绑定均不推荐',()=>{
+  const scope={id:'p',stage:'production'}
+  const app={Provider:'vercel',ID:'1',Project:'p',Snapshot:{ID:'api',Domains:['shop.example']}}
+  const list=[web,...['1','2'].map(id=>({key:'@web/platform/'+id,provider:'vercel',environment:'production'}))]
+  const hints=(hosted,edges=[])=>dependencyHints(list,{hosted,edges},scope)
+  assert.equal(hints([app]).length,1)
+  assert.deepEqual(dependencyHints(list,{hosted:[app],edges:[],dismissed:[[web.key,list[1].key]]},scope),[])
+  assert.equal(hints([app,{...app,ID:'2'}]).length,0)
+  assert.equal(hints([{...app,Issue:'denied'}]).length,0)
+  assert.equal(hints([app],[{from:web.key,to:'manual'}]).length,0)
+  scope.stage='testing'
+  assert.equal(hints([app]).length,0)
 })

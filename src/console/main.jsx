@@ -92,6 +92,8 @@ const actions = {
   'task-rejected': '主机拒绝',
   disconnect: 'Agent 卸载',
   confirm: '确认入库',
+  'environment-pair': '关联测试环境',
+  'environment-unpair': '解除环境关联',
   rescan: '请求只读复扫',
   'resource-archive': '归档资源',
   'resource-remove': '移除资源',
@@ -666,7 +668,7 @@ function App() {
     if (branch !== 'projects' || !data?.Space) return
     let active = true
     request('catalog', { space: data.Space, operation: 'baseline' })
-      .then(({ Catalog }) => { if (active) setShortcuts(Catalog.projects) })
+      .then(({ Catalog }) => { if (active) setShortcuts(Catalog.projects.filter(p => !p.parent)) })
       .catch(() => { if (active) setShortcuts([]) })
     return () => { active = false }
   }, [branch, data?.Space])

@@ -32,6 +32,7 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Merge                   *mergePreview     `json:",omitempty"`
 	Hosted                  *hostedPreview    `json:",omitempty"`
 	Impact                  *impact           `json:",omitempty"`
 	Asset                   *assetView        `json:",omitempty"`
@@ -239,6 +240,9 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
 		if err == nil {
+			err = o.Catalog.readEnvironments(tx, o.Space)
+		}
+		if err == nil {
 			err = readHosted(tx, o.Space, o.Catalog, now)
 		}
 		if err == nil && o.Role == "viewer" {
@@ -289,7 +293,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		}
 		return o, tx.Commit()
 	}
-	if op == "share" || op == "unshare" || op == "job-create" || op == "project-create" || op == "web-preview" || op == "web-confirm" || op == "web-cancel" || op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "project-release-hosts" || op == "link" || op == "unlink" {
+	if op == "environment-pair" || op == "environment-unpair" || op == "merge-preview" || op == "share" || op == "unshare" || op == "job-create" || op == "project-create" || op == "web-preview" || op == "web-confirm" || op == "web-cancel" || op == "preview" || op == "confirm" || op == "cancel-preview" || op == "project-rename" || op == "project-merge" || op == "project-release-hosts" || op == "link" || op == "unlink" || op == "dismiss-dependency" {
 		err = o.catalogAction(tx, op, in, now)
 		if err == nil && (op == "project-merge" || (op == "web-confirm" || op == "confirm") && !o.Plan.replayed) {
 			var p policy

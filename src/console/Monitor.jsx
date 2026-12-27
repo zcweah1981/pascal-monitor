@@ -1,6 +1,7 @@
 import { Destination, Impact } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
+import { scopeLabel } from './business.js'
 import { probeOverview } from './vantage.js'
 
 const phase = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
@@ -310,6 +311,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   ]
   const [status, setStatus] = useState('')
   const [project, setProject] = useState('')
+  const projectLabels = Object.fromEntries(projects.map(p => [p.id, scopeLabel(p)]))
   const projectNames = Object.fromEntries(projects.map((p) => [p.id, p.title]))
   const list = events.filter((e) =>
     (!status || e.Phase === status) &&
@@ -385,7 +387,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           filters={<>
             <Filter label="状态" value={status} options={phase} change={setStatus} />
             <Filter label="所属项目" value={project} change={setProject}
-              options={project && !projectNames[project] ? { ...projectNames, [project]: '项目已不可用' } : projectNames} />
+              options={project && !projectNames[project] ? { ...projectLabels, [project]: '项目已不可用' } : projectLabels} />
           </>}
           columns={['事件', '状态', '资源', '项目', '首次发生', '结束或持续时间']}
           values={values}
@@ -407,7 +409,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       <section className="briefing">
         <div>
           <small>
-            {lead ? '今天先处理' : '今日概况'} · {projects.length} 个项目 · {resources.length} 个资源
+            {lead ? '今天先处理' : '今日概况'} · {projects.filter(p => !p.parent).length} 个项目 · {resources.length} 个资源
           </small>
           <h2>
             {lead
@@ -444,7 +446,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         {!catalog.brief && events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
       </small>}
       {projects.length > 0 && <div className="between row">
-        <button onClick={() => go('projects')}>已设监控 · {covered}/{projects.length} 个项目 · {monitored}/{resources.length} 项资源 <ArrowRight /></button>
+        <button onClick={() => go('projects')}>已设监控 · {covered}/{projects.length} {projects.some(p => p.stage) ? '个环境' : '个项目'} · {monitored}/{resources.length} 项资源 <ArrowRight /></button>
         {coverage && <button onClick={() => go('notifications')}>
           {coverage.Enabled ? '已启用 ' + coverage.Enabled + ' 个通知渠道' : '未启用可用渠道 · 配置通知'}
           {coverage.Unavailable > 0 && ' · 配置异常 ' + coverage.Unavailable + ' 个'}
@@ -467,7 +469,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             return (
               <button className="item between" key={p.id} onClick={() => go('projects', p.id)}>
                 <span>
-                  <b>{p.title}</b>
+                  <b>{scopeLabel(p)}</b>
                   <small>
                     {nodes.length} 个资源 · {nodes.filter((n) => n.latest?.At).length} 项有读数
                   </small>

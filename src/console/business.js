@@ -34,6 +34,15 @@ export function classifyBusinesses(items, catalog) {
     if (!bySite.has(site)) bySite.set(site, new Set())
     bySite.get(site).add(p.host)
   }
+  // Only durable, unambiguous assignments on this same host and stack can
+  // suggest an owner for a new service. Match IDs through current memberships.
+  const assigned = new Map()
+  for (const n of catalog.resources || []) {
+    if (!n.host || !n.evidence?.startsWith('compose:')) continue
+    const key = n.host + '/' + n.evidence.slice(8).split('/')[0]
+    const title = n.projects.length === 1 ? n.projects[0] : ''
+    assigned.set(key, assigned.has(key) && assigned.get(key) !== title ? '' : title)
+  }
   const primary = new Map(), staging = new Set()
   for (const p of items) {
     if (infrastructure(p)) continue
@@ -52,7 +61,8 @@ export function classifyBusinesses(items, catalog) {
     const infra = infrastructure(p)
     const name = compact(p.title)
     const base = baseName(p.title)
-    const match = byName.get(byName.has(name) ? name : base)
+    const remembered = assigned.get(p.host + '/' + p.title)
+    const match = remembered ?? byName.get(byName.has(name) ? name : base)
     const owner = match || ''
     const peer = match === undefined && name !== base && primary.get(base)
     const platforms = [...new Set(p.sites.flatMap(site => [...(bindings.get(site.toLowerCase()) || [])]))]
@@ -61,7 +71,7 @@ export function classifyBusinesses(items, catalog) {
     const category = infra ? '基础设施' : test ? '测试环境' : owner ? '已有项目组件' : peer ? '组件候选' : p.sites.length ? '独立业务候选' : '待核对'
     const duplicates = Math.max(0, ...p.sites.map(s => bySite.get(s).size))
     const needsOwner = Boolean(infra || test || match !== undefined || peer || platforms.length || duplicates > 1)
-    return { ...p, owner, peer, category, environment, duplicates, platforms, needsOwner }
+    return { ...p, owner, remembered, peer, category, environment, duplicates, platforms, needsOwner }
   })
 }
 
@@ -95,4 +105,36 @@ export function bindingProofs(nodes, hosted, projectID) {
     apps.push({ node: n, snapshot: s })
   }
   return proofs
+}
+
+export function dependencyHints(list, catalog, project) {
+  const bindings = bindingProofs(list, catalog.hosted, project.id)
+  const connected = new Set(catalog.edges.map(e => e.from))
+  const dismissed = new Set((catalog.dismissed || []).map(pair => JSON.stringify(pair)))
+  const hints = bindings.filter(({ left, right }) => left.kind === 'site' && !connected.has(left.key) &&
+    (!project.stage || !right.environment || right.environment === (project.stage === 'testing' ? 'preview' : 'production')))
+  const seen = new Set(), ambiguous = new Set()
+  for (const {left} of hints) {
+    if (seen.has(left.key)) ambiguous.add(left.key)
+    seen.add(left.key)
+  }
+  return hints.filter(({left,right}) => !ambiguous.has(left.key) && !dismissed.has(JSON.stringify([left.key,right.key])))
+}
+
+export function deploymentRows(list) {
+  const rows = new Map()
+  for (const n of list) {
+    const stack = n.evidence?.startsWith('compose:') ? n.evidence.slice(8).split('/')[0] : ''
+    const source = n.host || n.provider || (n.kind === 'job' ? '任务' : '公网')
+    const service = stack && n.key.startsWith(n.host + '/compose/') ? n.key.split('/').slice(2).join(' / ') : stack
+    const label = service || (n.provider ? n.name : n.host ? '主机与入口' : '直接接入')
+    const key = JSON.stringify([source, label])
+    if (!rows.has(key)) rows.set(key, { source, label, nodes: [] })
+    rows.get(key).nodes.push(n)
+  }
+  return [...rows.values()]
+}
+
+export function scopeLabel(p) {
+  return !p.stage ? p.title : p.title + (p.stage === 'testing' ? ' · 测试' : ' · 生产')
 }

@@ -563,7 +563,7 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	if _, e = db.Exec("DROP TABLE job_monitors;DROP TABLE hosted_apps;DROP TABLE http_assertions;DROP VIEW active_resources;DROP TABLE resource_lifecycle;UPDATE pascal_meta SET version=10;CREATE TABLE active_resources(guard INT)"); e != nil {
+	if _, e = db.Exec("DROP TABLE dismissed_dependencies;DROP TABLE project_environments;DROP TABLE job_monitors;DROP TABLE hosted_apps;DROP TABLE http_assertions;DROP VIEW active_resources;DROP TABLE resource_lifecycle;UPDATE pascal_meta SET version=10;CREATE TABLE active_resources(guard INT)"); e != nil {
 		t.Fatal(e)
 	}
 	if next, e := OpenPostgres(dir, path); e == nil {
@@ -580,15 +580,15 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer next.Close()
-	scanCount(t, next, 16, "SELECT version FROM pascal_meta")
-	if _, e = db.Exec("UPDATE pascal_meta SET version=17"); e != nil {
+	scanCount(t, next, 17, "SELECT version FROM pascal_meta")
+	if _, e = db.Exec("UPDATE pascal_meta SET version=18"); e != nil {
 		t.Fatal(e)
 	}
 	if future, e := OpenPostgres(dir, path); e == nil {
 		future.Close()
 		t.Fatal("future schema accepted")
 	}
-	if _, e = db.Exec("UPDATE pascal_meta SET version=16"); e != nil {
+	if _, e = db.Exec("UPDATE pascal_meta SET version=17"); e != nil {
 		t.Fatal(e)
 	}
 	a, e := db.beginWrite(true)

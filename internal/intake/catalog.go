@@ -39,8 +39,10 @@ CREATE TABLE imports(
 PRAGMA user_version=3;`
 
 type project struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	Parent string `json:"parent,omitempty"`
+	Stage  string `json:"stage,omitempty"`
+	ID     string `json:"id"`
+	Title  string `json:"title"`
 }
 type check struct {
 	Kind    string `json:"kind"`
@@ -63,6 +65,7 @@ type resource struct {
 	Checks   []check `json:"checks"`
 }
 type catalog struct {
+	Dismissed  [][2]string      `json:"dismissed,omitempty"`
 	Brief      *dailyBrief      `json:"brief,omitempty"`
 	Hosted     []hostedApp      `json:"hosted,omitempty"`
 	Inactive   []*resource      `json:"inactive,omitempty"`
@@ -320,19 +323,51 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		if err := editMembership(tx, o.Space, op, in); err != nil {
 			return err
 		}
+		if op == "share" {
+			if err := validateStage(tx, o.Space, in.Name, in.Name, ""); err != nil {
+				return err
+			}
+		}
 		if err := refreshChecks(tx, o.Space); err != nil {
 			return err
 		}
 		return o.changed(tx, op, in.Name+" "+in.Target, now)
 	}
-	if op == "link" || op == "unlink" {
+	if op == "link" || op == "unlink" || op == "dismiss-dependency" {
 		if generation != in.Generation {
 			return conflict
+		}
+		if op == "link" {
+			if err := validateStage(tx, o.Space, in.Name, in.Name, in.Operation); err != nil {
+				return err
+			}
 		}
 		if err := editDependency(tx, o.Space, op, in); err != nil {
 			return err
 		}
 		return o.changed(tx, op, in.Source+" → "+in.Target, now)
+	}
+	if op == "environment-pair" || op == "environment-unpair" {
+		if in.Generation != generation {
+			return conflict
+		}
+		return o.environment(tx, op, in, now)
+	}
+	if op == "merge-preview" || op == "project-merge" {
+		if in.Generation != generation {
+			return conflict
+		}
+		plan, err := previewMerge(tx, o.Space, o.User, in)
+		if err != nil {
+			return err
+		}
+		if op == "merge-preview" {
+			o.Merge = plan
+			return nil
+		}
+		if in.Digest != plan.Digest {
+			return conflict
+		}
 	}
 	if op == "project-release-hosts" {
 		if o.Role != "owner" || in.Generation != generation {
@@ -547,6 +582,7 @@ func releaseHosts(tx *sql.Tx, space, id, title string, now int64) error {
  FROM projects p JOIN project_resources m ON p.space=m.space AND p.id=m.project
  JOIN resources r ON r.space=m.space AND r.key=m.resource
  WHERE p.space=? AND p.id=? AND p.title=?
+ AND NOT EXISTS(SELECT 1 FROM project_environments g WHERE g.space=p.space AND p.id IN (g.production,g.testing))
  AND NOT EXISTS(SELECT 1 FROM scoped_policies s WHERE s.space=p.space AND s.scope='project' AND s.target=p.id)`, space, id, title).Scan(&count, &hosts)
 	if err != nil {
 		return err
@@ -682,7 +718,7 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 			return err
 		}
 		if _, err := tx.Exec(`WITH selected AS (SELECT value FROM json_each(?))
- DELETE FROM dependencies WHERE space=? AND source IN (SELECT value FROM selected) AND target IN (SELECT value FROM selected)`, string(keys), space); err != nil {
+ DELETE FROM dependencies WHERE space=? AND evidence NOT LIKE 'manual:%' AND source IN (SELECT value FROM selected) AND target IN (SELECT value FROM selected)`, string(keys), space); err != nil {
 			return err
 		}
 	}

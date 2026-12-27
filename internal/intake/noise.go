@@ -64,7 +64,9 @@ func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message
 			e = tx.QueryRow(`WITH RECURSIVE
  upstream(k,proof) AS (SELECT source,evidence FROM dependencies WHERE space=? AND target=? UNION SELECT source,evidence FROM dependencies JOIN upstream ON target=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence)),
  downstream(k,proof) AS (SELECT target,evidence FROM dependencies WHERE space=? AND source=? UNION SELECT target,evidence FROM dependencies JOIN downstream ON source=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence))
- SELECT cluster FROM incidents WHERE space=? AND rule='check' AND ended=0 AND id<>? AND (resource IN (SELECT k FROM upstream) OR resource IN (SELECT k FROM downstream)) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id).Scan(&cluster)
+ SELECT cluster FROM incidents i WHERE space=? AND rule='check' AND ended=0 AND id<>?
+ AND NOT EXISTS (SELECT 1 FROM project_environments g JOIN project_resources m ON g.space=m.space AND m.project IN (g.production,g.testing)
+ WHERE g.space=i.space AND m.resource IN (i.resource,?) GROUP BY m.project HAVING count(*)=1) AND (resource IN (SELECT k FROM upstream) OR resource IN (SELECT k FROM downstream)) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id, key).Scan(&cluster)
 			if e == nil {
 				_, e = tx.Exec("UPDATE incidents SET cluster=? WHERE id=?", cluster, id)
 				return e
@@ -97,7 +99,7 @@ func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message
 	if remain != 0 || sent == 0 {
 		return nil
 	}
-	return enqueue(tx, space, "恢复 · "+key+" · "+message, now, cluster)
+	return environmentNotice(tx, space, key, "恢复", message, now, cluster)
 }
 func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 	if p.maintenance(now) {
@@ -138,7 +140,7 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 	if count > 1 {
 		header += fmt.Sprintf("（关联 %d 项）", count)
 	}
-	if e = enqueue(tx, space, header+" · "+key+" · "+msg, now, cluster); e != nil {
+	if e = environmentNotice(tx, space, key, header, msg, now, cluster); e != nil {
 		return e
 	}
 	_, e = tx.Exec("UPDATE incidents SET notified=? WHERE space=? AND cluster=?", now, space, cluster)

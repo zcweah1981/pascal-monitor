@@ -18,7 +18,7 @@ import (
 // SQL, schema names, sequence values or connection settings from a dump.
 var portableTables = strings.Fields(`
  invitations devices scans accounts spaces members sessions joins audit
- projects resources project_resources dependencies checks ignored imports
+ projects project_environments resources project_resources dependencies dismissed_dependencies checks ignored imports
  telemetry tasks protocols samples incidents subscriptions deliveries policies
  destinations registrations aggregates scoped_policies incident_actions
  topology_versions agent_cost host_profiles probes probe_targets probe_samples

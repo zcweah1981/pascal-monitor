@@ -217,6 +217,11 @@ func migrate(db *sql.DB) (err error) {
 		}
 		fallthrough
 	case 16:
+		if _, err = tx.Exec(environmentSchema + "PRAGMA user_version=17;"); err != nil {
+			return err
+		}
+		fallthrough
+	case 17:
 	default:
 		return invalid
 	}
