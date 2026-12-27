@@ -82,3 +82,18 @@ func TestNetworkAndRestart(t *testing.T) {
 		t.Fatal("legacy")
 	}
 }
+
+func TestRestartPressure(t *testing.T) {
+	n, m := uint64(4), uint64(5)
+	prev := point{At: 100, Instance: "a", Restarts: &n}
+	for _, test := range []struct{ instance, state, want string }{
+		{"a", "ok", "warn"}, {"a", "bad", "bad"}, {"a", "unknown", "unknown"}, {"b", "ok", "ok"},
+	} {
+		p := point{At: 130, Instance: test.instance, State: test.state, Restarts: &m}
+		p.deltas(prev, 30)
+		applyThresholds(&p, policy{})
+		if p.State != test.want {
+			t.Fatal(p)
+		}
+	}
+}

@@ -26,6 +26,7 @@ import (
 )
 
 type target struct {
+	Duration                                         bool
 	Source, Token, Address, User, Password, Database string
 	Plaintext                                        bool
 	Key, Type                                        string
@@ -49,6 +50,9 @@ func (c config) valid() bool {
 		n, err := strconv.Atoi(port)
 		_, bad := hex.DecodeString(t.Token)
 		if e != nil || host == "" || err != nil || n < 1 || n > 65535 || bad != nil || len(t.Token) != 64 || seen[t.Token] || !business.Source(t.Source) {
+			return false
+		}
+		if t.Duration && t.Source != "pg_worker" {
 			return false
 		}
 		seen[t.Token] = true
@@ -128,6 +132,10 @@ func (t target) report(ctx context.Context, conn *sql.Conn) business.Sample {
 	case "pg_worker":
 		statement = "SELECT succeeded, failed, last_ok, last_bad FROM pascal_metrics.worker_results WHERE stream=$1 LIMIT 2"
 		fields = []any{&s.Succeeded, &s.Failed, &s.LastOK, &s.LastBad}
+		if t.Duration {
+			statement = "SELECT succeeded, failed, last_ok, last_bad, worker_ms FROM pascal_metrics.worker_results WHERE stream=$1 LIMIT 2"
+			fields = append(fields, &s.WorkerMS)
+		}
 	case "pg_queue":
 		statement = "SELECT pending FROM pascal_metrics.queue_depth WHERE stream=$1 LIMIT 2"
 		fields = []any{&s.Depth}
@@ -225,30 +233,54 @@ func (t target) measure() business.Sample {
 	return s
 }
 
+// Retry only idempotent sample receipts, within the server freshness window.
+// A lost response reuses exactly the same source, observation time and body.
+func (t target) deliver(ctx context.Context, client *http.Client, origin string, raw []byte, backoff time.Duration) bool {
+	for {
+		req, err := http.NewRequestWithContext(ctx, "POST", origin+"/api/pascal/v1/receipt", bytes.NewReader(raw))
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Authorization", "Bearer "+t.Token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := client.Do(req)
+		if err == nil {
+			res.Body.Close()
+			switch res.StatusCode {
+			case 401, 403:
+				return false
+			case 408, 429, 500, 502, 503, 504:
+			default:
+				return true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return true
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 5*time.Second)
+	}
+}
+
 func (t target) run(c config, once bool) bool {
 	client := http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	interval := time.Duration(c.Seconds) * time.Second
 	for {
-		run := time.Now().Unix()
+		start := time.Now()
 		s := t.measure()
 		if once {
 			fmt.Println(t.Source, s.Failure == "")
 			return s.Failure == ""
 		}
-		raw, _ := json.Marshal(map[string]any{"event": "sample", "run": run, "sample": s})
-		req, e := http.NewRequest("POST", c.Origin+"/api/pascal/v1/receipt", bytes.NewReader(raw))
-		if e != nil {
+		raw, _ := json.Marshal(map[string]any{"event": "sample", "run": start.Unix(), "sample": s})
+		ctx, cancel := context.WithDeadline(context.Background(), start.Add(min(50*time.Second, interval-time.Second)))
+		keep := t.deliver(ctx, &client, c.Origin, raw, time.Second)
+		cancel()
+		if !keep {
 			return false
 		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+t.Token)
-		res, e := client.Do(req)
-		if e == nil {
-			res.Body.Close()
-			if res.StatusCode == 401 || res.StatusCode == 403 {
-				return false
-			}
-		}
-		time.Sleep(time.Duration(c.Seconds) * time.Second)
+		time.Sleep(time.Until(start.Add(interval)))
 	}
 }
 

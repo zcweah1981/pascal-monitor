@@ -29,6 +29,7 @@ type jobEvidence struct {
 	evidenceFlags
 }
 type jobState struct {
+	Expected                                                         int64            `json:",omitempty"`
 	Sample                                                           *business.Sample `json:",omitempty"`
 	Source, Phase, Fault                                             string
 	Created, Interval, Timeout, Run, Beat, Due, Updated, LastSuccess int64
@@ -42,6 +43,9 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 		if !business.Source(in.Operation) {
 			return badBody
 		}
+	}
+	if in.Expected != 0 && (in.Operation != "pg_worker" || !validCadence(in.Expected) || in.Expected < in.Revision) {
+		return badBody
 	}
 	if !validProject(in.Title) || in.Revision < 10 || in.Revision > 2592000 || in.Cursor < 1 || in.Cursor > 604800 || !business.Source(in.Operation) && in.Cursor < 5 {
 		return badBody
@@ -63,7 +67,7 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	if _, err := tx.Exec("INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,'job',?,?)", o.Space, key, in.Revision, now); err != nil {
 		return err
 	}
-	j := jobState{Source: in.Operation, Created: now, Updated: now, Interval: in.Revision, Timeout: in.Cursor, Due: now + in.Revision, Phase: "waiting"}
+	j := jobState{Expected: in.Expected, Source: in.Operation, Created: now, Updated: now, Interval: in.Revision, Timeout: in.Cursor, Due: now + in.Revision, Phase: "waiting"}
 	data, _ := json.Marshal(j)
 	o.Code = secret()
 	if _, err := tx.Exec("INSERT INTO job_monitors VALUES(?,?,?,?,?)", o.Space, key, digest(o.Code), j.Due, data); err != nil {
@@ -72,12 +76,73 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	return o.changed(tx, "job-create", key, now)
 }
 
+func validCadence(seconds int64) bool {
+	return seconds == 0 || seconds >= 900 && seconds <= 90*86400
+}
+
+func (o *overview) changeCadence(tx *sql.Tx, in input, now int64) error {
+	if !validCadence(in.Expected) {
+		return badBody
+	}
+	var payload []byte
+	err := tx.QueryRow("UPDATE job_monitors SET due=due WHERE space=? AND resource=? RETURNING payload", o.Space, in.Target).Scan(&payload)
+	if err == sql.ErrNoRows {
+		return invalid
+	}
+	if err != nil {
+		return err
+	}
+	var j jobState
+	if err = json.Unmarshal(payload, &j); err != nil {
+		return err
+	}
+	if j.Source != "pg_worker" || in.Expected != 0 && in.Expected < j.Interval {
+		return badBody
+	}
+	j.Expected = in.Expected
+	if err = saveJob(tx, o.Space, in.Target, j); err != nil {
+		return err
+	}
+	return o.changed(tx, "job-cadence", in.Target, now)
+}
+
+// Evaluate only on a fresh receipt. A policy change cannot rewrite history.
+func (j jobState) observation() (string, string) {
+	s := j.Sample
+	state, text := s.Result(j.Source, j.Timeout)
+	if j.Source != "pg_worker" || s.Failure != "" || state == "bad" || state == "" {
+		return state, text
+	}
+	if j.Expected == 0 {
+		if state == "unknown" && *s.Failed == 0 {
+			return state, "按需任务 · 近 15 分钟无完成记录"
+		}
+		return state, text
+	}
+	if *s.LastOK == 0 {
+		if j.Run-j.Created >= j.Expected {
+			return "bad", "已超过首次成功期限"
+		}
+		return "unknown", "等待首次成功"
+	}
+	if j.Run-*s.LastOK >= j.Expected {
+		return "bad", "已超过预期成功间隔"
+	}
+	if *s.LastBad >= *s.LastOK && state != "ok" {
+		return "unknown", "等待失败后的成功记录"
+	}
+	if state == "unknown" {
+		return "ok", "间隔内已有成功记录 · 等待下一轮"
+	}
+	return state, text
+}
+
 func (j jobState) point() point {
 	p := point{At: j.Updated, Seconds: j.Interval, State: "unknown", Text: "等待首次开始"}
 	p.Job = &jobEvidence{Sample: j.Sample, Run: j.Run, LastSuccess: j.LastSuccess, evidenceFlags: j.evidenceFlags}
 	if business.Source(j.Source) {
 		if j.Sample != nil {
-			p.State, p.Text = j.Sample.Result(j.Source, j.Timeout)
+			p.State, p.Text = j.Phase, j.Fault
 			if j.Sample.MS != nil {
 				ms := int(*j.Sample.MS)
 				p.MS = &ms
@@ -189,7 +254,7 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	}
 	if r.Sample != nil {
 		state, _ := r.Sample.Result(j.Source, j.Timeout)
-		if state == "" {
+		if state == "" || r.Sample.LastOK != nil && (*r.Sample.LastOK > now+5 || *r.Sample.LastBad > now+5) {
 			return nil, badBody
 		}
 		if r.Run == j.Run && reflect.DeepEqual(r.Sample, j.Sample) {
@@ -205,7 +270,7 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	ok := map[string]bool{"ok": true}
 	if r.Sample != nil {
 		j.Run, j.Beat, j.Due, j.Sample = r.Run, now, now+j.Interval, r.Sample
-		j.Phase, j.Fault = r.Sample.Result(j.Source, j.Timeout)
+		j.Phase, j.Fault = j.observation()
 		if j.Phase == "ok" {
 			j.LastSuccess = now
 		}
@@ -268,6 +333,9 @@ func (db *Store) jobChange(tx *sql.Tx, space, key string, j *jobState, now int64
 		return err
 	}
 	if p.State == "unknown" {
+		if j.Sample != nil {
+			return rollup(tx, space, key, p)
+		}
 		return nil
 	}
 	if j.Phase != "running" {

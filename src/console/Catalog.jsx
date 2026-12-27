@@ -580,7 +580,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
         </div>
       )}
       {project && view === '概览' && !!list.length && <Deployments list={list} query={query} show={n => openView('明细表', n)} />}
-      {project && view === '概览' && <JobStatus {...{ catalog, project }} />}
+      {project && view === '概览' && <JobStatus {...{ catalog, project, data, request, reload }} />}
       {project && view === '概览' && <Hosted {...{ catalog, data, project, go }} />}
       {project && (
         <Workbench

@@ -53,7 +53,9 @@ function readings(n, device) {
     case 'container':
       return [
         ['最近采样实例', v.Instance?.slice(0, 12) || '暂无读数'],
+        ['容器健康', ({running:'运行中 · 未取得健康检查结果', healthy:'健康检查通过', unhealthy:'健康检查失败', starting:'启动中', missing:'未发现', stopped:'已停止', exited:'已退出', unknown:'读取受限'})[v.DockerState] || '暂无读数'],
         ['重启次数', unit(v.Restarts, ' 次')],
+        ['间隔内重启', unit(v.RestartDelta, ' 次')],
         ['CPU', percent(v.CPU)],
         ['内存占用', memory(v.Bytes)],
         ['内存使用率', percent(v.Memory)],

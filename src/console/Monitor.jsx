@@ -1,3 +1,4 @@
+import { jobFields, jobValue, observationPoint } from './jobMetrics'
 import { Destination, Impact } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
@@ -17,6 +18,7 @@ const delivery = {
 export const when = (t) => (t ? new Date(t * 1000).toLocaleString('zh-CN', { hour12: false }) : '—')
 const search = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
 const fields = {
+  ...jobFields,
   CPU: ['CPU', '%'],
   Memory: ['内存', '%'],
   Disk: ['根分区', '%'],
@@ -32,14 +34,14 @@ const fields = {
   State: ['检查结果', ''],
 }
 const score = (p) => (p.State === 'ok' ? 1 : p.State === 'unknown' ? null : 0)
-const value = (p, k) => (k === 'State' ? score(p) : p[k] == null ? null : p[k] / (fields[k][2] || 1))
+const value = (p, k) => k in jobFields ? jobValue(p, k) : (k === 'State' ? score(p) : p[k] == null ? null : p[k] / (fields[k][2] || 1))
 const fixed = (n) => Number(n.toFixed(2))
 function plotPoints(rows, metric) {
   return rows.flatMap(p => {
     const peak = p.Signals?.Peaks?.[metric]
     const fault = p.Signals?.Fault
     if (metric === 'State' && fault) return fault.At === p.At ? [fault] : [fault, p]
-    if (!peak || (peak.At === p.At && peak.Value === p[metric])) return [p]
+    if (!peak || (peak.At === p.At && peak.Value === (metric in jobFields ? jobValue(p, metric) : p[metric]))) return [p]
     return [{ ...peak, [metric]: peak.Value, State: fault?.At === peak.At ? fault.State : '', peak: true }, p]
   })
 }
@@ -79,7 +81,7 @@ function Spark({ points: rows, metric, small }) {
             <g key={a.p.At + (a.p.peak ? '-peak' : '')}>
               {!a.p.peak && a.previous && !a.previous.p.peak && a.p.Instance === a.previous.p.Instance && a.p.ServiceOnly === a.previous.p.ServiceOnly &&
                 a.p.At - a.previous.p.At <=
-                  Math.max(90, span / 60, metric === 'MS' || metric === 'Days' ? 600 : 0) && (
+                  Math.max(90, span / 60, a.p.Job?.Run ? a.p.Seconds : 0, metric === 'MS' || metric === 'Days' ? 600 : 0) && (
                   <line
                     x1={a.previous.x}
                     y1={a.previous.y}
@@ -120,7 +122,8 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0 }
       request('history', { space, target: resource.key, revision: period, operation: resolution, cursor })
         .then((r) => {
           if (alive) {
-            set(r.History || [])
+            const history = r.History || []
+            set(resolution ? history : history.map(observationPoint))
             warn(false)
           }
         })
@@ -193,7 +196,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0 }
       </select>}
       {resolution && (
         <small>
-          汇总显示区间均值和实测峰值，累计值取末次读数。
+          汇总显示区间均值和实测峰值，累计值取末次读数。{resource.kind === 'job' && '任务指标取末次窗口及已记录的峰值，不累加重叠窗口。'}
           {resolution === 'day' ? '按 UTC 自然日统计，保留期内每天一个点。' : '每段保留异常证据。'}
         </small>
       )}

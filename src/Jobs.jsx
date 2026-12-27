@@ -16,6 +16,7 @@ export function JobEvidence({ job }) {
     {v.MS != null && <span>{v.Used != null ? 'PING' : 'SELECT 1'} · {v.MS} ms · {v.Clients} 个连接</span>}
     {v.Used != null && <small>已用 {(v.Used / 1048576).toFixed(2)} MiB · {v.Maximum ? '上限 ' + (v.Maximum / 1048576).toFixed(2) + ' MiB' : '未设置上限'} · 累计命中 {v.Hits} · 未命中 {v.Misses} · 淘汰 {v.Evicted}</small>}
     {v.Succeeded != null && <small>近 15 分钟成功 {v.Succeeded} 项 · 失败 {v.Failed} 项</small>}
+    {v.WorkerMS != null && <small>15 分钟平均处理耗时 {v.WorkerMS} ms</small>}
     {v.LastOK != null && <small>最近成功 {v.LastOK ? time(v.LastOK) : '暂无记录'} · 最近失败 {v.LastBad ? time(v.LastBad) : '暂无记录'}</small>}
     {v.Age != null && <small>上次同步 {time(job.Run - v.Age)} · 最近尝试{v.Failed ? '出错' : '正常'}</small>}
     {v.Depth != null && <span>当前待处理 {v.Depth} 项</span>}
@@ -26,7 +27,34 @@ export function JobEvidence({ job }) {
   </>
 }
 
-export function JobStatus({ catalog, project }) {
+function Cadence({ job, resource, data, catalog, request, reload }) {
+  const [busy, lock] = useState(false)
+  const [message, show] = useState('')
+  async function save(e) {
+    e.preventDefault()
+    const expected = Number(new FormData(e.currentTarget).get('minutes')) * 60
+    if (expected && expected < Math.max(900,job.Interval)) return show('成功间隔至少 15 分钟，且不能短于采样期限。')
+    lock(true)
+    try {
+      await request('job-cadence', {space:data.Space, target:resource, generation:catalog.generation, expected})
+      show('已保存，下次采样时生效。')
+      reload()
+    } catch (err) {
+      show(err.status === 409 ? '配置已变化，请刷新后重试。' : '保存失败，请检查权限与间隔。')
+    } finally { lock(false) }
+  }
+  return <>
+    <small>{job.Expected ? '预期每 ' + job.Expected / 60 + ' 分钟至少成功一次' : '按需任务 · 空闲不告警'} · {job.Fault}</small>
+    {data?.Role && data.Role !== 'viewer' && <form onSubmit={save}>
+      <label>最长成功间隔（分钟）<input key={job.Expected || 0} name="minutes" type="number" required min={0} max={129600} defaultValue={(job.Expected || 0) / 60} /></label>
+      <small>填 0 表示按需。周期任务请计入调度余量。采样中断和任务失败仍单独判断。</small>
+      <button className="border" disabled={busy}>保存间隔</button>
+      <small role="status">{message}</small>
+    </form>}
+  </>
+}
+
+export function JobStatus({ catalog, project, data, request, reload }) {
   const jobs = catalog.resources.filter(r => r.job && r.projects.includes(project.title))
   if (!jobs.length) return null
   return <section className="hosted">
@@ -37,6 +65,7 @@ export function JobStatus({ catalog, project }) {
       <div className="hostedBody">
         {metrics[j.Source] ? <>
           <span>采样期限 {j.Due ? time(j.Due) : '已逾期'} · {metrics[j.Source]} ≥ {j.Timeout}</span>
+          {j.Source === 'pg_worker' && <Cadence job={j} resource={key} {...{data, catalog, request, reload}} />}
           {j.Sample && <JobEvidence job={j} />}
           <small>上次正常 {time(j.LastSuccess)} · 在资源详情归档可停用凭据</small>
         </> : <>
@@ -64,8 +93,10 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
     warn('')
     if (!plan) {
       const f = new FormData(e.currentTarget)
+      const minutes = Number(f.get('minutes'))
+      if (minutes && minutes * 60 < Math.max(900, Number(f.get('interval')))) return warn('成功间隔至少 15 分钟，且不能短于采样期限。')
       set({ space: data.Space, generation: catalog.generation, name: f.get('project'), title: f.get('task').trim(),
-        operation: f.get('source'), revision: Number(f.get('interval')), cursor: Number(f.get('timeout')) })
+        expected: minutes * 60, operation: f.get('source'), revision: Number(f.get('interval')), cursor: Number(f.get('timeout')) })
       return
     }
     lock(true)
@@ -97,12 +128,14 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
             <label>任务名称<input name="task" required maxLength={48} /></label>
             <label>来源<select name="source" value={source} onChange={e => choose(e.target.value)}>{Object.entries(sources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
             <label key={source}>{measure ? '采样超时（秒）' : '等待开始上限（秒）'}<input type="number" name="interval" required min={10} max={2592000} defaultValue={measure ? 180 : 3900} /></label>
+            {source === 'pg_worker' && <label>最长成功间隔（分钟，0 表示按需）<input name="minutes" type="number" required min={0} max={129600} defaultValue={0} /></label>}
             <label key={'limit-' + source}>{measure || '执行超时（秒）'}<input type="number" name="timeout" required min={measure ? 1 : 5} max={604800} defaultValue={measure ? ({redis: 500, postgres: 500, pg_worker: 1, pg_sync: 900}[source] ?? 100) : 300} /></label>
             {measure ? <small>通过独立只读采集器上报，达到阈值后按环境策略判断告警。队列仅核对已确认的待处理集合。Worker 统计最近 15 分钟，失败和积压分别判断。</small> : <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>}
             {error && <span role="alert">{error}</span>}
             <button className="border">预览任务</button>
           </> : <>
             <b>{catalog.projects.find(p => p.id === plan.name)?.title} · {plan.title} · {sources[plan.operation]}</b>
+            {plan.operation === 'pg_worker' && <small>{plan.expected ? '最长成功间隔 ' + plan.expected / 60 + ' 分钟' : '按需任务 · 空闲不告警'}</small>}
             {measure ? <span>确认后 {plan.revision} 秒未上报将告警。{measure}达到 {plan.cursor} 时按策略检查。</span> : <span>确认后 {plan.revision} 秒内应开始，执行达到 {plan.cursor} 秒未结束将告警。只接收状态，不提交对话和输出。</span>}
             <div className="row"><button type="button" className="border" onClick={() => set(null)}>返回</button><button className="primary">确认接入任务</button></div>
           </>}

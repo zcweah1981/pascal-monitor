@@ -4,6 +4,7 @@ package business
 import "fmt"
 
 type Sample struct {
+	WorkerMS  *int64 `json:",omitempty"`
 	Failure   string `json:",omitempty"`
 	MS        *int64 `json:",omitempty"`
 	Clients   *int64 `json:",omitempty"`
@@ -42,6 +43,9 @@ func (v Sample) Result(source string, limit int64) (state, text string) {
 		mask |= 1 << i
 	}
 	if !Source(source) {
+		return
+	}
+	if v.WorkerMS != nil && (source != "pg_worker" || v.Failure != "" || *v.WorkerMS < 0 || *v.WorkerMS > 90*86400000 || v.Succeeded == nil || v.Failed == nil || *v.Succeeded+*v.Failed == 0) {
 		return
 	}
 	if v.Failure != "" {

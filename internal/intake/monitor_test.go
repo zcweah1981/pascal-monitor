@@ -201,7 +201,7 @@ func TestMonitorLifecycle(t *testing.T) {
 	send("running", 15e9+1)
 	in.Target = web
 	points := run("history").History
-	if len(points) != 2 || points[0].CPU != nil || points[1].CPU == nil || *points[1].CPU != 50 {
+	if len(points) != 2 || points[0].DockerState != "running" || points[0].CPU != nil || points[1].CPU == nil || *points[1].CPU != 50 {
 		t.Fatal("cpu delta")
 	}
 	instance = secret()
@@ -218,7 +218,7 @@ func TestMonitorLifecycle(t *testing.T) {
 	count("incidents", 0)
 	advance()
 	send("unhealthy", 0)
-	if got := run("history").History; got[len(got)-1].State != "bad" || got[len(got)-1].Text != "容器健康检查失败" {
+	if got := run("history").History; got[len(got)-1].State != "bad" || got[len(got)-1].DockerState != "unhealthy" || got[len(got)-1].Text != "容器健康检查失败" {
 		t.Fatal("missed failed health check")
 	}
 	count("incidents", 1)

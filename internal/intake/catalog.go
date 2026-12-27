@@ -318,6 +318,12 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	if err := tx.QueryRow("SELECT generation FROM spaces WHERE id=?", o.Space).Scan(&generation); err != nil {
 		return err
 	}
+	if op == "job-cadence" {
+		if in.Generation != generation {
+			return conflict
+		}
+		return o.changeCadence(tx, in, now)
+	}
 	if op == "job-create" {
 		if in.Generation != generation {
 			return conflict

@@ -31,6 +31,7 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
+	DockerState                      string       `json:",omitempty"`
 	Job                              *jobEvidence `json:",omitempty"`
 	RXRate, TXRate                   *float64     `json:",omitempty"`
 	RestartDelta                     *uint64      `json:",omitempty"`
@@ -131,6 +132,9 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 			}
 			p.Instance = v.Instance
 			p.Restarts = v.Restarts
+			if kind != "systemd" {
+				p.DockerState = v.State
+			}
 			switch v.State {
 			case "active":
 				p.Text = "systemd · 已激活"
@@ -175,6 +179,10 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 }
 
 func applyThresholds(p *point, pol policy) {
+	if p.State == "ok" && p.RestartDelta != nil && *p.RestartDelta > 0 {
+		p.State = "warn"
+		p.Text = fmt.Sprintf("本次间隔内容器重启 %d 次", *p.RestartDelta)
+	}
 	if p.Days != nil && *p.Days < pol.TLS {
 		text := fmt.Sprintf("证书剩余 %d 天", *p.Days)
 		if p.State == "bad" {

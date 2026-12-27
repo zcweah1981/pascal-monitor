@@ -51,6 +51,7 @@ func (a aggregate) point() point {
 	p := a.Last
 	p.Signals = a.Signals
 	if p.Instance != "" && a.Samples > 1 && !a.SingleInstance {
+		p.DockerState = ""
 		p.Instance, p.Counter, p.Restarts, p.RestartDelta, p.ServiceOnly = "", nil, nil, nil, true
 	}
 	for i, d := range []**float64{&p.CPU, &p.Memory, &p.Disk, nil, nil, &p.RXRate, &p.TXRate} {

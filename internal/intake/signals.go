@@ -72,6 +72,17 @@ func (s *signals) observe(p point) {
 			s.keep([]string{"CPU", "Memory", "Disk", "RXRate", "TXRate"}[i], peak{p.At, *x, p.Instance})
 		}
 	}
+	if p.Job != nil && p.Job.Sample != nil {
+		v := p.Job.Sample
+		for i, x := range []*int64{v.Depth, v.Succeeded, v.WorkerMS, v.Age, v.Clients, v.Evicted} {
+			if x != nil {
+				s.keep([]string{"Depth", "Succeeded", "WorkerMS", "Age", "Clients", "Evicted"}[i], peak{p.At, float64(*x), p.Instance})
+			}
+		}
+		if v.Failed != nil && v.Succeeded != nil {
+			s.keep("Failed", peak{p.At, float64(*v.Failed), p.Instance})
+		}
+	}
 	if p.Bytes != nil {
 		s.keep("Bytes", peak{p.At, float64(*p.Bytes), p.Instance})
 	}
