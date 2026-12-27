@@ -129,3 +129,14 @@ test('只给出同环境唯一精确入口，已纠正、歧义和失效绑定�
   scope.stage='testing'
   assert.equal(hints([app]).length,0)
 })
+
+test('已独立登记的基础设施复扫不创建项目或开启检查',()=>{
+  const n=node('container','proxy',['tools'],'compose:tools/worker')
+  const saved={...n,host:'west',projects:[],checks:[]}
+  const state={...catalog,resources:[saved]}
+  const isolated={...graph,candidates:[n]}
+  assert.deepEqual(businessCandidates(isolated,state),[])
+  const [r]=reviewScan({graph:isolated},state).rows
+  assert.equal(r.mode,'defer')
+  assert.deepEqual(r.projects,[])
+})

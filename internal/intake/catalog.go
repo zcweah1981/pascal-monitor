@@ -237,12 +237,12 @@ func prepare(scan *scanView, known map[string]bool, choices []choice, now int64)
 	plan := &importPlan{ID: secret(), Expires: now + 600, Edges: []discovery.Edge{}}
 	seen := map[string]bool{}
 	remember := false
-	kinds := map[string]string{}
+	nodes := map[string]discovery.Candidate{}
 	for _, n := range scan.Graph.Candidates {
-		kinds[n.Key] = n.Kind
+		nodes[n.Key] = n
 	}
 	for _, v := range choices {
-		if kinds[v.Key] == "" || seen[v.Key] {
+		if nodes[v.Key].Kind == "" || seen[v.Key] {
 			return nil, badBody
 		}
 		seen[v.Key] = true
@@ -253,8 +253,16 @@ func prepare(scan *scanView, known map[string]bool, choices []choice, now int64)
 			if v.Mode == "ignore" && !row.Reused {
 				remember = true
 			}
+		case "infrastructure":
+			// Standalone inventory can never pause an existing check or remove a membership.
+			if row.Reused || nodes[v.Key].Excluded != "" || scan.Graph.Host == "" || nodes[v.Key].Kind == "host" || len(v.Projects) != 0 || v.Reactivate {
+				return nil, badBody
+			}
+			row.Mode = "record"
+			row.Projects = []string{}
+			selected[v.Key] = true
 		case "monitor", "record":
-			if len(v.Projects) == 0 && kinds[v.Key] != "host" || len(v.Projects) > 1024 {
+			if len(v.Projects) == 0 && nodes[v.Key].Kind != "host" || len(v.Projects) > 1024 {
 				return nil, badBody
 			}
 			slices.Sort(v.Projects)
@@ -265,7 +273,7 @@ func prepare(scan *scanView, known map[string]bool, choices []choice, now int64)
 				}
 			}
 			if v.Mode == "monitor" {
-				row.Checks = rules(kinds[v.Key])
+				row.Checks = rules(nodes[v.Key].Kind)
 			}
 			selected[v.Key] = true
 		default:

@@ -54,7 +54,7 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
-  if (process.env.PM_BUSINESS_FLOW === '1' || process.env.PM_ENV_FLOW === '1') {
+  if (process.env.PM_BUSINESS_FLOW === '1' || process.env.PM_ENV_FLOW === '1' || process.env.PM_INFRA_FLOW === '1') {
     stage = 'business grouping'
     const host = 'west'
     const { Pairs } = await post('pair-hosts', { hosts: [host] })
@@ -77,6 +77,29 @@ async function flow(browser) {
     assert.equal(await button(page,'shop').count(),0)
     await click('tools')
     assert(await button(page,'初始化预览').isDisabled())
+    if (process.env.PM_INFRA_FLOW === '1') {
+      stage = 'standalone infrastructure'
+      await click('仅登记为基础设施')
+      await click('初始化预览')
+      await page.getByText(/涉及 0 个项目.*0 项检查计划/).waitFor()
+      await click('确认入库')
+      await page.getByText(/待确认的业务线索 · 3/).waitFor()
+      const result = await catalog()
+      assert.equal(result.projects.length,0)
+      assert.equal(result.resources.length,1)
+      assert.deepEqual(result.resources[0].projects,[])
+      assert.deepEqual(result.resources[0].checks,[])
+      await nav(page,'资源')
+      await page.getByLabel('筛选项目归属').selectOption('?')
+      await page.getByText('独立基础设施',{exact:true}).first().waitFor()
+      await click('切换深色')
+      await page.setViewportSize({width:390,height:844})
+      await layout(page)
+      assert.deepEqual(errors,[])
+      console.log('PASS standalone infrastructure, no new check or project, resource filter')
+      await ctx.close()
+      return
+    }
     await page.getByLabel('业务项目',{exact:true}).fill('Example')
     await click('应用到已选资源')
     await click('初始化预览')

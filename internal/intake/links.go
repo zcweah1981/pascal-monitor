@@ -13,7 +13,11 @@ func editDependency(tx *sql.Tx, space, op string, in input) error {
  SELECT 1 FROM project_resources a JOIN project_resources b ON b.space=a.space AND b.project=a.project
  JOIN active_resources src ON src.space=a.space AND src.key=a.resource
  JOIN active_resources dst ON dst.space=b.space AND dst.key=b.resource
- WHERE a.space=? AND a.project=? AND a.resource=? AND b.resource=? AND src.key<>dst.key AND (src.host<>dst.host OR src.host='')
+ WHERE a.space=? AND a.project=? AND a.resource=? AND b.resource=? AND src.key<>dst.key AND (src.host<>dst.host OR src.host='' OR
+ (json_extract(CAST(src.node AS TEXT),'$.kind') IN ('container','database','systemd')
+ AND json_extract(CAST(dst.node AS TEXT),'$.kind') IN ('container','database','systemd')
+ AND coalesce(json_extract(CAST(src.node AS TEXT),'$.evidence'),'')<>'proxy-routes'
+ AND coalesce(json_extract(CAST(dst.node AS TEXT),'$.evidence'),'')<>'proxy-routes'))
  AND json_extract(CAST(src.node AS TEXT),'$.kind') IN ('site','container','database','platform','job','systemd')
  AND (json_extract(CAST(dst.node AS TEXT),'$.kind') IN ('container','database','site','platform','job','systemd')
  OR (? AND src.host='' AND json_extract(CAST(src.node AS TEXT),'$.kind')='site' AND dst.host<>''

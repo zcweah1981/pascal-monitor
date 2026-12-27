@@ -15,8 +15,9 @@ import { Discovery, Table, Topology } from './Discovery.jsx'
 import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
 import { Filter, Monitor, Notifications, Trend, summary } from './Monitor.jsx'
 
-const modes = { monitor: '纳入监控', record: '仅登记', ignore: '跳过', defer: '稍后确认' }
-const included = (r) => r.mode === 'monitor' || r.mode === 'record'
+const modes = { monitor: '纳入监控', record: '仅登记', infrastructure: '独立基础设施', ignore: '跳过', defer: '稍后确认' }
+const included = (r) => r.mode === 'monitor' || r.mode === 'record' || r.mode === 'infrastructure'
+const canRegister = r => !r.prior && !r.lifecycle && r.node.kind !== 'host' && !r.node.excluded
 const matches = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
 function schedule(checks) {
   return (
@@ -84,7 +85,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   function assignGroup(title) {
     update(rows.map(r => {
       if (!included(r) || r.lifecycle) return r
-      if (!r.prior) return { ...r, projects: [title] }
+      if (!r.prior) return { ...r, mode: r.mode === 'infrastructure' ? 'record' : r.mode, projects: [title] }
       if (!scan.business) return r
       return { ...r, projects: [...new Set([...r.prior.projects, title])] }
     }))
@@ -104,7 +105,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
     (r.lifecycle.Status !== 'removed' || data.Role === 'owner') && device?.State === 'online' &&
     scan.received > r.lifecycle.At && Math.floor(Date.parse(scan.graph.collectedAt) / 1000) > r.lifecycle.At
   )
-  const missing = active.filter((r) => (!r.projects.length && r.node.kind !== 'host') || r.projects.some((p) => infrastructureName(p) || Array.from(p).length > 48))
+  const missing = active.filter((r) => (!r.projects.length && r.node.kind !== 'host' && r.mode !== 'infrastructure') || r.projects.some((p) => infrastructureName(p) || Array.from(p).length > 48))
   const names = [
     ...new Set([
       ...catalog.projects.map((p) => p.title),
@@ -153,7 +154,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
     r.node.name,
     kinds[r.node.kind],
     review.initial ? describe(r.node, scan) : r.change + ' · ' + describe(r.node, scan),
-    r.projects.join('、') || (r.node.kind === 'host' ? '独立主机' : '待指定'),
+    r.projects.join('、') || (r.node.kind === 'host' ? '独立主机' : r.mode === 'infrastructure' ? '独立基础设施' : '待指定'),
     modes[r.mode],
   ]
   const details = (r) => [
@@ -164,7 +165,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
         ? '保持原配置'
         : modes[r.mode]
       : (r.shared ? '复用公网检查' : r.reactivate ? '重新纳管' : r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
-    r.projects?.join('、') || '—',
+    r.projects?.join('、') || (included(r) ? index.get(r.key).kind === 'host' ? '独立主机' : '独立基础设施' : '—'),
     schedule(r.checks),
   ]
   return (
@@ -186,7 +187,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       </div>
       <p>
         {host} · 第 {scan.revision} 版 · 纳入监控 {rows.filter((r) => r.mode === 'monitor').length} · 仅登记{' '}
-        {rows.filter((r) => r.mode === 'record').length} · 跳过 {rows.filter((r) => r.mode === 'ignore').length}
+        {rows.filter((r) => r.mode === 'record' || r.mode === 'infrastructure').length} · 跳过 {rows.filter((r) => r.mode === 'ignore').length}
         {rows.some((r) => r.mode === 'defer') && ' · 稍后确认 ' + rows.filter((r) => r.mode === 'defer').length}
       </p>
       {rows.some((r) => r.lifecycle) && (
@@ -220,7 +221,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       ) : (
         <>
           <small>
-            主机可独立监控，Supabase 随业务项目接入。点击名称修改归属。选择「仅登记」暂停检查，选择「纳入监控」恢复检查，预览确认后生效。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
+            主机可独立监控。独立基础设施只登记新资源，不创建项目或检查。点击名称修改归属。选择「仅登记」暂停检查，选择「纳入监控」恢复检查，预览确认后生效。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
           </small>
           {scan.business && (
             <div className="row scanGroups">
@@ -230,6 +231,9 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
                 onChange={e => setGroupTitle(e.target.value)} /></label>
               <button className="border" disabled={busy || !groupTitle.trim() || infrastructureName(groupTitle)}
                 onClick={() => assignGroup(groupTitle.trim())}>应用到已选资源</button>
+              <button type="button" className="border" disabled={busy || !active.some(canRegister)}
+                onClick={() => update(rows.map(r => included(r) && canRegister(r)
+                  ? { ...r, projects: [], mode: 'infrastructure' } : { ...r, mode: 'defer' }))}>仅登记为基础设施</button>
             </div>
           )}
           {!!catalog.projects.length && (
@@ -259,9 +263,10 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
                 aria-label={'处理方式 ' + r.node.name}
                 value={r.mode}
                 disabled={!canReactivate(r)}
-                onChange={(e) => change(r.key, { mode: e.target.value })}
+                onChange={(e) => change(r.key, e.target.value === 'infrastructure'
+                  ? { mode: 'infrastructure', projects: [] } : { mode: e.target.value })}
               >
-                {Object.entries(modes).map(([k, v]) => (
+                {Object.entries(modes).filter(([k]) => k !== 'infrastructure' || canRegister(r)).map(([k, v]) => (
                   <option value={k} key={k}>
                     {v}
                   </option>
@@ -276,7 +281,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
               names={names}
               close={() => edit(null)}
               save={(projects) => {
-                change(editing.key, { projects })
+                change(editing.key, { projects, ...(editing.mode === 'infrastructure' && {mode: 'record'}) })
                 edit(null)
               }}
             />
@@ -473,7 +478,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   ] : [
     n.name,
     kinds[n.kind],
-    n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '未归类'),
+    n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '独立基础设施'),
     origin(n),
     describe(n),
     schedule(n.checks),
@@ -693,7 +698,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                 filters={<>
                   <Filter label="类型" value={kind} options={kinds} change={setKind} />
                   {!project && <Filter label="项目归属" value={owner} change={setOwner}
-                    options={{ ...Object.fromEntries([...projectNames({ candidates: list }), owner].filter(Boolean).map((name) => [name, name])), '*': '多个项目共享', '?': '未归类' }} />}
+                    options={{ ...Object.fromEntries([...projectNames({ candidates: list }), owner].filter(Boolean).map((name) => [name, name])), '*': '多个项目共享', '?': '独立资源' }} />}
                   {!archived && <Filter label="监控状态" value={status} change={setStatus}
                     options={Object.fromEntries(statuses.map((s) => [s, s]))} />}
                 </>}

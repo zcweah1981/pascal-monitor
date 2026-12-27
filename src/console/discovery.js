@@ -219,6 +219,8 @@ export function reviewScan({ graph, business, needsOwner }, catalog) {
     const partial = (graph.docker !== 'ok' && ['site', 'certificate', 'domain'].includes(kind)) ||
       (graph.proxy !== 'ok' && prior.evidence === 'proxy-routes')
     if (partial) return { ...row, mode: 'defer', change: '证据不完整' }
+    if (kind !== 'host' && !prior.projects.length && !prior.checks.length)
+      return { ...row, mode: 'defer', change: '独立基础设施' }
     const mode = prior.checks.length ? 'monitor' : 'record'
     let change = '未变化'
     if (prior.instance !== node.instance) change = '实例替换'

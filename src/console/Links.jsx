@@ -22,6 +22,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
   const shared = options.find(n => n.key === editing?.target)
   const from = nodes.get(editing?.source)
   const targets = from?.kind === 'site' && !from.host ? [...sources, ...list.filter(n => n.kind === 'host')] : sources
+  const localService = n => ['container','database','systemd'].includes(n?.kind) && n.evidence !== 'proxy-routes'
   const to = nodes.get(editing?.target)
   const linked = links.find((e) => e.from === from?.key && e.to === to?.key)
   const environment = from?.environment || to?.environment || editing?.env
@@ -146,7 +147,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
               >
                 <option value="">选择依赖资源</option>
                 {targets
-                  .filter(n => n.key !== from?.key && (!n.host || n.host !== from?.host) && (!n.environment || !from?.environment || n.environment === from.environment))
+                  .filter(n => n.key !== from?.key && (!n.host || n.host !== from?.host || (localService(from) && localService(n))) && (!n.environment || !from?.environment || n.environment === from.environment))
                   .map((n) => (
                     <option key={n.key} value={n.key}>
                       {label(n)}
