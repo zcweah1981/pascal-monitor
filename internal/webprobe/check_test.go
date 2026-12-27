@@ -124,3 +124,16 @@ func TestExpectedPermanentRedirect(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestPinnedLoginRedirect(t *testing.T) {
+	for _, rule := range []Assertion{{307, "/station/login"}, {301, "https://shop.example/ 307 /station/login"}} {
+		if !rule.Valid() {
+			t.Fatal(rule)
+		}
+	}
+	for _, v := range []string{"//private.example/", "/../x", "/a?token=x", "https://shop.example/ 307 //other.example/", "https://shop.example/ 307 /a 307 /b", "https://shop.example/ 307 "} {
+		if (Assertion{307, v}).Valid() {
+			t.Fatal(v)
+		}
+	}
+}

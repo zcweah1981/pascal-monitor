@@ -26,11 +26,18 @@ type Assertion struct {
 	Contains string
 }
 
-func (a Assertion) redirect() bool { return a.Status == 301 || a.Status == 308 }
+func (a Assertion) redirect() bool { return a.Status == 301 || a.Status == 307 || a.Status == 308 }
 func (a Assertion) Valid() bool {
 	if a.redirect() {
-		u, e := url.Parse(a.Contains)
-		return e == nil && len(a.Contains) <= 128 && u.User == nil && a.Contains == "https://"+u.Host+u.EscapedPath() && u.Path == u.EscapedPath() && !strings.Contains(u.Path, "//") && strings.HasPrefix(u.Path, "/") && (Target{"http", "https", u.Host}).Valid()
+		first, next, chain := strings.Cut(a.Contains, " 307 ")
+		if len(a.Contains) > 128 || first == "" || chain && (next == "" || !ValidPath(next)) {
+			return false
+		}
+		if strings.HasPrefix(first, "/") {
+			return ValidPath(first)
+		}
+		u, e := url.Parse(first)
+		return e == nil && u.User == nil && first == "https://"+u.Host+u.EscapedPath() && u.Path == u.EscapedPath() && u.Path != "" && ValidPath(u.Path) && (Target{"http", "https", u.Host}).Valid()
 	}
 	return (a.Status == 0 || a.Status >= 200 && a.Status <= 599 && (a.Status < 300 || a.Status == 304 || a.Status >= 400)) && utf8.RuneCountInString(a.Contains) <= 128 && !strings.ContainsAny(a.Contains, "\x00\r\n") && (a.Contains == "" || strings.TrimSpace(a.Contains) != "")
 }
@@ -206,15 +213,26 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	if q.Kind == "http" && a.redirect() {
 		p.Code, p.Outcome = resp.StatusCode, "location"
 		locations := resp.Header.Values("Location")
-		if !a.Valid() || p.Code != a.Status || len(locations) != 1 || locations[0] != a.Contains {
+		first, next, chain := strings.Cut(a.Contains, " 307 ")
+		if !a.Valid() || p.Code != a.Status || len(locations) != 1 || locations[0] != first {
 			return p
 		}
 		// Only probe the configured destination, with a fresh public DNS check in the same deadline.
-		u, _ := url.Parse(a.Contains)
-		final := MeasurePath(ctx, Target{"http", "https", u.Host}, u.Path)
+		u, _ := url.Parse(first)
+		if u.Host == "" {
+			if q.Scheme != "https" {
+				return p
+			}
+			u.Host = q.Domain
+		}
+		var rule Assertion
+		if chain {
+			rule = Assertion{Status: 307, Contains: next}
+		}
+		final := MeasureWith(ctx, Target{"http", "https", u.Host}, u.Path, rule)
 		ms = int(time.Since(start).Milliseconds())
 		p.Outcome = "final"
-		if final.Outcome == "http" && final.Code >= 200 && final.Code < 300 {
+		if final.Outcome == "redirect" || final.Outcome == "http" && final.Code >= 200 && final.Code < 300 {
 			p.Outcome = "redirect"
 		}
 		return p

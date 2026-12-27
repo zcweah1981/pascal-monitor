@@ -471,7 +471,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
                 <span>
                   <b>{scopeLabel(p)}</b>
                   <small>
-                    {nodes.length} 个资源 · {nodes.filter((n) => n.latest?.At).length} 项有读数
+                    {nodes.length} 个资源 · {nodes.filter((n) => n.checks.length).length} 项监控 · {nodes.filter((n) => n.checks.length && n.latest?.At).length} 项有读数
                   </small>
                 </span>
                 <ProjectTrend nodes={nodes} request={request} space={data.Space} />

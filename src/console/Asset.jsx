@@ -243,7 +243,7 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
   const current = node.assertion
   const [status, setStatus] = useState(current?.Status || '')
   const [content, setContent] = useState(current?.Contains || '')
-  const redirect = [301, 308].includes(Number(status))
+  const redirect = [301, 307, 308].includes(Number(status))
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
   const readOnly = data.Role === 'viewer'
@@ -258,14 +258,14 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
       })
       reload()
     } catch (err) {
-      warn(err.status === 409 ? '资源已变更，请刷新后核对。' : err.status === 400 ? '请检查状态码和匹配内容，301、308 需填写无端口、查询参数及片段的完整 HTTPS 目标。' : err.message)
+      warn(err.status === 409 ? '资源已变更，请刷新后核对。' : err.status === 400 ? '请检查状态码和匹配内容，跳转目标仅支持 HTTPS 地址或同站绝对路径，不含端口、参数和片段。' : err.message)
     } finally {
       lock(false)
     }
   }
   return (
     <details>
-      <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && ([301, 308].includes(current.Status) ? ' · 核对目标' : ' · 匹配内容')}</summary>
+      <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && ([301, 307, 308].includes(current.Status) ? ' · 核对目标' : ' · 匹配内容')}</summary>
       <form className="taskSummary" onSubmit={save}>
         <label>期望状态码
           <input type="number" min="200" max="599" placeholder="默认 2xx 或 304" value={status}
@@ -275,7 +275,7 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
           <input maxLength={128} required={redirect} placeholder={redirect ? 'https://example.com/' : '可选，例如 healthy'} value={content}
             disabled={readOnly || busy} onChange={e => setContent(e.target.value)} />
         </label>
-        <small>{redirect ? '仅接受指定状态码与目标地址，重新核验公网地址后检查最终 2xx，不再跳转。' : '检查前 64 KiB，区分大小写。指定 301 或 308 可验证跳转。'}匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
+        <small>{redirect ? '逐跳校验公网目标和最终 2xx。同站可填 /login，若还有一次 307，填写 https://example.com/ 307 /login。' : '检查前 64 KiB，区分大小写。指定 301、307 或 308 可验证跳转。'}匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
         {!readOnly && <>
           <small>保存后对所有关联项目生效，重新累计连续次数。清空两项可恢复默认。</small>
           <button className="primary" disabled={busy || (Number(status) === (current?.Status || 0) && content === (current?.Contains || ''))}>保存断言</button>
@@ -365,7 +365,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
             </span>
           </>
         )}
-        {n.kind === 'database' && <small>监控数据库容器的运行状态和资源消耗，未登录数据库执行查询。</small>}
+        {['database', 'container'].includes(n.kind) && <small>“运行中”仅表示容器进程在运行。配置 Docker 健康检查后可查看检查结果。数据库查询、缓存读写和 Worker 任务结果需单独验证。</small>}
       </div>
       {n.instance && n.latest?.Instance && n.latest.Instance !== n.instance && (
         <div className="between">

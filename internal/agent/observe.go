@@ -26,7 +26,7 @@ func (r Reading) Valid() bool {
 		return r.Instance == "" && r.CPU == nil && r.Memory == nil && r.Restarts == nil && r.Limit == nil
 	case "missing", "unknown":
 		return r.Instance == ""
-	case "running", "stopped", "exited":
+	case "running", "stopped", "exited", "starting", "healthy", "unhealthy":
 		return instanceID.MatchString(r.Instance)
 	}
 	return false
@@ -92,12 +92,19 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 }
 func (r *Reading) measure(ctx context.Context) {
 	path := "/containers/" + r.Instance
-	var info struct{ RestartCount *uint64 }
+	var info struct {
+		RestartCount *uint64
+		State        struct{ Health struct{ Status string } }
+	}
 	if raw, e := dockerRead(ctx, "/run/docker.sock", path+"/json"); e == nil && json.Unmarshal(raw, &info) == nil {
 		r.Restarts = info.RestartCount
 	}
 	if r.State != "running" {
 		return
+	}
+	switch info.State.Health.Status {
+	case "healthy", "unhealthy", "starting":
+		r.State = info.State.Health.Status
 	}
 	var stats struct {
 		CPU struct {

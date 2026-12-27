@@ -211,7 +211,17 @@ func TestMonitorLifecycle(t *testing.T) {
 		t.Fatal("mixed instances")
 	}
 	advance()
-	send("exited", 0)
+	send("starting", 0)
+	if got := run("history").History; got[len(got)-1].State != "unknown" {
+		t.Fatal("startup must not pass")
+	}
+	count("incidents", 0)
+	advance()
+	send("unhealthy", 0)
+	if got := run("history").History; got[len(got)-1].State != "bad" || got[len(got)-1].Text != "容器健康检查失败" {
+		t.Fatal("missed failed health check")
+	}
+	count("incidents", 1)
 	advance()
 	send("exited", 0)
 	count("incidents", 1)
@@ -222,7 +232,7 @@ func TestMonitorLifecycle(t *testing.T) {
 		t.Fatal("ack replay")
 	}
 	advance()
-	send("running", 0)
+	send("healthy", 0)
 	count("deliveries", 2)
 	if run("catalog").Catalog.Events[0].Phase != "resolved" {
 		t.Fatal("missing recovery")
