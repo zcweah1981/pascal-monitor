@@ -11,7 +11,7 @@ import (
 type overrides map[string]int
 
 func (p *policy) fields() map[string]*int {
-	return map[string]*int{"Margin": &p.Margin, "Interval": &p.Interval, "Website": &p.Website, "DNS": &p.DNS, "CPU": &p.CPU, "Memory": &p.Memory, "Disk": &p.Disk, "TLS": &p.TLS, "Domain": &p.Domain, "Latency": &p.Latency, "Failures": &p.Failures, "Pressure": &p.Pressure, "Recoveries": &p.Recoveries}
+	return map[string]*int{"Cooldown": &p.Cooldown, "Margin": &p.Margin, "Interval": &p.Interval, "Website": &p.Website, "DNS": &p.DNS, "CPU": &p.CPU, "Memory": &p.Memory, "Disk": &p.Disk, "TLS": &p.TLS, "Domain": &p.Domain, "Latency": &p.Latency, "Failures": &p.Failures, "Pressure": &p.Pressure, "Recoveries": &p.Recoveries}
 }
 
 func (p *policy) apply(changes overrides) bool {

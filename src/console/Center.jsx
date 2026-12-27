@@ -27,6 +27,7 @@ export const groups = [
       ['Failures', '连续失败 · 次', 1, 10],
       ['Pressure', '连续超限或缺失 · 次', 1, 10],
       ['Recoveries', '连续正常后恢复 · 次', 1, 10],
+      ['Cooldown', '同类超限通知冷却 · 分钟（0 关闭）', 0, 60],
       ['Margin', '资源恢复回差 · 百分点', 0, 20],
       ['Repeat', '未确认提醒 · 分钟（0 关闭）', 0, 1440],
     ],
@@ -157,7 +158,7 @@ export function Policy({ request, data, Modal }) {
         <div>
           <small>当前工作空间 · 已纳入监控的资源</small>
           <h2>默认监控策略</h2>
-          <p>心跳独立运行，90 秒未收到心跳触发离线。CPU、内存、根分区可设置恢复回差。例如阈值 90%、回差 5 时，降至 85% 或以下才累计恢复次数。0 沿用原判断。</p>
+          <p>心跳独立运行，90 秒未收到心跳触发离线。CPU、内存、根分区可设置恢复回差。例如阈值 90%、回差 5 时，降至 85% 或以下才累计恢复次数。0 沿用原判断。冷却从上次已投递的同类超限恢复时算起，期间仍记录事件，结束后补报未确认的持续故障。</p>
         </div>
         <div className="row">
           <button
@@ -427,7 +428,9 @@ export function Impact({ event, catalog, go }) {
         {active.length > 1 ? ' · 已合并 ' + active.length + ' 条关联告警' : ''}
       </p>
       <small>
-        {event.Rule === 'offline'
+        {event.Rule === 'authorization'
+          ? '平台同步已暂停，网站和数据库检查独立运行。请到安装与集成更新授权，再核对最新部署。'
+          : event.Rule === 'offline'
           ? '设备离线仅表示内部读数中断，公网结果独立判断。'
           : event.Rule.startsWith('probe:')
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'

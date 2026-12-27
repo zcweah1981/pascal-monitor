@@ -106,4 +106,50 @@ func TestPressureAndNodeWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	count(0, 4)
+
+	// Only a previously delivered pressure alert can defer a recurrence.
+	save("one", "web", 2, overrides{"Cooldown": 61}, badBody)
+	save("one", "web", 2, overrides{"Cooldown": 5}, nil)
+	if _, err := tx.Exec("UPDATE deliveries SET status='sent'"); err != nil {
+		t.Fatal(err)
+	}
+	sample(450, 91)
+	sample(480, 92)
+	count(1, 4)
+	sample(510, 89)
+	count(0, 4)
+	sample(540, 92)
+	sample(570, 92)
+	count(1, 5)
+	if _, err := tx.Exec("UPDATE deliveries SET status='sent'"); err != nil {
+		t.Fatal(err)
+	}
+	sample(600, 80)
+	count(0, 6)
+	sample(630, 91)
+	sample(660, 91)
+	count(1, 6)
+	if err := reminders(tx, now+899); err != nil {
+		t.Fatal(err)
+	}
+	count(1, 6)
+	if err := reminders(tx, now+900); err != nil {
+		t.Fatal(err)
+	}
+	count(1, 7)
+	if _, err := tx.Exec("UPDATE deliveries SET status='sent'"); err != nil {
+		t.Fatal(err)
+	}
+	sample(930, 81)
+	sample(960, 91)
+	sample(990, 91)
+	count(1, 8)
+	// A real outage during a quiet burst must bypass pressure suppression.
+	if err := db.incident(tx, "a", "web", "check", true, "容器已停止", now+1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := reminders(tx, now+1001); err != nil {
+		t.Fatal(err)
+	}
+	count(1, 9)
 }

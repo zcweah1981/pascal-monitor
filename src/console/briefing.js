@@ -23,7 +23,7 @@ export function briefing(catalog, now) {
   const nodes = new Map(catalog.resources.map(n => [n.key, n]))
   /** @type {Map<string, Candidate[]>} */
   const groups = new Map()
-  // Only device-offline incidents use a narrower impact scope on the same resource.
+  // Loss of synchronization is separate from a confirmed service failure.
   /** @type {Map<string, Set<string>>} */
   const scopes = new Map()
   const since = now - 86400
@@ -36,7 +36,7 @@ export function briefing(catalog, now) {
     }
     if (event.Opened < since) ongoing++
     if (event.Rule === 'expiry' || event.Rule === 'tls-expiry') expiry++
-    const scopeKey = (event.Rule === 'offline' ? 'offline:' : 'resource:') + event.Key
+    const scopeKey = (event.Rule === 'offline' || event.Rule === 'authorization' ? event.Rule + ':' : 'resource:') + event.Key
     let projects = scopes.get(scopeKey)
     if (!projects) {
       projects = incidentScope(event, catalog, nodes).projects
@@ -81,7 +81,7 @@ export function coverageLabel(n) {
   if (!v) return '等待首检'
   if (v.State === 'unknown') {
     if (/按需任务/.test(v.Text || '')) return '按需等待'
-    if (/未授权|权限|撤销/.test(v.Text || '')) return '授权受限'
+    if (/未授权|授权失效|访问受限|权限|撤销/.test(v.Text || '')) return '授权受限'
     if (/过期|离线|未上报|采样中断/.test(v.Text || '')) return '读数中断'
     return '状态未知'
   }

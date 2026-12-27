@@ -8,5 +8,5 @@
     "types": [],
     "noEmit": true
   },
-  "include": ["src/console/**/*.ts", "src/console/briefing.js", "src/console/vantage.js", "src/console/impact.js"]
+  "include": ["src/console/**/*.ts", "src/console/briefing.js", "src/console/vantage.js", "src/console/impact.js", "src/console/install.js", "src/console/business.js"]
 }

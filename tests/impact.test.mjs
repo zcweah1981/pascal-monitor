@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { impactPaths, rankCauses, websiteSignals } from '../src/console/discovery.js'
+import { impactPaths, incidentScope, rankCauses, websiteSignals } from '../src/console/discovery.js'
 
 test('共享依赖沿确认路径反查，自动路由不能串联不同环境', () => {
   const edges = [
@@ -65,4 +65,16 @@ test('优先排查更早失效的直接依赖，排除共享代理后未匹配�
   catalog.events.push({ Key: 'other', Rule: 'offline', Opened: 1 })
   assert.equal(rankCauses(event, catalog).some(r => r.node.key === 'other'), false)
   assert.equal(rankCauses(catalog.events[1], catalog)[0].node.key, 'other')
+})
+
+test('托管授权失效只影响同步，不能作为网站停机原因', () => {
+  const site = {key:'site',kind:'site',projects:['网站'],latest:{State:'bad',Text:'HTTP 503'}}
+  const api = {key:'api',kind:'platform',projects:['托管'],latest:{State:'unknown',Text:'授权失效'}}
+  const auth = {Key:'api', Rule:'authorization', Opened:10}
+  const outage = {Key:'site', Rule:'check', Opened:20}
+  const catalog = {resources:[site,api],edges:[{from:'site',to:'api',evidence:'manual:source:production'}],events:[auth,outage]}
+  const index = new Map(catalog.resources.map(n=>[n.key,n]))
+  assert.deepEqual([...incidentScope(auth,catalog,index).projects], ['托管'])
+  assert.deepEqual(rankCauses(outage,catalog).map(r=>r.node.key), ['site'])
+  assert.deepEqual([...incidentScope({...auth,Rule:'check'},catalog,index).projects].sort(), ['托管','网站'].sort())
 })

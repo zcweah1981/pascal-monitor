@@ -1,20 +1,30 @@
+// @ts-check
+/** @typedef {{ id:string, title:string, stage?:string }} Project */
+/** @typedef {{ host:string, key:string, name:string, projects:string[], kind:string, evidence?:string, provider?:string, environment?:string }} Node */
+/** @typedef {{ ID:string, Provider:string, Project:string, Issue?:string, Snapshot:{ID:string,Domains?:string[],Label:string,Env:string,Project:string} }} Binding */
+/** @typedef {{title:string,host:string,sites:string[],roles:string[],services:string[]}} Stack */
+/** @typedef {{projects:Project[], resources:Node[], hosted?:Binding[]}} Inventory */
 // These are review hints. Only confirmed memberships and edges drive monitoring.
+/** @param {string} s */
 const compact = s => s.toLowerCase().replace(/[\s._-]+/g, '')
 const testing = /(^|[._-])(dev|development|test|testing|qa|stage|staging|preview|sandbox|uat)([._-]|$)/i
 const production = /(^|[._-])(prod|production|live)([._-]|$)/i
 const tools = /^(?:3x-ui|xray(?:-client)?|hysteria2|searxng|uptime-kuma|9router|cli-?proxy-?api|pgadmin\d*|supabase|postgres(?:ql)?|redis|mysql|mariadb|nginx|caddy)$/i
 const support = /^(?:db|database|cache|panel|proxy|(?:.+-)?redis)$/i
 const suffix = /[-_.](?:dev|development|test|testing|qa|stage|staging|preview|sandbox|uat|prod|production|live|worker|collector|intelligence|infra|wechat|api|backend|frontend|web)$/i
+/** @param {string} title */
 function baseName(title) {
   while (suffix.test(title)) title = title.replace(suffix, '')
   return compact(title)
 }
 
+/** @param {Stack} p */
 function infrastructure(p) {
   if (tools.test(p.title) || /[-_.](infra|3x-ui|hysteria2)$/i.test(p.title)) return true
   return p.roles.some(s => tools.test(s)) && p.roles.every(s => tools.test(s) || support.test(s))
 }
 
+/** @param {Stack[]} items @param {Inventory} catalog */
 export function classifyBusinesses(items, catalog) {
   const byName = new Map(), bySite = new Map(), bindings = new Map()
   const projects = new Map((catalog.projects || []).map(p => [p.id, p.title]))
@@ -76,6 +86,7 @@ export function classifyBusinesses(items, catalog) {
 }
 
 // Platform metadata corroborates a binding, never a runtime call or a dependency.
+/** @param {Node[]} nodes @param {Binding[] | undefined} hosted @param {string} projectID */
 export function bindingProofs(nodes, hosted, projectID) {
   const proofs = []
   const local = new Map(nodes.map(n => [n.key, n]))
@@ -107,6 +118,7 @@ export function bindingProofs(nodes, hosted, projectID) {
   return proofs
 }
 
+/** @param {Node[]} list @param {{hosted?:Binding[],edges:{from:string}[],dismissed?:string[][]}} catalog @param {Project} project */
 export function dependencyHints(list, catalog, project) {
   const bindings = bindingProofs(list, catalog.hosted, project.id)
   const connected = new Set(catalog.edges.map(e => e.from))
@@ -121,6 +133,7 @@ export function dependencyHints(list, catalog, project) {
   return hints.filter(({left,right}) => !ambiguous.has(left.key) && !dismissed.has(JSON.stringify([left.key,right.key])))
 }
 
+/** @param {Node[]} list */
 export function deploymentRows(list) {
   const rows = new Map()
   for (const n of list) {
@@ -135,6 +148,7 @@ export function deploymentRows(list) {
   return [...rows.values()]
 }
 
+/** @param {Project} p */
 export function scopeLabel(p) {
   return !p.stage ? p.title : p.title + (p.stage === 'testing' ? ' · 测试' : ' · 生产')
 }

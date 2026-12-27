@@ -7,7 +7,7 @@ import { groups, local, Impact, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
 const tabs = ['概览', '拓扑图', '明细表', '性能', '回放']
-const rules = { offline: '设备离线', expiry: '注册到期', 'tls-expiry': '证书到期', check: '监控检查' }
+const rules = { authorization: '平台授权', offline: '设备离线', expiry: '注册到期', 'tls-expiry': '证书到期', check: '监控检查' }
 function ResourcePicker({ nodes, value, choose }) {
   return (
     <select aria-label="选择监控资源" value={value} onChange={(e) => choose(e.target.value)}>
@@ -85,7 +85,7 @@ function Strategy({ board, project, list, data, request, reload }) {
         </select>
       </div>
       <p>工作空间 → 项目 → 资源。留空继承上级，资源设置对所有归属项目生效。</p>
-      <small>共享资源按各项目生效值取更短间隔、更早提醒、更少触发次数和更多恢复次数。响应阈值优先取非零值。</small>
+      <small>共享资源按各项目生效值取更短间隔、更早提醒、更少触发次数、较短冷却、较大回差和更多恢复次数。响应阈值优先取非零值。</small>
       {n && (
         <p>
           归属 · {n.projects.join('、')}

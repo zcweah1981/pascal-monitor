@@ -210,6 +210,15 @@ func applyThresholds(p *point, pol policy) {
 	}
 }
 
+func pressureMetric(msg string) string {
+	for _, name := range []string{"CPU", "内存", "根分区"} {
+		if strings.HasPrefix(msg, name+" 使用率 ≥ ") {
+			return name
+		}
+	}
+	return ""
+}
+
 // Hold only an already open pressure incident. A first reading below the
 // trigger stays healthy. Keep the raw value for trend and replay.
 func pressureHold(tx *sql.Tx, space, key string, p *point, pol policy) (bool, error) {
@@ -229,7 +238,7 @@ func pressureHold(tx *sql.Tx, space, key string, p *point, pol policy) (bool, er
 		value *float64
 		limit int
 	}{{"CPU", p.CPU, pol.CPU}, {"内存", p.Memory, pol.Memory}, {"根分区", p.Disk, pol.Disk}} {
-		if !strings.HasPrefix(msg, v.name+" 使用率 ≥ ") {
+		if pressureMetric(msg) != v.name {
 			continue
 		}
 		line := max(0, v.limit-pol.Margin)

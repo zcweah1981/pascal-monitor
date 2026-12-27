@@ -1,10 +1,14 @@
+// @ts-check
+/** @typedef {Record<string, string>} Hashes */
 const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
+/** @param {string} path */
 function safePath(path) {
   return /^\/[a-zA-Z0-9_./-]+$/.test(path) && !path.includes('..') && !path.includes('//')
 }
 
 // The pairing secret never forms part of the copied command.
-export function installCommand({ origin, host, hashes, mode, socket, proxy, file, network, resident = false, domains }) {
+/** @param {{origin:string,host:string,hashes:Hashes,mode:string,socket:string,proxy:string,file:string,network:string,resident?:boolean,domains?:string[]}} options */
+export function installCommand({ origin, host, hashes, mode, socket, proxy, file, network, resident = false, domains = [] }) {
   if (
     !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||
     !identifier.test(host) ||
@@ -99,6 +103,7 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
   ].join('\n')
 }
 
+/** @param {unknown} value */
 export function probeScope(value) {
   if (publicDomain(value)) return true
   const match = typeof value === 'string' && /^https?:\/\/([^/]+)(\/[A-Za-z0-9_./~-]{1,255})$/.exec(value)
@@ -106,6 +111,7 @@ export function probeScope(value) {
     !match[2].split('/').some(part => part === '.' || part === '..')
 }
 
+/** @param {unknown} domain */
 export function publicDomain(domain) {
   return typeof domain === 'string' && domain.length <= 253 &&
     /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(domain) &&
@@ -114,6 +120,7 @@ export function publicDomain(domain) {
 
 // The terminal reads the pairing code separately. Authenticate the complete
 // installer before executing it, including when the download is interrupted.
+/** @param {{origin:string,host:string,hashes:Hashes,scope:string,action:string}} options */
 export function quickCommand({ origin, host, hashes, scope, action }) {
   if (
     !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||

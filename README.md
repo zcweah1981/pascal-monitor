@@ -55,7 +55,7 @@ npm test
 
 ## 正式控制台类型检查
 
-运行 `npm run typecheck`。TypeScript 仅作为开发依赖，使用 `src/console/monitoring.ts` 描述当前用到的目录字段。首批开启严格检查的模块为今日简报与链接、项目影响路径、探针结果对照。现有 JavaScript 使用 JSDoc 引用类型，保留 Node.js 22 与 24 直接执行测试的入口。其他 JSX、发现归类、安装命令与根因排序仍未纳入。类型检查不验证线上响应，修改接口还需要 Go 契约测试和浏览器验证。
+运行 `npm run typecheck`。TypeScript 仅作为开发依赖，使用 `src/console/monitoring.ts` 描述当前用到的目录字段。严格检查覆盖今日简报与链接、项目影响路径和根因候选排序、探针结果对照、安装命令与业务归类辅助函数。现有 JavaScript 使用 JSDoc 引用类型，保留 Node.js 22 与 24 直接执行测试的入口。其余 JSX 和发现归类主流程仍未纳入。类型检查不验证线上响应，修改接口还需要 Go 契约测试和浏览器验证。
 
 ## 发现预览
 
