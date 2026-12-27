@@ -1,3 +1,4 @@
+import { JobEvidence } from '../Jobs'
 import React, { useEffect, useRef, useState } from 'react'
 import { origin, describe, evidence, impactPaths, kinds } from './discovery.js'
 import { Table } from './Discovery.jsx'
@@ -26,6 +27,12 @@ function readings(n, device) {
         ['部署实例', v.Instance || '未提供'],
       ]
     case 'job':
+      if (['postgres', 'redis', 'queue', 'worker_stats'].includes(n.job?.Source)) return [
+        ['检查结果', v.Text || '待验证'],
+        ['最近正常', n.job.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],
+        ['下次采样期限', n.job.Due ? when(n.job.Due) : '已逾期'],
+        ['采样明细', n.job.Sample ? <JobEvidence job={n.job} /> : '暂无有效采样'],
+      ]
       return [
         ['执行结果', v.Text || '待验证'],
         ['最近成功', n.job?.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],

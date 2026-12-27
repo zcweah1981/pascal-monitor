@@ -166,3 +166,21 @@ hermes cron list
 1. 每个任务先报开始。接收端拒收时，各有一次新推理且收件记录没有增加，三条失败回执分别为模型成功、渠道失败、工具未上报。确认告警后恢复接收，每个任务重跑一次，模型侧和收件侧摘要相符才报成功。各事件持续 47 秒。
 2. 为排除同内容误配，另起独立收件进程并区分来源路径，三平台改用不同数字。逐次检查新增推理数为一、该来源新增收件数为一、订单数符合预期、UTF-8 去首尾空白后的 SHA-256 一致。三份摘要各异。Pascal 只接收分项标记，不接收消息或摘要。
 3. Chrome 在回放中逐个复核拒收时的模型、渠道状态和影响面。业务收件与监控 Webhook 分别计数。该证据不代表 Hermes 或 OpenClaw 内置聊天插件投递、第三方账号收件或用户已读。
+
+## 业务采样与只读观察器
+
+在安装与集成的任务入口选择项目和环境，为每项检查单独创建来源。控制台 v1 的 `job-create` 用 `operation` 选择下表来源，`revision` 是失联期限（10 至 2592000 秒），`cursor` 是阈值（1 至 604800）。已有 Worker 逐次执行及 AI 回执保持原语义。沿用 v17 存储，新来源需要支持 sample 的服务端，回退旧程序前先停止观察器并归档新来源。
+
+| 来源 | 只读证据 | 告警条件 |
+| --- | --- | --- |
+| postgres | 查询常数 1 和本库连接数，计时不含建连 | 查询毫秒数达到阈值 |
+| redis | PING 及 INFO 的连接、内存、累计命中、未命中、淘汰 | PING 毫秒数达到阈值，或已设上限且使用率至少 90% |
+| queue | 指定库、键和类型，list、zset、stream 分别读取 LLEN、ZCARD、XLEN | 长度达到阈值。只用于已确认长度等于待处理量的队列，保留历史的流不能据此判断消费滞后 |
+| worker_stats | 单行聚合视图的 succeeded、failed、pending 三个非负整数 | 最近 15 分钟有失败或当前待处理达到阈值。窗口无完成、无积压时显示未知，不解除已有故障 |
+
+1. 在业务网络内用 `go build -o pascal-observer ./cmd/pascal-observer` 构建或部署对应系统的二进制。观察器以普通用户运行，不使用 Agent 身份、Docker 套接字或维护服务。为每个环境配置独立的最小权限身份，PostgreSQL 仅需连接并读取当前库统计或 `pascal_metrics.worker_summary` 聚合视图。视图由业务库管理员按该业务的终态、完成时间和待处理定义提供。Redis 仅需对应检查的只读命令和指定键，零长度额外用 EXISTS 区分缺失。删除空队列键的系统需采用业务聚合口径。
+2. 私有 JSON 文件设为运行用户只读（0400）。顶层填 `Origin`（HTTPS 源站）、`Seconds`（10 至 1800，建议 60，失联期限建议 180）和 `Targets` 数组。每项填 `Source`、`Token`（创建时一次性显示）、`Address`（主机和端口）、`User`、`Password`。PostgreSQL 另填 `Database`，Redis 可填 `DB`，队列另填 `Key` 和 `Type`。默认校验证书，仅独立受信内网可显式设 `Plaintext` 为 true。不要把凭据放入命令、镜像或仓库。
+3. 先用 `pascal-observer /cfg check` 验证读取，输出仅表示采样是否成功，不上报。再以 `pascal-observer /cfg` 常驻运行。一个目标一个令牌，采样超时 5 秒，上报超时 8 秒，禁止重定向。401 或 403 停止该目标。观察器无需对外开放端口。
+4. 在项目拓扑中把使用方指向被依赖的检查节点，共享检查先加入同一环境的其他项目。核对资源详情、简报、影响面和回放。故障、压力和恢复沿用有效分级策略，超过失联期限单独报错。下线时停止对应目标，归档并撤销凭据。
+
+`POST /api/pascal/v1/receipt` 使用原 Bearer 凭据。示例结构为 `{"event":"sample","run":<采样开始的 Unix 秒>,"sample":{"Depth":42}}`。PostgreSQL 上报 MS、Clients，Redis 再加 Used、Maximum、Hits、Misses、Evicted，Worker 上报 Succeeded、Failed、Depth。失败时仅传 Failure 枚举 connect、query、permission 或 missing。拒收未知字段、混合来源、负数、过期和倒序样本。同一秒完全相同的重复回执不续期。地址、队列键、任务内容和原始错误均不出站。

@@ -1,13 +1,23 @@
 import { scopeLabel } from './console/business.js'
 import React, { useState } from 'react'
 
-const sources = { worker: 'Worker / Cron', hermes: 'Hermes Agent', openclaw: 'OpenClaw', n8n: 'n8n' }
-const phases = { waiting: '等待首次开始', running: '执行中', success: '成功', failure: '失败', missed: '未按时开始', timeout: '执行超时' }
+const sources = { worker: 'Worker / Cron', hermes: 'Hermes Agent', openclaw: 'OpenClaw', n8n: 'n8n', postgres: 'PostgreSQL 查询', redis: 'Redis 缓存', queue: 'Redis 队列', worker_stats: 'Worker 执行统计' }
+const metrics = { postgres: '查询耗时（毫秒）', redis: 'PING 耗时（毫秒）', queue: '队列深度（条）', worker_stats: '待处理任务（项）' }
+const phases = { ok: '正常', warn: '达到阈值', bad: '异常', unknown: '暂无执行结果', waiting: '等待首次开始', running: '执行中', success: '成功', failure: '失败', missed: '未按时开始', timeout: '执行超时' }
 const time = at => at ? new Date(at * 1000).toLocaleString() : '未收到'
 const flag = value => ({ ok: '成功', failed: '失败' }[value] || '未上报')
 
 export function JobEvidence({ job }) {
   if (!job) return <small>此时没有任务分项记录</small>
+  const v = job.Sample
+  if (v) return <>
+    <small>采样时间 {time(job.Run)}</small>
+    {v.Failure && <small>本次采集未取得有效读数</small>}
+    {v.MS != null && <span>{v.Used != null ? 'PING' : 'SELECT 1'} · {v.MS} ms · {v.Clients} 个连接</span>}
+    {v.Used != null && <small>已用 {(v.Used / 1048576).toFixed(2)} MiB · {v.Maximum ? '上限 ' + (v.Maximum / 1048576).toFixed(2) + ' MiB' : '未设置上限'} · 累计命中 {v.Hits} · 未命中 {v.Misses} · 淘汰 {v.Evicted}</small>}
+    {v.Succeeded != null && <small>近 15 分钟成功 {v.Succeeded} 项 · 失败 {v.Failed} 项</small>}
+    {v.Depth != null && <span>当前待处理 {v.Depth} 项</span>}
+  </>
   return <>
     <small>最近成功 {job.LastSuccess ? time(job.LastSuccess) : '暂无记录'}</small>
     <small>{job.Run ? time(job.Run) + ' 开始的任务 · ' : ''}模型 {flag(job.Model)} · 工具 {flag(job.Tool)} · 渠道 {flag(job.Channel)}</small>
@@ -23,17 +33,25 @@ export function JobStatus({ catalog, project }) {
       <summary><b>{name}</b> · {sources[j.Source]} · {phases[j.Phase]}
         {j.Fault && j.Phase === 'running' && ' · 上次故障待恢复'}</summary>
       <div className="hostedBody">
+        {metrics[j.Source] ? <>
+          <span>采样期限 {j.Due ? time(j.Due) : '已逾期'} · {metrics[j.Source]} ≥ {j.Timeout}</span>
+          {j.Sample && <JobEvidence job={j} />}
+          <small>上次正常 {time(j.LastSuccess)} · 在资源详情归档可停用凭据</small>
+        </> : <>
         <span>本次开始 {time(j.Run)} · 状态更新 {time(j.Updated)}</span>
         <span>最近心跳 {time(j.Beat)} · 心跳不代表任务已完成</span>
         <span>{j.Due ? (j.Phase === 'running' ? '完成期限 ' : '下次开始期限 ') + time(j.Due) : '等待下一次执行'}</span>
         <JobEvidence job={j} />
         <small>开始间隔上限 {j.Interval} 秒 · 执行超时 {j.Timeout} 秒 · 在资源详情归档可停用凭据</small>
+        </>}
       </div>
     </details>)}
   </section>
 }
 
 export function JobEntry({ catalog, data, request, reload, current, demo }) {
+  const [source, choose] = useState('worker')
+  const measure = metrics[source]
   const [plan, set] = useState(null)
   const [code, show] = useState('')
   const [busy, lock] = useState(false)
@@ -58,15 +76,16 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
     } finally { lock(false) }
   }
   return <details className="hosted">
-    <summary><b>任务与 AI 助手</b> · 定时任务、Hermes Agent、OpenClaw、n8n</summary>
+    <summary><b>任务与 AI 助手</b> · 定时任务、数据库与队列、Hermes Agent、OpenClaw、n8n</summary>
     {!catalog.projects.length ? <small>请先创建项目。</small> : code ?
       <div className="hostedBody">
         <b>{plan.title} · 请保存任务令牌，仅显示一次</b>
         <code>{code}</code>
         <span>POST {demo ? '控制台地址' : location.origin}/api/pascal/v1/receipt</span>
         <small>请求头使用 Authorization: Bearer 任务令牌。令牌放入密钥管理器，勿写入网址。</small>
+        {measure ? <span>在数据服务所在网络配置 pascal-observer。来源 {plan.operation}，采样间隔应短于 {plan.revision} 秒。只向控制台发送数值和固定错误类别。</span> : <>
         <span>任务启动时发送 {JSON.stringify({event:'start',run:1700000000})}，将示例数字替换为开始时的 Unix 秒。</span>
-        <span>结束时用同一个 run 发送 success 或 failure。可附 model、tool、channel，值限 ok 或 failed。心跳单独发送 {JSON.stringify({event:'heartbeat'})}。</span>
+        <span>结束时用同一个 run 发送 success 或 failure。可附 model、tool、channel，值限 ok 或 failed。心跳单独发送 {JSON.stringify({event:'heartbeat'})}。</span></>}
         <button className="primary" onClick={() => { show(''); set(null); reload?.() }}>已保存令牌</button>
       </div> :
       <form onSubmit={submit}>
@@ -74,15 +93,15 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
           {!plan ? <>
             <label>所属项目<select name="project" defaultValue={current?.id}>{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}</select></label>
             <label>任务名称<input name="task" required maxLength={48} /></label>
-            <label>来源<select name="source">{Object.entries(sources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-            <label>等待开始上限（秒）<input type="number" name="interval" required min={10} max={2592000} defaultValue={3900} /></label>
-            <label>执行超时（秒）<input type="number" name="timeout" required min={5} max={604800} defaultValue={300} /></label>
-            <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>
+            <label>来源<select name="source" value={source} onChange={e => choose(e.target.value)}>{Object.entries(sources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+            <label key={source}>{measure ? '采样超时（秒）' : '等待开始上限（秒）'}<input type="number" name="interval" required min={10} max={2592000} defaultValue={measure ? 180 : 3900} /></label>
+            <label key={'limit-' + source}>{measure || '执行超时（秒）'}<input type="number" name="timeout" required min={measure ? 1 : 5} max={604800} defaultValue={measure ? (source === 'redis' || source === 'postgres' ? 500 : 100) : 300} /></label>
+            {measure ? <small>通过独立只读采集器上报，达到阈值后按环境策略判断告警。队列仅核对已确认的待处理集合。Worker 统计最近 15 分钟，失败和积压分别判断。</small> : <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>}
             {error && <span role="alert">{error}</span>}
             <button className="border">预览任务</button>
           </> : <>
             <b>{catalog.projects.find(p => p.id === plan.name)?.title} · {plan.title} · {sources[plan.operation]}</b>
-            <span>确认后 {plan.revision} 秒内应开始，执行达到 {plan.cursor} 秒未结束将告警。只接收状态，不提交对话和输出。</span>
+            {measure ? <span>确认后 {plan.revision} 秒未上报将告警。{measure}达到 {plan.cursor} 时按策略检查。</span> : <span>确认后 {plan.revision} 秒内应开始，执行达到 {plan.cursor} 秒未结束将告警。只接收状态，不提交对话和输出。</span>}
             <div className="row"><button type="button" className="border" onClick={() => set(null)}>返回</button><button className="primary">确认接入任务</button></div>
           </>}
         </fieldset>

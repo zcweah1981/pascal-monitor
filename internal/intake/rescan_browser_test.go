@@ -50,7 +50,7 @@ func TestRescanBrowser(t *testing.T) {
 		db.channelKey = make([]byte, 32)
 		db.hostingClient.Transport = &platformTransport{t: t, status: 200}
 	}
-	if os.Getenv("PM_JOB_FLOW") == "1" {
+	if os.Getenv("PM_JOB_FLOW") == "1" || os.Getenv("PM_METRIC_FLOW") == "1" {
 		var space string
 		if e = db.QueryRow("SELECT id FROM spaces").Scan(&space); e != nil {
 			t.Fatal(e)

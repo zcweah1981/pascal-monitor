@@ -4,6 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
+	"reflect"
+
+	"github.com/zcweah1981/pascal-monitor/internal/business"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
@@ -16,15 +19,18 @@ const jobSchema = `CREATE TABLE job_monitors(
 
 type evidenceFlags struct{ Model, Tool, Channel string }
 type jobReceipt struct {
-	Event string
-	Run   int64
+	Sample *business.Sample `json:",omitempty"`
+	Event  string
+	Run    int64
 	evidenceFlags
 }
 type jobEvidence struct {
+	Sample           *business.Sample `json:",omitempty"`
 	Run, LastSuccess int64
 	evidenceFlags
 }
 type jobState struct {
+	Sample                                                           *business.Sample `json:",omitempty"`
 	Source, Phase, Fault                                             string
 	Created, Interval, Timeout, Run, Beat, Due, Updated, LastSuccess int64
 	evidenceFlags
@@ -33,10 +39,11 @@ type jobState struct {
 func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	switch in.Operation {
 	case "worker", "hermes", "openclaw", "n8n":
+	case "postgres", "redis", "queue", "worker_stats":
 	default:
 		return badBody
 	}
-	if !validProject(in.Title) || in.Revision < 10 || in.Revision > 2592000 || in.Cursor < 5 || in.Cursor > 604800 {
+	if !validProject(in.Title) || in.Revision < 10 || in.Revision > 2592000 || in.Cursor < 1 || in.Cursor > 604800 || !business.Source(in.Operation) && in.Cursor < 5 {
 		return badBody
 	}
 	var title string
@@ -67,7 +74,25 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 
 func (j jobState) point() point {
 	p := point{At: j.Updated, Seconds: j.Interval, State: "unknown", Text: "等待首次开始"}
-	p.Job = &jobEvidence{Run: j.Run, LastSuccess: j.LastSuccess, evidenceFlags: j.evidenceFlags}
+	p.Job = &jobEvidence{Sample: j.Sample, Run: j.Run, LastSuccess: j.LastSuccess, evidenceFlags: j.evidenceFlags}
+	if business.Source(j.Source) {
+		if j.Sample != nil {
+			p.State, p.Text = j.Sample.Result(j.Source, j.Timeout)
+			if j.Sample.MS != nil {
+				ms := int(*j.Sample.MS)
+				p.MS = &ms
+			}
+			if j.Sample.Used != nil {
+				n := uint64(*j.Sample.Used)
+				p.Bytes = &n
+			}
+		} else if j.Phase == "missed" {
+			p.State, p.Text = "bad", "超过采样期限"
+		} else {
+			p.Text = "等待首次采样"
+		}
+		return p
+	}
 	if j.Phase == "running" {
 		p.Text = "执行中"
 	}
@@ -118,7 +143,14 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	if d.Decode(&r) != nil || d.Decode(new(any)) != io.EOF {
 		return nil, badBody
 	}
+	if (r.Event == "sample") != (r.Sample != nil) {
+		return nil, badBody
+	}
 	switch r.Event {
+	case "sample":
+		if r.Run <= 0 {
+			return nil, badBody
+		}
 	case "heartbeat":
 		if r.Run != 0 {
 			return nil, badBody
@@ -152,11 +184,35 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	if err = json.Unmarshal(raw, &j); err != nil {
 		return nil, err
 	}
+	if business.Source(j.Source) != (r.Sample != nil) {
+		return nil, badBody
+	}
+	if r.Sample != nil {
+		state, _ := r.Sample.Result(j.Source, j.Timeout)
+		if state == "" {
+			return nil, badBody
+		}
+		if r.Run == j.Run && reflect.DeepEqual(r.Sample, j.Sample) {
+			return map[string]bool{"ok": true}, nil
+		}
+		if r.Run <= j.Run || r.Run > now+5 || now-r.Run >= min(j.Interval, 60) || j.Run != 0 && now <= j.Updated {
+			return nil, stale
+		}
+	}
 	if err = db.expireJob(tx, space, key, &j, now); err != nil {
 		return nil, err
 	}
 	ok := map[string]bool{"ok": true}
-	if r.Event == "heartbeat" {
+	if r.Sample != nil {
+		j.Run, j.Beat, j.Due, j.Sample = r.Run, now, now+j.Interval, r.Sample
+		j.Phase, j.Fault = r.Sample.Result(j.Source, j.Timeout)
+		if j.Phase == "ok" {
+			j.LastSuccess = now
+		}
+		if err = db.jobChange(tx, space, key, &j, now); err != nil {
+			return nil, err
+		}
+	} else if r.Event == "heartbeat" {
 		j.Beat = now
 	} else {
 		if r.Run == j.Run && (r.Event == "start" || r.Event == j.Phase && r.evidenceFlags == j.evidenceFlags) {
@@ -219,7 +275,23 @@ func (db *Store) jobChange(tx *sql.Tx, space, key string, j *jobState, now int64
 			return err
 		}
 	}
-	return db.incident(tx, space, key, "check", p.State == "bad", p.Text, now)
+	if j.Sample != nil {
+		pol, e := effective(tx, space, key)
+		if e != nil {
+			return e
+		}
+		need := pol.Failures
+		switch p.State {
+		case "warn":
+			need = pol.Pressure
+		case "ok":
+			need = pol.Recoveries
+		}
+		if ok, e := consecutive(tx, space, key, j.Created, j.Interval, p, need); e != nil || !ok {
+			return e
+		}
+	}
+	return db.incident(tx, space, key, "check", p.State == "bad" || p.State == "warn", p.Text, now)
 }
 
 func (db *Store) expireJob(tx *sql.Tx, space, key string, j *jobState, now int64) error {
@@ -234,6 +306,7 @@ func (db *Store) expireJob(tx *sql.Tx, space, key string, j *jobState, now int64
 		j.Fault = "未按时开始"
 	}
 	j.Due = 0
+	j.Sample = nil
 	if err := db.jobChange(tx, space, key, j, now); err != nil {
 		return err
 	}

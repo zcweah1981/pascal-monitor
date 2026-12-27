@@ -302,7 +302,8 @@ async function flow(browser) {
     return
   }
   const siteFlow = process.env.PM_SITE_FLOW === '1'
-  if (process.env.PM_JOB_FLOW === '1' || siteFlow) {
+  const metricFlow = process.env.PM_METRIC_FLOW === '1'
+  if (process.env.PM_JOB_FLOW === '1' || siteFlow || metricFlow) {
     const live = process.env.PM_LIVE === '1'
     if (siteFlow) assert(live)
     const received = []
@@ -402,6 +403,48 @@ async function flow(browser) {
       await page.getByLabel('回放时间').fill(String(failed.incident.Opened))
       await page.getByText(/当时响应 · HTTP 200/).waitFor()
       await page.locator('.impactPanel').waitFor()
+    } else if (metricFlow) {
+      stage = 'queue setup'
+      await nav(page, '安装与集成')
+      const entry = page.locator('.entry')
+      await button(entry, '创建项目').click()
+      const box = page.locator('dialog')
+      await box.getByLabel('项目名称').fill('报表')
+      await button(box, '创建项目').click()
+      await box.waitFor({state:'hidden'})
+      const form = entry.locator('details').filter({hasText:'任务与 AI 助手'})
+      await form.locator('summary').click()
+      await form.getByLabel('来源').selectOption('queue')
+      await form.getByLabel('任务名称').fill('报表队列')
+      await form.getByLabel('队列深度（条）').fill('5')
+      await click('预览任务')
+      await click('确认接入任务')
+      const token = await form.locator('code').innerText()
+      await click('已保存令牌')
+      await enable()
+      stage = 'queue incident'
+      const sendDepth = async depth => {
+        await page.waitForTimeout(1100)
+        const run = Date.parse((await ctx.request.get(url+'/ready')).headers().date)/1000
+        await post('receipt', {event:'sample', run, sample:{depth}}, token)
+      }
+      await sendDepth(6)
+      await sendDepth(7)
+      await deliver('告警')
+      await acknowledge()
+      const incident = (await catalog()).events[0]
+      await sendDepth(2)
+      await deliver('恢复')
+      const restored = (await catalog()).events[0]
+      assert.equal(restored.ID, incident.ID)
+      assert.equal(restored.Phase, 'resolved')
+      await nav(page,'项目')
+      await click('打开项目 报表')
+      await page.locator('summary').filter({hasText:'报表队列'}).first().click()
+      await page.getByText('当前待处理 2 项').first().waitFor()
+      await click('回放')
+      await page.getByLabel('回放时间').fill(String(incident.Opened))
+      await page.getByText('当前待处理 7 项').first().waitFor()
     } else {
       stage = 'job preview'
       await nav(page, '安装与集成')
@@ -493,7 +536,7 @@ async function flow(browser) {
     }
     assert.deepEqual(errors,[])
     await ctx.close()
-    console.log('PASS',siteFlow?'site':'task','alert, ack, recovery and replay',received)
+    console.log('PASS',siteFlow?'site':metricFlow?'queue':'task','alert, ack, recovery and replay',received)
     return
   }
   if (process.env.PM_BRIEF_ONLY === '1') {
