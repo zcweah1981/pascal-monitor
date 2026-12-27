@@ -31,6 +31,24 @@ test('关联路径不能跨过共享代理的不同路由', () => {
   assert.deepEqual(briefing({resources,edges,events},2).pending[0].projects,new Set(['a','proxy','app']))
 })
 
+test('共享代理只传播相应入口的归属，代理自身和共享库保留全部使用方', () => {
+  const resources = [
+    { key:'proxy', kind:'container', projects:['a','b','c'] },
+    { key:'shared', kind:'container', projects:['a','b'] },
+    ...['a','b'].flatMap(p=>['site','api','query'].map(kind=>({ key:p+kind, kind, projects:[p] }))),
+  ]
+  const edges = ['a','b'].flatMap(p=>[
+    {from:p+'site',to:'proxy',evidence:'route:'+p},
+    {from:'proxy',to:p+'api',evidence:'route:'+p},
+    {from:p+'api',to:p+'query',evidence:'manual:source:production'},
+    {from:p+'query',to:'shared',evidence:'manual:source:production'},
+  ])
+  const affected = Key => briefing({resources,edges,events:[{ID:'e',Key,Rule:'check',Opened:1}]},2).pending[0].projects
+  assert.deepEqual(affected('aquery'),new Set(['a']))
+  assert.deepEqual(affected('shared'),new Set(['a','b']))
+  assert.deepEqual(affected('proxy'),new Set(['a','b','c']))
+})
+
 test('定位链接只恢复当前空间允许的页面和对象', () => {
   assert.deepEqual(consoleLink('#space=a&page=resources&id=k%3Aa%2Bb','a'),{page:'resources',focus:'k:a+b'})
   for (const hash of ['#space=b&page=projects&id=p','#space=a&page=notifications&id=x','#space=a&page=events']) {

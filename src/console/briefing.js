@@ -39,8 +39,7 @@ export function briefing(catalog, now) {
     const scopeKey = (event.Rule === 'offline' ? 'offline:' : 'resource:') + event.Key
     let projects = scopes.get(scopeKey)
     if (!projects) {
-      const { target, impacted } = incidentScope(event, catalog, nodes)
-      projects = new Set([target, ...impacted].flatMap(n => n?.projects || []))
+      projects = incidentScope(event, catalog, nodes).projects
       scopes.set(scopeKey, projects)
     }
     const candidate = { event, projects, priority: priority(event, nodes.get(event.Key)) }

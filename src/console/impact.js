@@ -65,5 +65,13 @@ export function incidentScope(event, catalog, nodes) {
             (event.Rule !== 'offline' || ['host', 'container', 'systemd', 'database'].includes(n.kind)),
         )
       : [...new Set([...affected, ...incoming.keys()])].map((k) => nodes.get(k)).filter(n => n !== undefined)
-  return { incoming, target, context, impacted }
+  // A route through a shared proxy implicates the matched sites, not every tenant of the proxy.
+  const sharedHops = new Set(edges.filter(e => e.evidence.startsWith('route:') &&
+    incoming.get(e.from)?.at(-2) === e.to).map(e => e.from))
+  const projects = new Set(target?.projects || [])
+  for (const node of impacted) {
+    if (node.kind === 'container' && node.projects?.length > 1 && sharedHops.has(node.key)) continue
+    for (const project of node.projects || []) projects.add(project)
+  }
+  return { incoming, target, context, impacted, projects }
 }

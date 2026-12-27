@@ -406,14 +406,13 @@ export function Candidates({ event, catalog, choose }) {
 
 export function Impact({ event, catalog, go }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
-  const { incoming, target, context, impacted } = incidentScope(event, catalog, nodes)
+  const { incoming, target, context, impacted, projects } = incidentScope(event, catalog, nodes)
   const signals = [...context, event.Key].map(k => nodes.get(k)).filter(Boolean)
   const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
   const internal = ['host','container', 'systemd','database'].includes(target?.kind)
   const publicSites = internal ? (event.Rule === 'offline'
     ? catalog.resources.filter(n => n.host === target.host && n.kind === 'site')
     : impacted.filter(n => n.kind === 'site')) : []
-  const projects = [...new Set([target, ...impacted].flatMap((n) => n?.projects || []))]
   return (
     <section className="event impactPanel">
       <div className="between">
@@ -423,7 +422,7 @@ export function Impact({ event, catalog, go }) {
         </button>
       </div>
       <p>
-        可能影响 {projects.length} 个项目 · {projects.join('、') || '未归属'}
+        可能影响 {projects.size} 个项目 · {[...projects].join('、') || '未归属'}
         {active.length > 1 ? ' · 已合并 ' + active.length + ' 条关联告警' : ''}
       </p>
       <small>
