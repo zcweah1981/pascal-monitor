@@ -18,7 +18,6 @@ import (
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 	"github.com/zcweah1981/pascal-monitor/internal/hosting"
-	_ "modernc.org/sqlite"
 )
 
 type Store struct {
@@ -86,10 +85,7 @@ func Open(dir string) (*Store, error) {
 	}
 	u := sqliteFile(file)
 	u.RawQuery = "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return nil, err
-	}
+	db := sql.OpenDB(&sqliteConnector{dsn: u.String()})
 	db.SetMaxOpenConns(1)
 	if err = migrate(db); err != nil {
 		db.Close()
