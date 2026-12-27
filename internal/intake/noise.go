@@ -35,6 +35,13 @@ func consecutiveSeries(tx *sql.Tx, query string, seconds int64, cur point, want 
 	return n == want, err
 }
 
+// A planned deployment only defers new incidents on the selected node.
+// Keep them out of other clusters so a dependent outage can still page.
+const plannedNode = `EXISTS (SELECT 1 FROM scoped_policies w
+ WHERE w.space=i.space AND w.scope='resource' AND w.target=i.resource
+ AND i.opened>=CAST(json_extract(w.config,'$.WindowStart') AS BIGINT)
+ AND ?<CAST(json_extract(w.config,'$.WindowEnd') AS BIGINT))`
+
 func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message string, now int64) error {
 	// Two otherwise independent hosts may belong to the same incident.
 	// Serialize changes to a group before choosing its leader or last recovery.
@@ -59,14 +66,18 @@ func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message
 		if e != nil {
 			return e
 		}
+		var planned bool
+		if e = tx.QueryRow("SELECT "+plannedNode+" FROM incidents i WHERE i.space=? AND i.id=?", now, space, id).Scan(&planned); e != nil || planned {
+			return e
+		}
 		if p.Merge && rule == "check" {
 			// Follow each direction separately so sibling services are not merged via a shared proxy.
 			e = tx.QueryRow(`WITH RECURSIVE
  upstream(k,proof) AS (SELECT source,evidence FROM dependencies WHERE space=? AND target=? UNION SELECT source,evidence FROM dependencies JOIN upstream ON target=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence)),
  downstream(k,proof) AS (SELECT target,evidence FROM dependencies WHERE space=? AND source=? UNION SELECT target,evidence FROM dependencies JOIN downstream ON source=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence))
  SELECT cluster FROM incidents i WHERE space=? AND rule='check' AND ended=0 AND id<>?
- AND NOT EXISTS (SELECT 1 FROM project_environments g JOIN project_resources m ON g.space=m.space AND m.project IN (g.production,g.testing)
- WHERE g.space=i.space AND m.resource IN (i.resource,?) GROUP BY m.project HAVING count(*)=1) AND (resource IN (SELECT k FROM upstream) OR resource IN (SELECT k FROM downstream)) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id, key).Scan(&cluster)
+ AND NOT `+plannedNode+` AND NOT EXISTS (SELECT 1 FROM project_environments g JOIN project_resources m ON g.space=m.space AND m.project IN (g.production,g.testing)
+ WHERE g.space=i.space AND m.resource IN (i.resource,?) GROUP BY m.project HAVING count(*)=1) AND (resource IN (SELECT k FROM upstream) OR resource IN (SELECT k FROM downstream)) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id, now, key).Scan(&cluster)
 			if e == nil {
 				_, e = tx.Exec("UPDATE incidents SET cluster=? WHERE id=?", cluster, id)
 				return e
@@ -115,7 +126,10 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
 	if count == 0 || mute > now || !staged && last != 0 && (p.Repeat == 0 || now-last < int64(p.Repeat)*60) {
 		return nil
 	}
-	if e = tx.QueryRow("SELECT resource,message FROM incidents WHERE space=? AND cluster=? AND phase='open' ORDER BY opened,id LIMIT 1", space, cluster).Scan(&key, &msg); e != nil {
+	if e = tx.QueryRow("SELECT resource,message FROM incidents i WHERE space=? AND cluster=? AND phase='open' AND NOT "+plannedNode+" ORDER BY opened,id LIMIT 1", space, cluster, now).Scan(&key, &msg); e != nil {
+		if e == sql.ErrNoRows {
+			return nil
+		}
 		return e
 	}
 	if rule == "expiry" {

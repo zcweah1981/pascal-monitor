@@ -4,7 +4,13 @@ import "database/sql"
 
 type dailyBrief struct {
 	Opened, Recovered, Ongoing, Expiry, Active, Groups int
+	Recurring                                          []recurrence     `json:",omitempty"`
 	Notifications                                      *channelCoverage `json:",omitempty"`
+}
+
+type recurrence struct {
+	Key, Message string
+	Count        int
 }
 
 type channelCoverage struct {
@@ -25,6 +31,20 @@ func (db *Store) readBrief(tx *sql.Tx, o *overview, now int64) error {
  FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?)
  AND resource IN (SELECT key FROM active_resources WHERE space=?)`, since, since, since, o.Space, since, since, o.Space).
 		Scan(&b.Opened, &b.Recovered, &b.Ongoing, &b.Expiry, &b.Active, &b.Groups)
+	if err != nil {
+		return err
+	}
+	err = scanRows(tx, `SELECT resource,message,count(*) FROM incidents
+ WHERE space=? AND opened>=? AND phase<>'disabled'
+ AND resource IN (SELECT key FROM active_resources WHERE space=?)
+ GROUP BY resource,message HAVING count(*)>=3 ORDER BY count(*) DESC,resource,message LIMIT 3`, func(row *sql.Rows) error {
+		var r recurrence
+		if e := row.Scan(&r.Key, &r.Message, &r.Count); e != nil {
+			return e
+		}
+		b.Recurring = append(b.Recurring, r)
+		return nil
+	}, o.Space, since, o.Space)
 	if err != nil {
 		return err
 	}

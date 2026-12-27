@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { briefing, consoleLink } from '../src/console/briefing.js'
+import { briefing, consoleLink, coverageLabel } from '../src/console/briefing.js'
 
 test('用户可见故障优先，同组按项目去重，恢复不占待办', () => {
   const resources = [
@@ -88,4 +88,14 @@ test('跨越明细上限的组先合并再排名，同主机离线与性能告�
   assert.equal(pending[0].count,2)
   assert.deepEqual(pending[0].projects,new Set(['主机','网站','任务']))
   assert.deepEqual(pending[1].projects,new Set(['主机']))
+})
+
+test('覆盖分类保留实测异常，按需空闲与中断分开', () => {
+  const label = (State, Text) => coverageLabel({ checks: [{}], latest: { At: 1, State, Text } })
+  assert.equal(coverageLabel({ checks: [] }), '仅登记')
+  assert.equal(coverageLabel({ checks: [{}] }), '等待首检')
+  assert.equal(label('bad','响应异常'), '有检测结果')
+  assert.equal(label('unknown','设备离线'), '读数中断')
+  assert.equal(label('unknown','按需任务 · 无完成记录'), '按需等待')
+  assert.equal(label('unknown','已撤销'), '授权受限')
 })

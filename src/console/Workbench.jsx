@@ -3,7 +3,7 @@ import { ArrowRight } from '@phosphor-icons/react'
 import { Table, Topology } from './Discovery.jsx'
 import { describe, kinds, routes } from './discovery.js'
 import { Trend, summary, when } from './Monitor.jsx'
-import { groups, Impact, Candidates } from './Center.jsx'
+import { groups, local, Impact, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
 const tabs = ['概览', '拓扑图', '明细表', '性能', '回放']
@@ -40,6 +40,10 @@ function Strategy({ board, project, list, data, request, reload }) {
   async function save(e) {
     e.preventDefault()
     if (!editable || !draft) return
+    const { WindowStart: start, WindowEnd: end } = patch
+    if ((start || end) && (!start || !end || start >= end || end - start > 31 * 86400)) {
+      return say('请完整设置资源维护时间，结束晚于开始，最长 31 天。')
+    }
     lock(true)
     try {
       await request('scope-policy', {
@@ -87,6 +91,25 @@ function Strategy({ board, project, list, data, request, reload }) {
           归属 · {n.projects.join('、')}
           {!n.checks.length ? ' · 仅登记，设置不会启动采集' : ''}
         </p>
+      )}
+      {!!n?.checks.length && (
+        <details open={!!(patch.WindowStart || patch.WindowEnd)}>
+          <summary>资源维护窗口{patch.WindowEnd ? ' · 至 ' + when(patch.WindowEnd) : ''}</summary>
+          <small>本地时间。窗口内该资源的新故障只记录，结束后仍未确认且未恢复才通知。已有告警和其他资源照常处理。共享节点对所有归属生效。</small>
+          <div className="fields policyFields">
+            {['WindowStart', 'WindowEnd'].map((k, i) => <label key={k}>
+              {i ? '维护结束' : '维护开始'}
+              <input type="datetime-local" disabled={!editable} value={local(patch[k])}
+                onChange={e => change(k, e.target.value ? new Date(e.target.value).getTime() / 1000 : '')} />
+            </label>)}
+          </div>
+          {editable && <button type="button" onClick={() => {
+            const changes = { ...patch }
+            delete changes.WindowStart
+            delete changes.WindowEnd
+            set({ changes, generation: draft?.generation ?? board.Generation })
+          }}>清除资源窗口</button>}
+        </details>
       )}
       {n?.kind === 'domain' && n.checks.some(c => c.kind === 'dns') && (
         <label>

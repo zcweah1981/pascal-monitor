@@ -4,7 +4,7 @@
 
 [本机维护命令](operations.md) 随 Linux Agent 构建，使用 Go 1.24+。默认采集路径保持只读。重启、升级、镜像回退、备份及隔离恢复需在本机按独立策略确认。影响分析使用 Compose 依赖和可选的发现快照。回退保留源 Compose 配置，恢复不覆盖原目录。M1.3.5 已接入[设备详情与受控任务](tasks.md)，独立启用后可按本机策略从浏览器发起，尚无定时任务。
 
-> **接手结论**　原型的独立顶栏与两套主题已定稿。原型使用 Go 生成的两份脱敏预览，浏览器没有实时后端或真实主机连接。[Linux Agent](linux-agent.md) 已验证普通用户基础采样，使用授权测试机的真实 Docker 列表和共享 Caddyfile 核对了归属、条件路由和重复采集。Nginx 仍仅有样本验证。
+> **接手结论**　原型的独立顶栏与两套主题已定稿。原型使用 Go 生成的两份脱敏预览，浏览器没有实时后端或真实主机连接。[Linux Agent](linux-agent.md) 已验证普通用户基础采样，使用授权测试机的真实 Docker 列表和共享 Caddyfile 核对了归属、条件路由和重复采集。后续 Nginx、Caddy 实测见[联合验收](joint-acceptance.md)，当前缺口见[总表](backlog.md)。
 
 项目独立维护，仓库为 [zcweah1981/pascal-monitor](https://github.com/zcweah1981/pascal-monitor)。交互原型保留在 `src/prototype/`，本地发现规则见 [快照说明](discovery.md)。请先核对 [项目规范](../AGENTS.md) 和工作区状态。可按任务读取本地部署环境文件的必要字段，不得输出或提交凭据。本文不提供生产访问授权。
 

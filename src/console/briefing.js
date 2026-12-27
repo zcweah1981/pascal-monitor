@@ -73,3 +73,17 @@ export function consoleLink(hash, space) {
       focus && focus.length <= 1024) return { page, focus }
   return { page: 'daily', focus: '' }
 }
+
+/** @param {Resource} n */
+export function coverageLabel(n) {
+  if (!n.checks.length) return '仅登记'
+  const v = n.latest
+  if (!v) return '等待首检'
+  if (v.State === 'unknown') {
+    if (/按需任务/.test(v.Text || '')) return '按需等待'
+    if (/未授权|权限|撤销/.test(v.Text || '')) return '授权受限'
+    if (/过期|离线|未上报|采样中断/.test(v.Text || '')) return '读数中断'
+    return '状态未知'
+  }
+  return v.At ? '有检测结果' : '等待首检'
+}

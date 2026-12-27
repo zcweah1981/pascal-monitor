@@ -210,6 +210,42 @@ func applyThresholds(p *point, pol policy) {
 	}
 }
 
+// Hold only an already open pressure incident. A first reading below the
+// trigger stays healthy. Keep the raw value for trend and replay.
+func pressureHold(tx *sql.Tx, space, key string, p *point, pol policy) (bool, error) {
+	if pol.Margin == 0 || p.State != "ok" {
+		return false, nil
+	}
+	var msg string
+	err := tx.QueryRow("SELECT message FROM incidents WHERE space=? AND resource=? AND rule='check' AND ended=0", space, key).Scan(&msg)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, v := range []struct {
+		name  string
+		value *float64
+		limit int
+	}{{"CPU", p.CPU, pol.CPU}, {"内存", p.Memory, pol.Memory}, {"根分区", p.Disk, pol.Disk}} {
+		if !strings.HasPrefix(msg, v.name+" 使用率 ≥ ") {
+			continue
+		}
+		line := max(0, v.limit-pol.Margin)
+		if v.value == nil {
+			p.State, p.Text = "unknown", v.name+" 读数缺失"
+			return true, nil
+		}
+		if *v.value > float64(line) {
+			p.State = "warn"
+			p.Text = fmt.Sprintf("%s 等待回落至 %d%% 或以下", v.name, line)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error {
 	var since, seconds int64
 	var kind string
@@ -243,6 +279,13 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 		}
 	}
 	applyThresholds(&p, pol)
+	var holding bool
+	if kind == "host" || kind == "container" {
+		holding, e = pressureHold(tx, space, key, &p, pol)
+		if e != nil {
+			return e
+		}
+	}
 	p.Seconds = seconds
 	raw, e := json.Marshal(p)
 	if e != nil {
@@ -269,7 +312,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 		}
 
 	}
-	if p.State == "unknown" {
+	if holding || p.State == "unknown" {
 		return nil
 	}
 	need := pol.Failures

@@ -27,6 +27,7 @@ export const groups = [
       ['Failures', '连续失败 · 次', 1, 10],
       ['Pressure', '连续超限或缺失 · 次', 1, 10],
       ['Recoveries', '连续正常后恢复 · 次', 1, 10],
+      ['Margin', '资源恢复回差 · 百分点', 0, 20],
       ['Repeat', '未确认提醒 · 分钟（0 关闭）', 0, 1440],
     ],
   ],
@@ -41,7 +42,7 @@ export const groups = [
     ],
   ],
 ]
-const local = (t) =>
+export const local = (t) =>
   t ? new Date(t * 1000 - new Date(t * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''
 const tiers = { raw: '原始读数', minute: '分钟汇总', hour: '小时汇总', day: '每日汇总', probe: '外部探针' }
 function coverage(seconds) {
@@ -156,7 +157,7 @@ export function Policy({ request, data, Modal }) {
         <div>
           <small>当前工作空间 · 已纳入监控的资源</small>
           <h2>默认监控策略</h2>
-          <p>心跳独立运行，90 秒未收到心跳触发离线。阈值和恢复次数从后续采样开始判断。</p>
+          <p>心跳独立运行，90 秒未收到心跳触发离线。CPU、内存、根分区可设置恢复回差。例如阈值 90%、回差 5 时，降至 85% 或以下才累计恢复次数。0 沿用原判断。</p>
         </div>
         <div className="row">
           <button

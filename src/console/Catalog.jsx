@@ -1,3 +1,4 @@
+import { coverageLabel } from './briefing.js'
 import { Environments, Deployments } from './Environments.jsx'
 import { bindingProofs, classifyBusinesses, scopeLabel } from './business.js'
 import { JobStatus } from '../Jobs'
@@ -379,11 +380,13 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const [view, switchView] = useState(start && focus ? '拓扑图' : page === 'projects' ? '概览' : '明细表')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
+  const [coverage, setCoverage] = useState('')
   const [owner, setOwner] = useState('')
   function resetFilters() {
     setKind('')
     setStatus('')
     setOwner('')
+    setCoverage('')
   }
   const graph = view === '拓扑图'
   function openView(next, n) {
@@ -488,8 +491,16 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     (!kind || n.kind === kind) &&
     inGroup(n, owner) &&
     (!status || summary([n]) === status) &&
+    (!coverage || coverageLabel(n) === coverage) &&
     matches(values(n), query),
   )
+  const totals = {}
+  if (!archived && view === '明细表') {
+    for (const n of model.nodes) {
+      const label = coverageLabel(n)
+      totals[label] = (totals[label] || 0) + 1
+    }
+  }
   const selected = visible.find((n) => n.key === key)
   const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '仅登记']
   return (
@@ -692,13 +703,16 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                   )}
                 </Asset>
               )}
+              {!archived && <small>当前范围 · {model.nodes.length} 项资源 · 已设检查 {model.nodes.length - (totals['仅登记'] || 0)} 项 · 仅登记 {totals['仅登记'] || 0} 项。可按监控覆盖筛选，状态列显示原因。</small>}
               <Table
                 items={visible}
-                filterKey={JSON.stringify([stage, query, current, kind, owner, status])}
+                filterKey={JSON.stringify([stage, query, current, kind, owner, status, coverage])}
                 filters={<>
                   <Filter label="类型" value={kind} options={kinds} change={setKind} />
                   {!project && <Filter label="项目归属" value={owner} change={setOwner}
                     options={{ ...Object.fromEntries([...projectNames({ candidates: list }), owner].filter(Boolean).map((name) => [name, name])), '*': '多个项目共享', '?': '独立资源' }} />}
+                  {!archived && <Filter label="监控覆盖" value={coverage} change={setCoverage}
+                    options={Object.fromEntries([...new Set([...Object.keys(totals), coverage])].filter(Boolean).map(s => [s, s + ' · ' + (totals[s] || 0)]))} />}
                   {!archived && <Filter label="监控状态" value={status} change={setStatus}
                     options={Object.fromEntries(statuses.map((s) => [s, s]))} />}
                 </>}

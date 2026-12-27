@@ -25,7 +25,7 @@ PRAGMA user_version=6;`
 type policy struct {
 	manualExpiry                                                    int64
 	Interval, Website, DNS, CPU, Memory, Disk, Latency, TLS, Domain int
-	Failures, Pressure, Recoveries, Repeat                          int
+	Failures, Pressure, Recoveries, Repeat, Margin                  int
 	Start, End                                                      int64
 	Merge, DomainMilestones, TLSMilestones                          bool
 	RawDays, HourDays, DayDays, EventDays, MaxRows                  int
@@ -45,7 +45,7 @@ func (p policy) valid() bool {
 			return false
 		}
 	}
-	return slices.Contains([]int{15, 30, 60, 120, 300}, p.Interval) && p.Website >= 60 && p.Website <= 3600 && p.DNS >= 300 && p.DNS <= 86400 && p.Latency >= 0 && p.Latency <= 60000 && p.TLS >= 1 && p.TLS <= 180 && p.Domain >= 1 && p.Domain <= 365 && p.Repeat >= 0 && p.Repeat <= 1440 &&
+	return p.Margin >= 0 && p.Margin <= 20 && slices.Contains([]int{15, 30, 60, 120, 300}, p.Interval) && p.Website >= 60 && p.Website <= 3600 && p.DNS >= 300 && p.DNS <= 86400 && p.Latency >= 0 && p.Latency <= 60000 && p.TLS >= 1 && p.TLS <= 180 && p.Domain >= 1 && p.Domain <= 365 && p.Repeat >= 0 && p.Repeat <= 1440 &&
 		((p.Start == 0 && p.End == 0) || (p.Start > 0 && p.End > p.Start && p.End-p.Start <= 31*86400)) &&
 		p.RawDays >= 1 && p.RawDays <= 30 && p.HourDays >= p.RawDays && p.HourDays <= 365 && p.DayDays >= p.HourDays && p.DayDays <= 1095 && p.EventDays >= 7 && p.EventDays <= 730 && p.MaxRows >= 10000 && p.MaxRows <= 10000000
 }
@@ -139,6 +139,7 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 			}
 		}
 		details := fmt.Sprintf("采集 %d 秒 · 网站 %d 秒 · 失败 %d 次 · 恢复 %d 次 · 历史 %d/%d/%d 天 · 上限 %d 条", p.Interval, p.Website, p.Failures, p.Recoveries, p.RawDays, p.HourDays, p.DayDays, p.MaxRows)
+		details += fmt.Sprintf(" · 恢复回差 %d 个百分点", p.Margin)
 		if p.DomainMilestones {
 			details += " · 域名分档提醒开启"
 		} else {

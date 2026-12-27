@@ -449,6 +449,12 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         近 24 小时新增 {opened} 条 · 恢复 {recovered} 条 · 持续超 24 小时 {ongoing} 条 · 到期提醒 {expiry} 条
         {!catalog.brief && events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
       </small>}
+      {!!catalog.brief?.Recurring?.length && <details>
+        <summary>近 24 小时反复告警 · 同一资源同一原因至少 3 次，最多列出前三项</summary>
+        {catalog.brief.Recurring.map(r => <div key={JSON.stringify([r.Key, r.Message])}>
+          <button onClick={() => go('resources', r.Key)}>{index.get(r.Key)?.name} · {r.Message} · {r.Count} 次 <ArrowRight /></button>
+        </div>)}
+      </details>}
       {projects.length > 0 && <div className="between row">
         <button onClick={() => go('projects')}>已设监控 · {covered}/{projects.length} {projects.some(p => p.stage) ? '个环境' : '个项目'} · {monitored}/{resources.length} 项资源 <ArrowRight /></button>
         {coverage && <button onClick={() => go('notifications')}>

@@ -11,12 +11,15 @@ import (
 type overrides map[string]int
 
 func (p *policy) fields() map[string]*int {
-	return map[string]*int{"Interval": &p.Interval, "Website": &p.Website, "DNS": &p.DNS, "CPU": &p.CPU, "Memory": &p.Memory, "Disk": &p.Disk, "TLS": &p.TLS, "Domain": &p.Domain, "Latency": &p.Latency, "Failures": &p.Failures, "Pressure": &p.Pressure, "Recoveries": &p.Recoveries}
+	return map[string]*int{"Margin": &p.Margin, "Interval": &p.Interval, "Website": &p.Website, "DNS": &p.DNS, "CPU": &p.CPU, "Memory": &p.Memory, "Disk": &p.Disk, "TLS": &p.TLS, "Domain": &p.Domain, "Latency": &p.Latency, "Failures": &p.Failures, "Pressure": &p.Pressure, "Recoveries": &p.Recoveries}
 }
 
 func (p *policy) apply(changes overrides) bool {
 	fields := p.fields()
 	for k, v := range changes {
+		if k == "WindowStart" || k == "WindowEnd" {
+			continue
+		}
 		if k == "ManualExpiry" {
 			date, e := time.Parse("20060102", strconv.Itoa(v))
 			if e != nil || date.Year() < 2000 || date.Year() > 2199 {
@@ -43,7 +46,7 @@ func combine(base policy, projects []overrides, resource overrides) policy {
 		p.apply(changes)
 		for k, ptr := range p.fields() {
 			old, v := *fields[k], *ptr
-			higher := k == "TLS" || k == "Domain" || k == "Recoveries"
+			higher := k == "Margin" || k == "TLS" || k == "Domain" || k == "Recoveries"
 			switch {
 			case i == 0 || k == "Latency" && old == 0:
 				*fields[k] = v
@@ -240,6 +243,13 @@ func (db *Store) saveScope(tx *sql.Tx, o *overview, in input, now int64) error {
 	}
 	if generation != in.Generation {
 		return conflict
+	}
+	start, hasStart := in.Overrides["WindowStart"]
+	end, hasEnd := in.Overrides["WindowEnd"]
+	if hasStart || hasEnd {
+		if in.Operation != "resource" || start <= 0 || end <= start || end-start > 31*86400 {
+			return badBody
+		}
 	}
 	if _, ok := in.Overrides["ManualExpiry"]; ok {
 		if in.Operation != "resource" {

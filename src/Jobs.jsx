@@ -93,6 +93,35 @@ export function JobStatus({ catalog, project, data, request, reload }) {
   </section>
 }
 
+function ProbeSetup({ plan, demo }) {
+  const http = plan.operation === 'health_http'
+  const [address, setAddress] = useState('')
+  const [path, setPath] = useState('/ready')
+  const [plain, setPlain] = useState(false)
+  const endpoint = address.match(/^(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):(\d+)$/)
+  const valid = endpoint && +endpoint[1] > 0 && +endpoint[1] <= 65535 &&
+    (!http || /^\/([a-zA-Z0-9_-]+\/)*(health|healthz|ready|readyz|live|livez|readiness|liveness)\/?$/.test(path))
+  const config = {
+    Origin: demo ? 'https://monitor.example' : location.origin,
+    Seconds: Math.min(60, Math.floor(plan.revision / 3)),
+    Targets: [{ Source: plan.operation, Token: '在本机替换为上方令牌', Address: address,
+      ...(http && { Path: path, Plaintext: plain }) }],
+  }
+  return <details>
+    <summary>生成本机探针配置</summary>
+    <p>目标仅在当前页面填写，不提交给控制台。模板不含真实令牌。</p>
+    <label>服务地址和端口<input value={address} autoComplete="off" onChange={e => setAddress(e.target.value.trim())} placeholder="service:443" /></label>
+    {http && <>
+      <label>健康路径<input value={path} onChange={e => setPath(e.target.value)} /></label>
+      <label><input type="checkbox" checked={plain} onChange={e => setPlain(e.target.checked)} />内网使用 HTTP（默认 HTTPS）</label>
+    </>}
+    {valid ? <>
+      <textarea aria-label="本机探针配置" readOnly rows={12} value={JSON.stringify(config, null, 2)} />
+      <small>在目标网络将模板保存为权限 0600 的 observer.json，填入上方令牌。已有配置只追加 Targets 中的一项，确保原采样间隔短于超时。先运行 pascal-observer observer.json check 核对连通，再设置 PASCAL_SPOOL 指向专属 0700 目录，运行 pascal-observer observer.json。到项目概览核对首次上报。</small>
+    </> : <small>请填写主机名或 IP 加端口{http && '，路径须以 /health、/ready、/live 或对应健康检查名称结尾'}，不含凭据或参数。</small>}
+  </details>
+}
+
 export function JobEntry({ catalog, data, request, reload, current, demo }) {
   const [source, choose] = useState('worker')
   const measure = metrics[source]
@@ -132,6 +161,7 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
         {plan.operation.startsWith('health_') ? <span>在目标所在网络配置 pascal-observer。Source 填 {plan.operation}，Address 填服务名和端口{plan.operation === 'health_http' ? '，Path 填 /health 或 /ready，默认使用 HTTPS' : ''}。仅记录连通性、耗时和状态码。</span> : measure ? <span>在数据服务所在网络配置 pascal-observer。来源 {plan.operation}，采样间隔应短于 {plan.revision} 秒。只向控制台发送数值和固定错误类别。</span> : <>
         <span>任务启动时发送 {JSON.stringify({event:'start',run:1700000000})}，将示例数字替换为开始时的 Unix 秒。</span>
         <span>结束时用同一个 run 发送 success 或 failure。可附 model、tool、channel，值限 ok 或 failed。心跳单独发送 {JSON.stringify({event:'heartbeat'})}。</span></>}
+        {plan.operation.startsWith('health_') && <ProbeSetup plan={plan} demo={demo} />}
         <button className="primary" onClick={() => { show(''); set(null); reload?.() }}>已保存令牌</button>
       </div> :
       <form onSubmit={submit}>
@@ -140,7 +170,7 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
             <label>所属项目<select name="project" defaultValue={current?.id}>{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}</select></label>
             <label>任务名称<input name="task" required maxLength={48} /></label>
             <label>来源<select name="source" value={source} onChange={e => choose(e.target.value)}>{Object.entries(sources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-            <label key={source}>{measure ? '采样超时（秒）' : '等待开始上限（秒）'}<input type="number" name="interval" required min={10} max={2592000} defaultValue={measure ? 180 : 3900} /></label>
+            <label key={source}>{measure ? '采样超时（秒）' : '等待开始上限（秒）'}<input type="number" name="interval" required min={source.startsWith('health_') ? 30 : 10} max={2592000} defaultValue={measure ? 180 : 3900} /></label>
             {source === 'pg_worker' && <label>最长成功间隔（分钟，0 表示按需）<input name="minutes" type="number" required min={0} max={129600} defaultValue={0} /></label>}
             <label key={'limit-' + source}>{measure || '执行超时（秒）'}<input type="number" name="timeout" required min={measure ? 1 : 5} max={604800} defaultValue={measure ? ({health_http: 500, health_tcp: 500, redis: 500, postgres: 500, pg_worker: 1, pg_sync: 900}[source] ?? 100) : 300} /></label>
             {source.startsWith('health_') ? <small>目标仅在观察器主机配置。{source === 'health_http' ? 'GET 健康路径，仅 2xx 通过，不跟随跳转。' : '仅验证能否建立 TCP 连接。'}无需连接业务数据库。</small> : measure ? <small>通过独立只读采集器上报，达到阈值后按环境策略判断告警。队列仅核对已确认的待处理集合。Worker 统计最近 15 分钟，失败和积压分别判断。</small> : <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>}

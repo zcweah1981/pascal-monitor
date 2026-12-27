@@ -2,6 +2,7 @@
 export interface Reading {
   At: number
   State: string
+  Text?: string
   Days?: number | null
   Code?: number
 }
