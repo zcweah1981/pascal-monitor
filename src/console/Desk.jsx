@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { TreeStructure } from '@phosphor-icons/react'
+import { checkAdvice } from './checkAdvice.js'
 import { deskRows, signature, stamp } from './desk.js'
 import { kinds, routes } from './discovery.js'
 import { Topology } from './Discovery.jsx'
@@ -445,6 +446,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                                     )}
                                     {n.stale ? ' · 请先更新发现' : ''}
                                   </small>
+                                  {selected.has(n.key) && checkAdvice(n) && <small>检查建议 · {checkAdvice(n)}</small>}
                                 </span>
                               </label>
                               {selected.has(n.key) && (

@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
+import { checkAdvice, explainIssue, pressurePeers } from './checkAdvice.js'
 import { coverageLabel } from './briefing.js'
 import { describe, kinds } from './discovery.js'
 import { nodeImpact, projectEffects } from './topologyHealth.js'
 
 const explanations = {
-  '有检测结果': '包括正常、异常和有风险的读数。查看状态列了解实际结果。',
+  '有检测结果': '有读数也可能异常。容器可按仅存活、仅端口、自检或健康路径进一步筛选。',
   '按需等待': '已启用检查，当前没有任务需要执行。等待期间不判断成功或失败。',
   '监控盲区': '入口、已关联资源或共享依赖缺少有效检测。打开资源可查看原因和下一步。',
   '可复用检查': '同项目已有同名、同类型的公网检测。复用前请核对协议和路径，源站健康仍需单独检查。',
@@ -21,27 +22,54 @@ export function CoverageSummary({ totals, selected, change, count }) {
           <span className={k==='监控盲区'?'warn':''}>{k} · {totals[k]}</span>
         </button>)}
     </div>
-    <small>{explanations[selected] || '按当前设备范围统计。点击类别筛选，再次点击取消。'}</small>
+    <small>{explanations[selected] || '按资源计数，含汇入容器详情的探针。有读数不一定正常。点击类别筛选。'}</small>
   </div>
 }
 
-export function ProjectEffects({ node, catalog, event, go }) {
+export function IssueAdvice({ node, catalog, event, go }) {
+  const text = explainIssue(node,event)
+  if (!text) return null
+  const peers = pressurePeers(node,catalog,event)
+  return <div className="impactList">
+    <small>{text}</small>
+    {!!peers.length && <details>
+      <summary>同期 CPU 较高的容器 · {peers.length}</summary>
+      <small>与主机采样相差不超过 90 秒，单核满载计 100%。仅供排查，不能据此确定原因。</small>
+      {peers.map(n=><button key={n.key} onClick={()=>go('resources',n.key)}>
+        {n.name} · {n.latest.CPU.toFixed(1)}% →
+      </button>)}
+    </details>}
+  </div>
+}
+
+export function ProjectEffects({ node, catalog, event, go, collapsed=false }) {
   if (!node) return null
   const effects = projectEffects(node,catalog,event)
-  if (!effects.length) return <small>尚无已确认的项目归属或依赖路径。</small>
-  return <div className="impactList">
-    <small>按当前依赖核对入口，结果不代表整个项目的状态。</small>
-    {effects.map(({title,status,key}) => {
+  if (!effects.length) return collapsed ? null : <small>尚无已确认的项目归属或依赖路径。</small>
+  const list = <div className="impactList">
+    <small>{event?.Ended ? '以下为当前关系与读数，非事发快照。' : '按项目查看依赖路径。入口异常优先显示，不能据此判定整个项目中断。'}</small>
+    {effects.map(({title,status,key,chain,count}) => {
       const project = catalog.projects.find(p => p.title === title)
       return project && <button key={project.id} onClick={() => go('projects',key ? '@impact/'+project.id+'/'+key : project.id)}>
-        {title} · {status} →
+        <span>{title} · {status}{count>1 && '（共 '+count+' 个入口）'} →
+          {chain && <small> · {chain}</small>}
+        </span>
       </button>
     })}
   </div>
+  return collapsed ? <details><summary>查看项目影响 · {effects.length}</summary>{list}</details> : list
 }
 
-export function CoverageAdvice({ node, info, go, review }) {
+export function CoverageAdvice({ node, info, go, review, catalog, event }) {
   if (!info) return null
+  return <>
+    <IssueAdvice {...{node,catalog,event,go}} />
+    {info.depth && <small className={info.depth.attention?'warn':''}>{info.depth.label} · {info.depth.text}</small>}
+    <CoverageDetail {...{node,info,go,review}} />
+  </>
+}
+
+function CoverageDetail({ node, info, go, review }) {
   const {hint,route,group,label,entries} = info
   if (!hint && (entries?.length || route) && group==='有检测结果') {
     const peers = entries?.length ? entries : route.filter(n=>n.key!==node.key)
@@ -50,7 +78,7 @@ export function CoverageAdvice({ node, info, go, review }) {
       {peers.map(n=><button key={n.key} onClick={()=>go('resources',n.key)}>
         {kinds[n.kind]} · {n.name} · {describe(n)} →
       </button>)}
-      <small>{node.latest?.DockerState==='running' ? '未取得 Docker 健康检查结果。请对照入口读数，容器运行不代表网站可用。' : '分别核对各环节的最近读数，公网响应不能证明源站正常。'}</small>
+      <small>分别核对各环节的最近读数，公网响应不能证明源站正常。</small>
     </div>
   }
   if (!hint) return group === '监控盲区' || group === '按需等待'
@@ -65,6 +93,7 @@ export function CoverageAdvice({ node, info, go, review }) {
       </button>)}
     </div>}
     <small>{hint.text}</small>
+    {!hint.peer && group==='监控盲区' && checkAdvice(node) && <small>检查建议 · {checkAdvice(node)}</small>}
     {hint.peer && <button className="border" onClick={() => go('resources', hint.peer.key)}>查看公网检查 · {describe(hint.peer)}</button>}
     {review && node.host && !node.excluded && <button className="border" onClick={() => review(node)}>核对监控范围</button>}
   </div>
@@ -132,7 +161,7 @@ export function NodeImpact({ node, catalog, event, go, locate, detail, review, i
         {coverageLabel(node)}
         {node.latest?.At ? ' · 最近检查 ' + new Date(node.latest.At * 1000).toLocaleString('zh-CN') : ''}
       </small>
-      <CoverageAdvice node={node} info={info} go={go} review={review} />
+      <CoverageAdvice {...{catalog,event}} node={node} info={info} go={go} review={review} />
       {event && (
         <button className="border" onClick={() => go('events', event.ID)}>
           查看事件 · {event.Message}

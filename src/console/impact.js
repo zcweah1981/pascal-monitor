@@ -53,28 +53,24 @@ export function impactPaths(edges, start, reverse = false) {
 export function incidentScope(event, catalog, nodes) {
   const { resources } = catalog
   const edges = event.Rule === 'authorization' ? [] : catalog.edges || []
-  const incoming = impactPaths(edges.filter(e => !['route-domain', 'tls-domain', 'tls-site'].includes(e.evidence)), event.Key, true)
   const target = nodes.get(event.Key)
   const { context, affected } = websiteSignals(edges, event.Key)
-  // Host pressure affects workloads, not every DNS record discovered there.
-  // A missing heartbeat only removes confidence in local readings.
-  const internal = ['host', 'container', 'systemd', 'database']
-  const hostScope = target?.host && (event.Rule === 'offline' || target.kind === 'host')
-  if (hostScope && event.Rule !== 'offline') {
-    for (const edge of edges) {
-      const site = nodes.get(edge.from)
-      const upstream = nodes.get(edge.to)
-      if (site?.kind === 'site' && upstream?.host === target.host && internal.includes(upstream.kind) &&
-          edge.evidence.startsWith('route:')) {
-        incoming.set(edge.from, [event.Key,edge.to,edge.from])
-      }
-    }
-  }
-  const impacted =
-    hostScope
-      ? resources.filter(n => n.key !== event.Key &&
-          (n.host === target.host && internal.includes(n.kind) || incoming.has(n.key) && event.Rule !== 'offline'))
-      : [...new Set([...affected, ...incoming.keys()])].map((k) => nodes.get(k)).filter(n => n !== undefined)
+  // Derive local placement only for a host incident, never join unrelated sites by hostname.
+  const offline = event.Rule === 'offline'
+  const local = target?.host && (offline || target.kind === 'host' && event.Rule !== 'authorization')
+    ? resources.filter(n => n.host === target.host && n.key !== event.Key &&
+        ['host','container','systemd','database'].includes(n.kind))
+    : []
+  const dependencies = edges.filter(e => !['route-domain','tls-domain','tls-site'].includes(e.evidence))
+  const incoming = impactPaths([
+    ...dependencies,
+    ...local.map(n => ({from:n.key,to:event.Key,evidence:'placement'})),
+  ], event.Key, true)
+  const impacted = offline ? local
+    : [...new Set([...affected, ...incoming.keys()])].map(k => nodes.get(k)).filter(n => n !== undefined)
+  // Public checks are independent context during a heartbeat loss.
+  const entries = resources.filter(n => n.kind === 'site' && (n.key === event.Key ||
+    (offline ? incoming.has(n.key) && n.host === target?.host : affected.has(n.key) || incoming.has(n.key))))
   // A route through a shared proxy implicates the matched sites, not every tenant of the proxy.
   const sharedHops = new Set(edges.filter(e => e.evidence.startsWith('route:') &&
     incoming.get(e.from)?.at(-2) === e.to).map(e => e.from))
@@ -83,7 +79,7 @@ export function incidentScope(event, catalog, nodes) {
     if (node.kind === 'container' && node.projects?.length > 1 && sharedHops.has(node.key)) continue
     for (const project of node.projects || []) projects.add(project)
   }
-  return { incoming, target, context, impacted, projects }
+  return { incoming, target, context, impacted, projects, entries }
 }
 
 // This is an investigation order, not a probability. Only follow confirmed routes.

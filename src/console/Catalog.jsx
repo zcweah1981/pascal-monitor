@@ -1,3 +1,4 @@
+import { planScope } from './checkAdvice.js'
 import { CoverageBar, NodeImpact, CoverageAdvice, CoverageSummary, ProjectEffects } from './TopologyHealth.jsx'
 import { projectHealth, coverageMap } from './topologyHealth.js'
 import { Environments, Deployments } from './Environments.jsx'
@@ -23,18 +24,7 @@ const independent = r => r.prior && !r.prior.projects.length && !r.projects.leng
   ['container','database','site','domain','certificate'].includes(r.node.kind)
 const canRegister = r => !r.prior && !r.lifecycle && r.node.kind !== 'host' && !r.node.excluded
 const matches = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
-function schedule(checks) {
-  return (
-    checks
-      .map(
-        (c) =>
-          (kinds[c.kind] || { expiry: '到期时间' }[c.kind] || c.kind.toUpperCase()) +
-          ' · ' +
-          (c.seconds === 86400 ? '每天' : c.seconds % 60 !== 0 ? c.seconds + ' 秒' : c.seconds / 60 + ' 分钟'),
-      )
-      .join('、') || '—'
-  )
-}
+const schedule = checks => checks.length ? planScope({checks}) : '—'
 
 function Assign({ row, names, save, close, Modal }) {
   const [selected, set] = useState(row.projects)
@@ -155,7 +145,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
   }
   const index = new Map(rows.map((r) => [r.key, r.node]))
   const planned = (plan?.rows || []).filter(included)
-  const graph = plan && { ...scan.graph, edges:plan.edges, candidates:planned.map(r=>({...index.get(r.key),projects:r.projects})) }
+  const graph = plan && { ...scan.graph, edges:plan.edges, candidates:planned.map(r=>({...index.get(r.key),projects:r.projects,checks:r.checks})) }
   const model = graph && routes(graph, '')
   const titles = [...new Set(planned.flatMap((r) => r.projects))]
   const added = titles.filter((t) => !catalog.projects.some((p) => p.title === t))
@@ -175,7 +165,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
         : modes[r.mode]
       : (r.shared ? '复用公网检查' : r.reactivate ? '重新纳管' : r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
     r.projects?.join('、') || (included(r) ? index.get(r.key).kind === 'host' ? '独立主机' : '独立基础设施' : '—'),
-    schedule(r.checks) + (r.checks.some(c => c.kind === 'http') ? ' · 含证书校验' : ''),
+    schedule(r.checks),
   ]
   return (
     <section className="scanPage">
@@ -224,7 +214,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
           </small>
           {!!model.nodes.length && <>
             <h3>拓扑预览</h3>
-            <Topology scan={{...scan,graph}} model={model} query="" node={model.nodes.find(n=>n.key===picked) || model.nodes[0]} set={pick} />
+            <Topology scan={{...scan,graph,trial:true}} model={model} query="" node={model.nodes.find(n=>n.key===picked) || model.nodes[0]} set={pick} />
           </>}
           <Table
             key={'review' + query}
@@ -528,13 +518,13 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '尚未关联项目'),
     origin(n),
     n.checks.length ? describe(n) : '仅登记 · ' + coverageByKey.get(n.key).hint.title,
-    schedule(n.checks),
+    [schedule(n.checks), coverageByKey.get(n.key)?.depth?.label].filter(Boolean).join(' · '),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
   ]
   const coverageLabels = (n) => {
     if (archived) return []
-    const { label, group, hint } = coverageByKey.get(n.key)
-    return new Set([label,group,hint?.title].filter(Boolean))
+    const { label, group, hint, depth } = coverageByKey.get(n.key)
+    return new Set([label,group,hint?.title,depth?.label].filter(Boolean))
   }
   const grouped = new Set()
   if (!archived && view === '明细表' && !kind && !status && !query && !coverage && !owner) {
@@ -560,6 +550,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     }
   }
   const selected = visible.find((n) => n.key === key)
+  const activeEvent = selected && catalog.events?.find(e=>e.Key===selected.key && !e.Ended)
   const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '按需等待', '仅登记']
   return (
     <section className="scanPage">
@@ -725,9 +716,9 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
                   {!selected.lifecycle && selected.host && ['container','database'].includes(selected.kind) &&
                     <ContainerProbes node={selected} {...{ catalog, data, request, reload, go }} />}
-                  {!selected.lifecycle && <CoverageAdvice node={selected} info={coverageByKey.get(selected.key)} go={go} review={focusReview} />}
-                  {!selected.lifecycle && (['warn','bad'].includes(selected.latest?.State) || catalog.events?.some(e => e.Key === selected.key && !e.Ended)) &&
-                    <ProjectEffects node={selected} catalog={catalog} go={go} event={catalog.events?.find(e => e.Key === selected.key && !e.Ended)} />}
+                  {!selected.lifecycle && <CoverageAdvice catalog={catalog} event={activeEvent} node={selected} info={coverageByKey.get(selected.key)} go={go} review={focusReview} />}
+                  {!selected.lifecycle && <ProjectEffects node={selected} catalog={catalog} go={go} event={activeEvent}
+                    collapsed={!activeEvent && !['warn','bad'].includes(selected.latest?.State) && !coverageByKey.get(selected.key)?.depth?.attention} />}
                   {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
                     changed={(next) => {
                       resetFilters()

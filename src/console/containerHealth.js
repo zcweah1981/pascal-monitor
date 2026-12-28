@@ -1,7 +1,7 @@
 export const endpointName = e => [e.Kind.toUpperCase(),e.Port,e.Path].filter(Boolean).join(' ')
 
 export function containerChecks(node, catalog) {
-  const attached = catalog.edges.filter(e => e.from === node.key && ['health_tcp','health_http','health_udp'].includes(e.evidence))
+  const attached = (catalog.edges || []).filter(e => e.from === node.key && ['health_tcp','health_http','health_udp'].includes(e.evidence))
   const rows = attached.flatMap(e => {
     const n = catalog.resources.find(r => r.key === e.to && r.job?.Source === e.evidence)
     return n ? [{kind:e.evidence.slice(7), node:n, state:n.latest?.State || 'unknown',

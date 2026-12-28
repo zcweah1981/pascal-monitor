@@ -1,4 +1,4 @@
-import { ProjectEffects } from './TopologyHealth.jsx'
+import { IssueAdvice, ProjectEffects } from './TopologyHealth.jsx'
 import { origin, incidentScope, rankCauses } from './discovery.js'
 import React, { useState, useEffect } from 'react'
 
@@ -409,13 +409,11 @@ export function Candidates({ event, catalog, choose }) {
 
 export function Impact({ event, catalog, go }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
-  const { incoming, target, context, impacted, projects } = incidentScope(event, catalog, nodes)
+  const { incoming, target, context, impacted, projects, entries } = incidentScope(event, catalog, nodes)
   const signals = [...context, event.Key].map(k => nodes.get(k)).filter(Boolean)
   const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
   const internal = ['host','container', 'systemd','database'].includes(target?.kind)
-  const publicSites = internal ? (event.Rule === 'offline'
-    ? catalog.resources.filter(n => n.host === target.host && n.kind === 'site')
-    : impacted.filter(n => n.kind === 'site')) : []
+  const publicSites = internal ? entries : []
   return (
     <section className="event impactPanel">
       <div className="between">
@@ -437,6 +435,7 @@ export function Impact({ event, catalog, go }) {
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
             : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
+      {event.Rule !== 'offline' && <IssueAdvice node={target} {...{event,catalog,go}} />}
       <ProjectEffects node={target} {...{event,catalog,go}} />
       {target?.job && <div>
         <b>{event.Message}</b>

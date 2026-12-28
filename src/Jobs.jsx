@@ -1,5 +1,4 @@
 import { containerChecks, diagnosis, endpointName } from './console/containerHealth.js'
-import { ProjectEffects } from './console/TopologyHealth.jsx'
 import { scopeLabel } from './console/business.js'
 import React, { useState } from 'react'
 
@@ -218,8 +217,6 @@ export function ContainerProbes({ node, catalog, data, request, reload, go }) {
       {rows.some(r=>r.node) && <small>点击探针查看历史。相同协议无需重复开启。</small>}
       {rows.some(r=>r.kind==='udp') && <small>UDP 绑定不能证明外网可达。</small>}
       {advice.map(t=><small key={t} className="warn">{t}</small>)}
-      {advice.length>0 && !['warn','bad'].includes(node.latest?.State) && !catalog.events?.some(e=>e.Key===node.key&&!e.Ended) &&
-        <ProjectEffects node={node} catalog={catalog} go={go} />}
       {options.length>0 ? <small>Agent 发现 · {options.map(endpointName).join('、')}。声明端口不代表可用。</small>
        : !rows.length && <small>{node.checks.length ? '暂无可确认的端口。请核对 Agent 版本、Docker 采集范围与端口声明。' : '开启容器监控后，Agent 会识别端口。'}</small>}
       {canEdit && (!!options.length || !!node.ports?.length) &&

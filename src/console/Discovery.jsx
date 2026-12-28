@@ -1,3 +1,4 @@
+import { checkAdvice, planScope } from './checkAdvice.js'
 import React, { useState, useEffect, useRef } from 'react'
 import {
   ArrowRight,
@@ -202,7 +203,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         <div>归属 · {node.projects.join('、') || '待确认'}</div>
         {node.checks ? (
           <div>
-            {scan.trial ? '确认后按检查计划采样' : node.host ? `来自 ${node.host} · 第 ${node.revision} 版` : `${origin(node)} · 已确认接入`}
+            {scan.trial ? '确认后 · ' + planScope(node) : node.host ? `来自 ${node.host} · 第 ${node.revision} 版` : `${origin(node)} · 已确认接入`}
           </div>
         ) : (
           <div>
@@ -210,6 +211,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
             {node.confidence === 'high' ? '高' : '低'}置信度
           </div>
         )}
+        {(scan.trial || !node.checks) && checkAdvice(node) && <small>检查建议 · {checkAdvice(node)}</small>}
         {(node.instance || (node.provider && node.latest?.Instance)) && (
           <div>
             {node.latest?.Instance ? '采样实例' : '发现时实例'} ·{' '}

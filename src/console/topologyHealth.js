@@ -1,3 +1,4 @@
+import { containerDepth } from './checkAdvice.js'
 import { coverageLabel } from './briefing.js'
 import { incidentScope, rankCauses } from './impact.js'
 
@@ -76,27 +77,29 @@ export function coverageMap(catalog) {
         hint.text = '没有已确认的项目依赖。工具可保持仅登记，同机或同组不能证明被项目使用。'
       }
     }
-    map.set(n.key,{label,group,hint,route,entries:[...(entries.get(n.key) || [])]})
+    const depth = group==='有检测结果' && ['container','database'].includes(n.kind) ? containerDepth(n,catalog) : undefined
+    map.set(n.key,{label,group,hint,route,depth,entries:[...(entries.get(n.key) || [])]})
   }
   return map
 }
 
 export function projectEffects(node, catalog, event) {
   const index = new Map(catalog.resources.map(n => [n.key,n]))
-  const { impacted, projects } = incidentScope(event || {Key:node.key,Rule:'check'},catalog,index)
-  const sites = [node,...impacted].filter(n => n.kind === 'site')
-  if (event?.Rule === 'offline' && node.host)
-    sites.push(...catalog.resources.filter(n => n.kind === 'site' && n.host === node.host))
+  const { impacted, projects, incoming, entries:sites } = incidentScope(event || {Key:node.key,Rule:'check'},catalog,index)
   return [...projects].map(title => {
     const entries = sites.filter(n => n.projects.includes(title))
-    const status = !entries.length ? '暂无关联入口'
-      : entries.some(n => n.latest?.State === 'bad' && n.checks.length) ? '关联入口异常'
-      : entries.some(n => n.vantages?.some(v=>v.State === 'online' && v.Latest?.State === 'bad')) ? '外部探测异常'
-      : entries.some(n => n.latest?.State === 'warn' && n.checks.length) ? '关联入口有风险'
-      : entries.every(n => n.checks.length && n.latest?.At && n.latest.State === 'ok') ? '关联入口正常'
-      : '入口读数不足'
-    const focus = [node,...impacted].find(n => n.projects.includes(title))
-    return { title, status, key: focus?.key }
+    const bad = entries.find(n=>n.checks.length && n.latest?.State==='bad')
+    const external = entries.find(n=>n.vantages?.some(v=>v.State==='online' && v.Latest?.State==='bad'))
+    const risk = entries.find(n=>n.checks.length && n.latest?.State==='warn')
+    const missing = entries.find(n=>!n.checks.length || !n.latest?.At || n.latest.State!=='ok')
+    const status = !entries.length ? '暂无关联入口' : bad ? '关联入口异常' : external ? '外部探测异常'
+      : risk ? '关联入口有风险' : missing ? '入口读数不足' : '关联入口正常'
+    const entry = bad || external || risk || missing || entries[0]
+    const focus = (event?.Rule !== 'offline' && entry) || [node,...impacted].find(n => n.projects.includes(title))
+    const path = incoming.get(focus?.key)
+    const chain = path ? path.slice().reverse().map(k=>index.get(k)?.name).join(' → ')
+      : focus && focus!==node && focus===entry ? node.name+' → '+entry.name : focus?.name
+    return { title, status, key: focus?.key, chain:chain || focus?.name, count:entries.length }
   })
 }
 

@@ -65,6 +65,7 @@ export function describe(node, scan) {
   if (node.lifecycle) return node.lifecycle.Status === 'archived' ? '已归档' : '已移除'
   if (node.instance && node.latest?.Instance && node.instance !== node.latest.Instance)
     return '采样实例 · ' + node.latest.Text
+  if (node.checks?.length && node.latest?.Text === '容器运行中 · 仅存活检测') return '容器运行中 · 无 Docker 自检'
   if (node.checks) return node.checks.length ? node.latest?.Text || '待验证' : '仅登记'
   if (node.excluded) return reasons[node.excluded] || '不推荐'
   if (node.instance && scan.states[node.instance]) return reasons[scan.states[node.instance]]
