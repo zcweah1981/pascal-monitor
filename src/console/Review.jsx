@@ -57,7 +57,7 @@ export function PreviewPaths({ plan, schedule, cloud }) {
       )}
       {cloud && (
         <b>
-          <Cloud /> {cloud.Name} · {cloud.Label} · 每 5 分钟同步{row && ' · 与以上入口绑定相同域名'}
+          <Cloud /> {cloud.Name} · {cloud.Label} · 每 5 分钟同步{row && ' · 域名匹配，调用关系待核实'}
         </b>
       )}
     </div>
@@ -91,8 +91,11 @@ export function Review({
   const [loaded] = useState(Date.now)
   const [selection, select] = useState([])
   const [filter, search] = useState('')
-  const [project, assign] = useState(owner || '')
-  const [title, edit] = useState('')
+  const suggestion = url && !owner && !rows.some(r => r.owners.length || r.suggestions.length)
+    ? new URL(url).hostname : ''
+  const propose = suggestion && suggestion.length <= 48 && !catalog.projects.some(p => p.title === suggestion)
+  const [project, assign] = useState(owner || (propose ? '+' : ''))
+  const [title, edit] = useState(propose ? suggestion : '')
   const [review, preview] = useState(null)
   const [error, warn] = useState('')
   const [busy, lock] = useState(false)
@@ -101,9 +104,9 @@ export function Review({
   const save = cloud || (sync && prior)
   const fresh = project === '+'
   const chosen = rows.filter((r) => selection.includes(r.domain) || url)
-  const hints = [
-    ...new Set((chosen.length ? chosen : cloud ? rows : []).flatMap((r) => [...r.owners, ...r.suggestions])),
-  ]
+  const matches = chosen.length ? chosen : cloud ? rows : []
+  const hints = [...new Set(matches.flatMap((r) => [...r.owners, ...r.suggestions]))]
+  const evidenceRows = matches.filter(r => r.owners.length || r.suggestions.length || r.sources.length)
   const visible = rows.filter((r) => r.domain.includes(filter.toLowerCase().trim()))
   const valid =
     (fresh
@@ -184,7 +187,8 @@ export function Review({
       ) : (
         <>
           {url ? (
-            <b>{url}</b>
+            <><b>{url}</b>
+              <small>可以改项目名或选择已有项目。预览不会保存监控。</small></>
           ) : (
             <>
               {evidence ||
@@ -267,6 +271,18 @@ export function Review({
                 </small>
               )}
             </>
+          )}
+          {evidenceRows.length > 0 && (
+            <details>
+              <summary>查看匹配依据 · {evidenceRows.length} 个域名</summary>
+              <small>同一域名可能对应多个入口。请按业务和环境分批确认，共用 DNS 或代理不能证明应用互相调用。</small>
+              {evidenceRows.map(r => <div key={r.domain}>
+                <b>{r.domain}</b>
+                <small>匹配来源 · {r.sources.join('、')}</small>
+                {!!r.owners.length && <small>已有归属 · {r.owners.join('、')}</small>}
+                {!!r.suggestions.length && <small>服务器建议 · {r.suggestions.join('、')}</small>}
+              </div>)}
+            </details>
           )}
           {hints.length > 0 && (
             <div className="row">

@@ -59,6 +59,7 @@ export function explainIssue(n,event) {
     if (metric) return v.Text+(Number.isFinite(metric[1])?'，本次 '+metric[1].toFixed(1)+'%':'')+'。'+metric[2]
   }
   if (n.kind==='site') {
+    if (v.Text === 'TLS 证书校验失败') return '本次检查无法验证证书。先对照独立测点，再核对证书链和监控端的时钟、根证书。'
     if (v.Code>=500) return '入口返回 HTTP '+v.Code+'。先对照代理和上游健康路径，再核对同一时段的资源压力。'
     if (v.Code>=400) return '入口返回 HTTP '+v.Code+'。核对访问权限、路径和预期状态码。'
     if (v.Code) return '已收到响应，请核对预期状态、内容断言和耗时阈值。'

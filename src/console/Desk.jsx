@@ -239,8 +239,12 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
         </button>
       </div>
       <small>
-        {scans.length} / {devices.length} 台 VPS 可核对 · {sources.length} 个已保存来源 · {pending.length} 项待处理 ·{' '}
-        {rows.length} 项候选 · 已选 {picks.length} 项{local ? ' · 草稿未保存' : ''}
+        {pending.length ? `有 ${pending.length} 项待核对，涉及 ${unique(pending.flatMap(n => n.titles)).length} 个建议项目名。先核对归属，再预览监控。`
+          : rows.length ? '暂无待核对的归属。可查看全部候选与已处理记录。' : '连接服务器或保存平台来源后，可在这里一起核对。'}
+        {!!picks.length && ` 已选 ${picks.length} 项`}{local ? ' · 草稿未保存' : ''}
+      </small>
+      <small>
+        {scans.length} / {devices.length} 台 VPS 可核对 · {sources.length} 个已保存来源 · {rows.length} 项候选
       </small>
       {desk.Reviewed > 0 && changes.length > 0 && (
         <button

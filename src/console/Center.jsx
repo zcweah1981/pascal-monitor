@@ -407,6 +407,40 @@ export function Candidates({ event, catalog, choose }) {
   )
 }
 
+function ExplainIncident({ event, target, projects, entries, go }) {
+  const [question, ask] = useState('')
+  const latest = target?.latest
+  const stamp = t => t ? new Date(t * 1000).toLocaleString('zh-CN', {hour12:false}) : '时间未知'
+  const next = event.Ended ? '打开项目历史回放，核对故障期间的读数和当时的依赖。'
+    : event.Rule === 'offline' ? '先核对设备心跳和网络，再独立检查公网入口。'
+    : event.Rule === 'authorization' ? '先核对来源授权。读取受限时无法判断服务是否中断。'
+    : target?.kind === 'job' ? '先核对本轮执行时间、失败步骤与消息回执。心跳不能证明任务完成。'
+    : target?.kind === 'certificate' ? '核对握手结果、证书域名和到期时间。'
+    : target?.kind === 'domain' ? '分别核对 DNS 解析和注册到期时间。'
+    : target?.kind === 'site' ? '先核对异常路径的响应码和内容断言，再对照其他测点。'
+    : '对照同一时段的资源读数和入口可用性。仅凭同时异常无法确定根因。'
+  return <div>
+    <div className="row">
+      {['影响谁','判断依据','先查什么'].map(q =>
+        <button key={q} className="border" aria-pressed={question === q} onClick={() => ask(question === q ? '' : q)}>{q}</button>)}
+    </div>
+    {question && <div className="taskSummary" role="status">
+      <small>根据当前空间的监控记录整理 · 未调用 AI</small>
+      {question === '影响谁' && <>
+        <b>{projects.size ? '按当前关系可能涉及 ' + [...projects].join('、') : '没有足够的项目归属证据'}</b>
+        <span>{entries.length ? '需独立核对的公网入口 · ' + entries.map(n => n.name).join('、') : '缺少关联入口证据，不能判定公网中断。'}</span>
+      </>}
+      {question === '判断依据' && <>
+        <b>{stamp(event.Opened)} · {event.Message}</b>
+        <span>{latest?.At && latest.State !== 'unknown' ? '最近读数 · ' + stamp(latest.At) + ' · ' + (latest.Text || '无摘要') : '缺少可核实的近期读数。'}</span>
+        <small>最新状态与事件发生时可能不同。请按故障时间核对，不能据此确定根因。</small>
+      </>}
+      {question === '先查什么' && <span>{next}</span>}
+      {target && <button onClick={() => go('resources',target.key)}>查看检查记录 · {target.name}</button>}
+    </div>}
+  </div>
+}
+
 export function Impact({ event, catalog, go }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
   const { incoming, target, context, impacted, projects, entries } = incidentScope(event, catalog, nodes)
@@ -435,6 +469,7 @@ export function Impact({ event, catalog, go }) {
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
             : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
+      <ExplainIncident key={event.ID} {...{event, target, projects, entries, go}} />
       {event.Rule !== 'offline' && <IssueAdvice node={target} {...{event,catalog,go}} />}
       <ProjectEffects node={target} {...{event,catalog,go}} />
       {target?.job && <div>

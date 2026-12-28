@@ -20,6 +20,16 @@ test('用户可见故障优先，同组按项目去重，恢复不占待办', ()
   assert.deepEqual(briefing({resources,events:events.reverse()},100000),result)
 })
 
+test('多站 TLS 提示按不同主机名统计，排除旧结果、已恢复和未监控入口', () => {
+  const site = (name, At = 980, State = 'bad') => ({
+    name, kind:'site', key:name, projects:[], checks:[{}], latest:{State,At,Text:'TLS 证书校验失败'},
+  })
+  const resources = [site('a.example'),site('A.example/shop'),site('b.example'),site('c.example',699),
+    site('d.example',980,'ok'),{...site('e.example'),checks:[]}]
+  assert.equal(briefing({resources,events:[]},1000).tlsFailures,2)
+  assert.equal(briefing({resources,events:[]},1300).tlsFailures,0)
+})
+
 test('关联路径不能跨过共享代理的不同路由', () => {
   const resources = ['a','b','proxy','app'].map(key=>({key,projects:[key]}))
   const edges = [
@@ -47,6 +57,19 @@ test('共享代理只传播相应入口的归属，代理自身和共享库保�
   assert.deepEqual(affected('aquery'),new Set(['a']))
   assert.deepEqual(affected('shared'),new Set(['a','b']))
   assert.deepEqual(affected('proxy'),new Set(['a','b','c']))
+})
+
+test('列表刷新和浏览器返回保留空间与角色边界', () => {
+  const hash = '#space=a&page=notifications&view=list'
+  assert.equal(consoleLink(hash, 'a', 'owner').page, 'notifications')
+  const log = '#space=a&page=notifications&id=e1'
+  assert.deepEqual(consoleLink(log, 'a', 'admin'), {page:'notifications', focus:'e1'})
+  assert.equal(consoleLink(log, 'a', 'viewer').page, 'daily')
+  assert.equal(consoleLink(log, 'b', 'owner').page, 'daily')
+  assert.equal(consoleLink(hash, 'a', 'viewer').page, 'daily')
+  assert.equal(consoleLink(hash, 'b', 'owner').page, 'daily')
+  assert.equal(consoleLink('#space=a&page=projects&view=list', 'a').page, 'projects')
+  assert.equal(consoleLink('#space=a&page=login&view=list', 'a', 'owner').page, 'daily')
 })
 
 test('定位链接只恢复当前空间允许的页面和对象', () => {

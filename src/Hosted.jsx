@@ -151,9 +151,9 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         name: connect ? undefined : current?.id, target: selected?.ID, operation: selected?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
       }
       const { Hosted: result } = await request(op, { space: data.Space, ...args })
-      if (result?.Issue) return warn(issues[result.Issue])
+      if (result?.Issue) return warn(issues[result.Issue] || '未能核实授权范围，请检查账号和权限后重试。')
       if (op === 'hosted-list') {
-        if (!result.Choices?.length) return warn(provider === 'database' ? '当前空间暂无已授权数据库，请检查服务端配置与文件权限。' : '授权范围内没有可选应用，请检查账号或项目。')
+        if (!result.Choices?.length) return warn(provider === 'database' ? '当前空间暂无已授权数据库，请检查服务端配置与文件权限。' : ['dns','digitalocean'].includes(provider) ? '没有可读取的区域，请核对区域标识和 DNS 读取权限。' : '授权范围内没有可选应用，请检查账号或项目。')
         list(result.Choices); choose(result.Choices[0]); show(2)
       } else if (op === 'hosted-preview') {
         remember(catalog.generation); view(connect ? { hosted: result, binding: { access: args.access, target:args.target, operation:args.operation } } : result.Snapshot); show(3)
@@ -191,7 +191,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
           <label>{label}<input autoComplete="off" maxLength={128} value={scope} onChange={e => setScope(e.target.value)} /></label>
           {provider === 'supabase_public' && <label>公开表名（可选）<input autoComplete="off" maxLength={63} placeholder="public 架构下的表名" value={table} onChange={e => setTable(e.target.value)} /></label>}
           <label>{provider === 'supabase_public' ? 'Publishable Key' : 'API Token'}<input type="password" autoComplete="new-password" maxLength={2048} value={token} onChange={e => setToken(e.target.value)} /></label>
-          <small>请使用最小权限令牌。普通令牌可能包含写权限。仅确认后加密保存，项目和域名对空间成员可见。</small>
+          <small>请使用最小权限令牌。普通令牌可能包含写权限。验证不会开启监控。{connect ? '保存到工作台或确认持续同步时，令牌会加密保存在服务端。' : '确认关联后加密保存令牌。'}项目和域名对空间成员可见。</small>
         </>}</>}
         <div className="row"><button className="primary" disabled={!demo && provider !== 'database' && (!token.trim() || (provider === 'supabase_public' && (!/^https:\/\/[a-z]{20}\.supabase\.co\/?$/.test(scope.trim()) || (table.trim() && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(table.trim())))) || (!scope.trim() && !['vercel','railway','supabase'].includes(provider)))} onClick={() => act('hosted-list')}>{busy ? '验证中…' : provider === 'supabase_public' ? '选择项目' : '验证授权'}</button></div>
       </>}
@@ -222,9 +222,9 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
-        <summary>{platforms[app.Provider][0]} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期' : state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
+        <summary>{platforms[app.Provider][0]} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
         <div className="hostedBody">
-          <small>{owner?.title} · 最近成功同步 {date(app.Checked*1000)}</small>
+          <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
             {app.Issue === 'limited' && app.Attempted > 0 && <small>最近尝试 {date(app.Attempted*1000)} · 最早重试 {date((app.Attempted+900)*1000)}</small>}</span>}
           <Evidence snap={app.Snapshot} project={owner} resources={catalog.resources} go={go} attach={attach} issue={app.Issue}/>

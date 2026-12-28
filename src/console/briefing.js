@@ -58,6 +58,9 @@ export function briefing(catalog, now) {
   const covered = new Set(monitored.flatMap(n => n.projects))
   return {
     pending, monitored: monitored.length, covered: covered.size,
+    tlsFailures: new Set(monitored.filter(n => n.kind === 'site' && n.latest?.State === 'bad' &&
+      n.latest.Text === 'TLS 证书校验失败' && n.latest.At >= now - 300 && n.latest.At <= now)
+      .map(n => n.name.split('/')[0].toLowerCase())).size,
     waiting: monitored.filter(n => coverageLabel(n) === '按需等待').length,
     unknown: monitored.filter(n => !n.latest?.At || n.latest.State === 'unknown').length,
     opened: b?.Opened ?? opened, recovered: b?.Recovered ?? recovered,
@@ -66,11 +69,17 @@ export function briefing(catalog, now) {
 }
 
 /** @param {string} hash @param {string} space */
-export function consoleLink(hash, space) {
+export function consoleLink(hash, space, role = 'viewer') {
   const params = new URLSearchParams(hash.slice(1))
   const page = params.get('page')
   const focus = params.get('id')
-  if (space && params.get('space') === space && page && ['projects', 'resources', 'events'].includes(page) &&
+  if (space && params.get('space') === space && params.get('view') === 'list' && page &&
+      (['projects', 'resources', 'events', 'discovery', 'devices', 'probes', 'members', 'spaces'].includes(page) ||
+       (['owner', 'admin'].includes(role) && ['policy', 'notifications', 'audit'].includes(page)))) {
+    return { page, focus: '' }
+  }
+  if (space && params.get('space') === space && page &&
+      (['projects', 'resources', 'events'].includes(page) || (page === 'notifications' && ['owner','admin'].includes(role))) &&
       focus && focus.length <= 1024) return { page, focus }
   return { page: 'daily', focus: '' }
 }

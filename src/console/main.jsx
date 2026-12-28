@@ -220,8 +220,8 @@ function Login({ mark, run, busy, error }) {
       <div className="loginGrid">
         <section className="art">
           <Network mark={mark} />
-          <h2>集中管理你的设备与团队</h2>
-          <p>查看设备心跳与快照，按工作空间分配权限。</p>
+          <h2>看清每个项目是否正常</h2>
+          <p>从一个网址或一台服务器开始，发现故障、查看影响、接收恢复通知。</p>
         </section>
         <form
           className="fields"
@@ -263,7 +263,7 @@ function Login({ mark, run, busy, error }) {
             {join ? '激活或加入' : '登录'} <ArrowRight />
           </button>
           <small>
-            <ShieldCheck /> {join ? '首次使用请向管理员获取邀请码。' : '仅限已授权的工作空间成员登录'}
+            <ShieldCheck /> {join ? '自行部署请使用首次激活码。受邀成员请填写管理员提供的邀请码。' : '仅限已授权的工作空间成员登录'}
           </small>
         </form>
       </div>
@@ -652,6 +652,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
   )
 }
 
+import { resourceGroups } from './resourceGroups.js'
 import { consoleLink } from './briefing.js'
 
 function App() {
@@ -684,8 +685,10 @@ function App() {
   }
   function go(p, focus = '', record = true) {
     if (record) {
-      const hash = data?.Space && focus && ['projects', 'resources', 'events'].includes(p)
-        ? '#' + new URLSearchParams({ space: data.Space, page: p, id: focus }) : ''
+      const hash = data?.Space && focus && ['projects', 'resources', 'events', 'notifications'].includes(p)
+        ? '#' + new URLSearchParams({ space: data.Space, page: p, id: focus })
+        : data?.Space && p !== 'daily' && !focus
+          ? '#' + new URLSearchParams({ space: data.Space, page: p, view: 'list' }) : ''
       if (location.hash !== hash) history.pushState(null, '', location.pathname + location.search + hash)
     }
     profile.current?.hidePopover()
@@ -712,9 +715,9 @@ function App() {
       if (n !== epoch.current) return
       if (o.Space) sessionStorage.setItem('pm-space', o.Space)
       if (restore) {
-        const route = consoleLink(location.hash, o.Space)
+        const route = consoleLink(location.hash, o.Space, o.Role)
         go(route.page, route.focus, false)
-        if (!route.focus && location.hash) history.replaceState(null, '', location.pathname)
+        if (route.page === 'daily' && location.hash) history.replaceState(null, '', location.pathname)
       }
       set(o)
       warn('')
@@ -740,13 +743,13 @@ function App() {
   }, [])
   useEffect(() => {
     function restore() {
-      const route = consoleLink(location.hash, data?.Space)
+      const route = consoleLink(location.hash, data?.Space, data?.Role)
       go(route.page, route.focus, false)
-      if (!route.focus && location.hash) history.replaceState(null, '', location.pathname)
+      if (route.page === 'daily' && location.hash) history.replaceState(null, '', location.pathname)
     }
     window.addEventListener('hashchange', restore)
     return () => window.removeEventListener('hashchange', restore)
-  }, [data?.Space])
+  }, [data?.Space, data?.Role])
   useEffect(() => {
     const pairing = modal?.code && modal.host
     if (!data || (modal && !pairing && !modal.pairs) || busy) return
@@ -824,11 +827,11 @@ function App() {
   }
   const ready = !!data?.Role
   const manage = data?.Role !== 'viewer'
-  function link(id, label = pages[id][0]) {
-    const Icon = pages[id][1]
+  function link(id, label = pages[id][0], focus = '', Icon = pages[id][1]) {
+    const selected = page === id && (id !== 'resources' || (focus ? target === focus : !target.startsWith('@group/')))
     return (
-      <button key={id} title={label} aria-label={label} aria-current={page === id ? 'page' : undefined}
-        className={page === id ? 'on' : ''} onClick={() => go(id)}>
+      <button key={id + focus} title={label} aria-label={label} aria-current={selected ? 'page' : undefined}
+        className={selected ? 'on' : ''} onClick={() => go(id, focus)}>
         <Icon /><span>{label}</span>
       </button>
     )
@@ -844,7 +847,13 @@ function App() {
           <Icon /><span>{label}</span><CaretRight className="navArrow" />
         </button>
         {opened && <div className="navLeaves">
-          {children.map(child => link(child, child === id ? '全部' + label : pages[child][0]))}
+          {link(id, '全部' + label)}
+          {id === 'resources' && Object.entries(resourceGroups).map(([key, [name]]) =>
+            link('resources', name, '@group/' + key, {
+              domain: Globe, certificate: ShieldCheck, site: Pulse, host: DesktopTower,
+              container: Cube, platform: Stack, database: Database, job: ListChecks,
+            }[key]))}
+          {children.slice(1).map(child => link(child))}
           {id === 'projects' && shortcuts.map(p => (
             <button key={p.id} title={p.title} aria-label={'打开项目 ' + p.title} onClick={() => go('projects', p.id)}>
               <Cube /><span>{p.title}</span>
@@ -955,7 +964,7 @@ function App() {
           <main className="content adminPage">
             <section className="between heading">
               <div>
-                <h1>{pages[page][0]}</h1>
+                <h1>{page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
                 <p>
                   {space.Title} ·{' '}
                   {

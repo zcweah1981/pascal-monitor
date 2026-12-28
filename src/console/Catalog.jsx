@@ -18,7 +18,8 @@ import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
 import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
-import { Filter, Monitor, Notifications, Trend, summary } from './Monitor.jsx'
+import { resourceGroups, groupOf, profileColumns } from './resourceGroups.js'
+import { Filter, Monitor, Notifications, Trend, summary, when } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', infrastructure: '独立基础设施', ignore: '跳过', defer: '稍后确认' }
 const included = (r) => r.mode === 'monitor' || r.mode === 'record' || r.mode === 'infrastructure'
@@ -379,14 +380,17 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const focus = link
     ? resources.find(r => r.key === link[2] && linkedProject && r.projects.includes(linkedProject.title))
     : resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
+  const category = page === 'resources' && initial.startsWith('@group/') ? initial.slice(7) : ''
+  const profile = Object.hasOwn(resourceGroups, category) ? resourceGroups[category] : null
+  const categoryRows = rows => profile ? rows.filter(n => groupOf(n) === category) : rows
   const [showProbes, toggleProbes] = useState(false)
   const [stage, showStage] = useState(focus?.lifecycle?.Status || 'active')
   const dormant = new Set(data.Devices?.filter((d) => d.Dormant).map((d) => d.Host))
   const groups = {
-    active: resources,
-    dormant: resources.filter((n) => dormant.has(n.host)),
-    archived: inactive.filter((n) => n.lifecycle.Status === 'archived'),
-    removed: inactive.filter((n) => n.lifecycle.Status === 'removed'),
+    active: categoryRows(resources),
+    dormant: categoryRows(resources.filter((n) => dormant.has(n.host))),
+    archived: categoryRows(inactive.filter((n) => n.lifecycle.Status === 'archived')),
+    removed: categoryRows(inactive.filter((n) => n.lifecycle.Status === 'removed')),
   }
   const archived = stage === 'archived' || stage === 'removed'
   const start =
@@ -511,18 +515,21 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
       </section>
     )
   }
-  const values = (n) => archived ? [
+  const values = (n) => {
+    const [first, second] = profile && !archived ? profileColumns(n, when) : [kinds[n.kind], origin(n)]
+    return archived ? [
     n.name, kinds[n.kind], n.projects.join('、') || '—', n.host,
     describe(n), n.lifecycle.Actor || '—', new Date(n.lifecycle.At * 1000).toLocaleString('zh-CN', { hour12: false }),
   ] : [
     n.name,
-    kinds[n.kind],
-    n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '尚未关联项目'),
-    origin(n),
+    first,
+    n.projects.join('、') || (n.kind === 'host' ? '独立主机' : n.checks.length ? '尚未关联项目' : '独立基础设施'),
+    second,
     n.checks.length ? describe(n) : '仅登记 · ' + coverageByKey.get(n.key).hint.title,
     [schedule(n.checks), coverageByKey.get(n.key)?.depth?.label].filter(Boolean).join(' · '),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
   ]
+  }
   const coverageLabels = (n) => {
     if (archived) return []
     const { label, group, hint, depth } = coverageByKey.get(n.key)
@@ -559,6 +566,10 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
       {reviewError && <p role="alert">{reviewError}</p>}
       {page === 'resources' && (
         <>
+          {profile && <div className="between">
+            <p>{profile[3]}</p>
+            {category === 'host' && <button className="border" onClick={() => go('devices')}>设备管理</button>}
+          </div>}
           <div className="scanTabs" role="group" aria-label="资源生命周期">
             {Object.entries({ active: '在管', dormant: '待核对', archived: '已归档', removed: '已移除' }).map(([k, label]) => (
               <button key={k} aria-pressed={k === stage} onClick={() => { showStage(k); select(''); filter(''); resetFilters() }}>
@@ -642,9 +653,6 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
           )}
         </div>
       )}
-      {project && view === '概览' && !!list.length && <Deployments list={list} query={query} show={n => openView('明细表', n)} />}
-      {project && view === '概览' && <JobStatus {...{ catalog, project, data, request, reload }} />}
-      {project && view === '概览' && <Hosted {...{ catalog, data, project, go }} />}
       {project && (
         <Workbench
           key={id}
@@ -652,6 +660,9 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
           {...{ project, list, catalog, data, query, view, openView, request, go, reload }}
         />
       )}
+      {project && view === '明细表' && !!list.length && <Deployments list={list} query={query} show={n => openView('明细表', n)} />}
+      {project && view === '明细表' && <JobStatus {...{ catalog, project, data, request, reload }} />}
+      {project && view === '明细表' && <Hosted {...{ catalog, data, project, go }} />}
       {(graph || view === '明细表') && (
         <>
           {(deviceFilter || (graph && project && data.Role !== 'viewer')) && (
@@ -772,7 +783,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                 items={visible}
                 filterKey={JSON.stringify([showProbes, stage, query, current, kind, owner, status, coverage])}
                 filters={<>
-                  <Filter label="类型" value={kind} options={kinds} change={setKind} />
+                  {!profile && <Filter label="类型" value={kind} options={kinds} change={setKind} />}
                   {!project && <Filter label="项目归属" value={owner} change={setOwner}
                     options={{ ...Object.fromEntries([...projectNames({ candidates: list }), owner].filter(Boolean).map((name) => [name, name])), '*': '多个项目共享', '?': '独立资源' }} />}
                   {!archived && <Filter label="监控覆盖" value={coverage} change={setCoverage}
@@ -780,7 +791,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                   {!archived && <Filter label="监控状态" value={status} change={setStatus}
                     options={Object.fromEntries(statuses.map((s) => [s, s]))} />}
                 </>}
-                columns={['资源名称', '类型', '项目归属', '设备', '状态', ...(archived ? ['操作人', '操作时间'] : ['检查计划', '最近采样'])]}
+                columns={['资源名称', profile && !archived ? profile[1] : '类型', '项目归属', profile && !archived ? profile[2] : '设备', '状态', ...(archived ? ['操作人', '操作时间'] : ['检查计划', '最近采样'])]}
                 values={values}
                 select={(n) => select(n.key)}
               />
@@ -798,19 +809,19 @@ export function CatalogPage(props) {
   const [scan, start] = useState(null)
   const [error, warn] = useState(false)
   const [tick, refresh] = useState(0)
-  const [onboarding, setOnboarding] = useState(false)
+
   const [scans, report] = useState([])
   useEffect(() => {
     if (scan && data.Role === 'viewer') start(null)
     if ((['projects','discovery'].includes(page) && scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
     const scope = page === 'daily' ? { operation: 'daily' }
-      : page === 'resources' && props.initial ? { operation: 'detail', target: props.initial }
+      : page === 'resources' && props.initial && !props.initial.startsWith('@') ? { operation: 'detail', target: props.initial }
       : page === 'events' && props.initial ? { operation: 'incident', target: props.initial } : {}
     request('catalog', { space: data.Space, ...scope })
       .then((r) => {
         if (!canceled) {
-          if (page === 'daily' && !r.Catalog.resources.length && !catalog) setOnboarding(true)
+
           if (scope.operation === 'detail' && r.Asset) {
             const node = r.Catalog.resources.find(n => n.key === scope.target)
             if (node) node.detail = { Asset: r.Asset, History: r.History || [] }
@@ -835,7 +846,7 @@ export function CatalogPage(props) {
   </Entry>
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))
     return <>{entry}{(data.Devices?.some(d => d.State !== 'revoked' || d.Host === props.initial) || !entry) ? <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} /> : null}</>
-  if (page === 'daily' && entry && !scan && (onboarding || !catalog.resources.length)) return <div className="dailyMonitor">{entry}</div>
+  if (page === 'daily' && entry && !scan && !catalog.resources.length) return <div className="dailyMonitor">{entry}</div>
   if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
   if (!scan && ['daily', 'events'].includes(page))
     return <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />

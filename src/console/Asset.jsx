@@ -44,7 +44,7 @@ function readings(n, device) {
       ]
       return [
         ['执行结果', v.Text || '待验证'],
-        ['最近成功', n.job?.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],
+        ['执行证据', <JobEvidence job={n.job} />],
         ['最近心跳', n.job?.Beat ? when(n.job.Beat) : '未收到'],
         ['开始时间', n.job?.Run ? when(n.job.Run) : '未收到'],
         ['下一期限', n.job?.Due ? when(n.job.Due) : '—'],
@@ -383,7 +383,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       {!failed && !info && <small>读取资源详情…</small>}
       <div className="taskSummary">
         <b>
-          {n.host ? <>发现依据 · 第 {n.revision} 版 {info?.Revision === n.revision && ' · ' + when(info.Received)}</> : '网址接入'}
+          {n.host ? <>发现依据 · 第 {n.revision} 版 {info?.Revision === n.revision && ' · ' + when(info.Received)}</> : n.provider ? '平台授权' : n.job ? '任务上报' : '网址接入'}
         </b>
         <span>{evidence(n)}</span>
         {service && (

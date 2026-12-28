@@ -8,6 +8,7 @@ export interface Reading {
 }
 
 export interface Resource {
+  name: string
   key: string
   host: string
   kind: string

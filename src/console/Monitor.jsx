@@ -110,12 +110,15 @@ function Spark({ points: rows, metric, small }) {
     </svg>
   )
 }
-export function Trend({ resource, space, request, expanded = false, cursor = 0, recent }) {
-  const [resolution, precision] = useState(''),
-    [period, range] = useState(1),
+export function Trend({ resource, space, request, expanded = false, cursor = 0, recent, shared }) {
+  const [localResolution, precision] = useState(''),
+    [localPeriod, localRange] = useState(1),
     [metric, choose] = useState(''),
     [rows, set] = useState(null),
     [failed, warn] = useState(false)
+  const resolution = shared ? '' : localResolution
+  const period = shared ? shared.period : localPeriod
+  const range = shared ? shared.changePeriod : localRange
   const snapshot = !cursor && !resolution && period === 1 ? recent : undefined
   useEffect(() => {
     if (snapshot !== undefined) {
@@ -187,7 +190,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
         </select>}
       </div>
       {!cursor && <select
-        aria-label="数据精度"
+        aria-label="数据精度" disabled={!!shared}
         value={resolution}
         onChange={(e) => {
           precision(e.target.value)
@@ -469,7 +472,9 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           </h2>
           <p>
             {lead
-              ? '可能影响 ' + pending[0].projects.size + ' 个项目 · ' + when(lead.Opened)
+              ? (pending[0].projects.size ? '可能影响 ' + [...pending[0].projects].slice(0, 2).join('、') +
+                  (pending[0].projects.size > 2 ? ' 等 ' + pending[0].projects.size + ' 个项目' : '') : '暂未确认受影响项目') +
+                  ' · 首次发生 ' + when(lead.Opened)
               : !projects.length
                 ? resources.length ? coverageText : '输入公网网址，或安装 Agent 发现服务。'
                 : coverageText}
@@ -482,6 +487,11 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           {lead ? '查看影响路径' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
+      {daily.tlsFailures > 1 && <div className="taskSummary">
+        <b className="warn">近 5 分钟有 {daily.tlsFailures} 个不同域名的入口未通过 TLS 校验</b>
+        <span>先从其他网络核对访问结果，再检查监控端的时钟、网络和根证书。多个入口可能共用检测环境。</span>
+        <button onClick={() => go('resources','@group/site')}>对照网站与接口</button>
+      </div>}
       <CapacityNotice {...{catalog,go}} />
       <GapNotice key={JSON.stringify([data.Space,data.User])} brief={catalog.brief} {...{data,gaps,go,request,reload}}/>
       {coverage && monitored > 0 && !coverage.Enabled && !lead && (
@@ -589,7 +599,7 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
     [busy, wait] = useState(false)
   const load = () =>
     request('notifications', { space: data.Space, ...(initial ? { operation: 'incident', target: initial } : {}) })
-      .then((r) => set(r.Notify))
+      .then((r) => { warn(''); set(r.Notify) })
       .catch((e) => warn(e.message))
   useEffect(() => {
     load()
@@ -625,21 +635,12 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
   ]
   return (
     <div className="scanPage">
-      <p>站内事件自动记录。为当前空间配置渠道，试发成功后启用告警和恢复通知。</p>
-      {view && <div className="row">
-        <b>主机容量预警</b>
-        <small>磁盘空间紧张、预计 7 天内耗尽或用量持续升高时，每台主机合并提醒。两次核对后通知，风险加重或恢复时再提醒。{view.Enabled?.length ? '沿用已启用的渠道和维护窗口。' : '请先启用下方的通知渠道。'}</small>
-        <button className="border" disabled={busy} onClick={() => act('capacity-notify', view.CapacityNotify ? 'off' : 'on')}>
-          {view.CapacityNotify ? '关闭容量通知' : '开启容量通知'}
-        </button>
-      </div>}
-      {view && <div className="row">
-        <b>新增监控盲区</b>
-        <small>每分钟核对，连续两次缺少读数时合并提醒。{view.Enabled?.length ? '发送至已启用的渠道。' : '尚未启用渠道，当前仅在简报提醒。'}</small>
-        <button className="border" disabled={busy} onClick={() => act('gap-notify', view.GapNotify ? 'off' : 'on')}>
-          {view.GapNotify ? '关闭盲区通知' : '开启盲区通知'}
-        </button>
-      </div>}
+      {!initial && view && (
+        <div className="taskSummary">
+          <b>{view.Enabled?.length ? '已启用 ' + view.Enabled.length + ' 个通知渠道' : '当前只记录站内事件'}</b>
+          <span>{view.Enabled?.length ? '检查最近一次投递，确认告警和恢复通知能送到。' : '先配置一个渠道，试发并核对收件，再点启用。只试发不会开启提醒。'}</span>
+        </div>
+      )}
       {message && <p role="status">{message}</p>}
       {channel && (
         <Destination
@@ -652,16 +653,18 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
         />
       )}
       {error && <span role="alert">{error}</span>}
-      {view &&
+      {!initial && view &&
         Object.entries(channels).map(([k, title]) => {
           const ready = view.Available?.includes(k),
             on = view.Enabled?.includes(k)
           if (k === 'relay' && !ready && !on) return null
+          const last = view.Log?.find(r => r.Channel === k)
           return (
             <div key={k} className="between item channelRow">
               <strong>
                 {title}
                 <small>{ready ? (on ? '已启用' : '未启用') : '未配置'}</small>
+                {last && <small>最近投递 · {when(last.Created)} · {last.Receipt ? '接收端已回执' : delivery[last.Status]}</small>}
               </strong>
               <div className="row">
                 {k !== 'relay' && <button className="border" onClick={() => open(k)}>
@@ -681,11 +684,35 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
             </div>
           )
         })}
+      {!initial && view && <details>
+        <summary>更多提醒 · 主机容量与监控盲区</summary>
+      {view && <div className="row">
+        <b>主机容量预警</b>
+        <small>磁盘空间紧张、预计 7 天内耗尽或用量持续升高时，每台主机合并提醒。两次核对后通知，风险加重或恢复时再提醒。{view.Enabled?.length ? '沿用已启用的渠道和维护窗口。' : '请先启用通知渠道。'}</small>
+        <button className="border" disabled={busy} onClick={() => act('capacity-notify', view.CapacityNotify ? 'off' : 'on')}>
+          {view.CapacityNotify ? '关闭容量通知' : '开启容量通知'}
+        </button>
+      </div>}
+      {view && <div className="row">
+        <b>新增监控盲区</b>
+        <small>每分钟核对，连续两次缺少读数时合并提醒。{view.Enabled?.length ? '发送至已启用的渠道。' : '尚未启用渠道，当前仅在简报提醒。'}</small>
+        <button className="border" disabled={busy} onClick={() => act('gap-notify', view.GapNotify ? 'off' : 'on')}>
+          {view.GapNotify ? '关闭盲区通知' : '开启盲区通知'}
+        </button>
+      </div>}
+      </details>}
       <div className="between">
         <h2>{initial ? '本组投递记录' : '投递记录'}</h2>
-        {initial && <button onClick={() => go('notifications')}>全部投递记录</button>}
+        {initial && <>
+          <button onClick={() => go('events', initial)}>返回事件</button>
+          <button onClick={() => go('notifications')}>全部投递记录</button>
+        </>}
         <button className="border" disabled={busy} onClick={load}>刷新投递记录</button>
       </div>
+      {view && !view.Log?.length && <small>{initial ? '本组暂无投递记录。请核对启用渠道、生效策略、静默和维护时间。' : '还没有投递记录。可先试发一条消息。'}</small>}
+      {view?.Log?.some((r) => r.Status === 'failed') && (
+        <p className="warn">有消息投递失败。核对接收地址和权限后重新试发。投递失败仅表示通知异常。</p>
+      )}
       {view?.Log?.some((r) => r.Status === 'uncertain') && (
         <p role="status">部分消息的送达结果待核对。请先按消息编号和时间检查接收端，系统已停止自动重发。</p>
       )}

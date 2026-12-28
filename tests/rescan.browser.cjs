@@ -12,12 +12,12 @@ let stage = 'login'
 function button(page, name) {
   return page.getByRole('button', { name, exact: true }).first()
 }
-async function nav(page, name) {
+async function nav(page, name, group) {
   await page.getByLabel('当前工作空间').waitFor({ state: 'attached' })
   const open = button(page, '打开菜单')
   if (await open.isVisible()) await open.click()
   const aside = page.locator('aside:visible')
-  const parent = { '设备管理': '资源', '资源': '资源', '监控策略': '项目', '外部探针': '资源' }[name]
+  const parent = group || { '设备管理': '资源', '资源': '资源', '外部探针': '资源' }[name]
   if (parent && await button(aside, parent).getAttribute('aria-expanded') !== 'true') await button(aside, parent).click()
   await button(aside, name === '资源' ? '全部资源' : name).click()
 }
@@ -42,10 +42,20 @@ async function flow(browser) {
   await click('使用邀请码')
   await page.locator('[name=name]').fill('admin')
   await page.locator('[name=code]').fill(code)
-  await page.locator('[name=password]').fill(crypto.randomBytes(24).toString('hex'))
+  const password = crypto.randomBytes(24).toString('hex')
+  await page.locator('[name=password]').fill(password)
   await click('激活或加入')
   await page.locator('.dailyMonitor').waitFor()
   const space = await page.getByLabel('当前工作空间').inputValue()
+  await nav(page, '资源')
+  assert.equal(await page.locator('.heading h1').innerText(), '资源')
+  await nav(page, '事件')
+  await page.goBack()
+  await page.waitForURL(/page=resources/)
+  await page.reload()
+  assert.equal(await page.locator('.heading h1').innerText(), '资源')
+  await nav(page, '今日简报')
+  await page.locator('.dailyMonitor').waitFor()
   async function post(op, data, token) {
     const prefix = token ? '/api/pascal/v1/' : '/api/console/v1/'
     const headers = token ? { Authorization: 'Bearer ' + token } : { 'X-Pascal': 'console' }
@@ -54,6 +64,74 @@ async function flow(browser) {
     return res.json()
   }
   const catalog = async () => (await post('catalog')).Catalog
+  if (process.env.PM_ENTRY_FLOW === '1') {
+    stage = 'sign in again'
+    await click('账户与工作空间')
+    await click('退出登录')
+    await page.locator('[name=name]').fill('admin')
+    await page.locator('[name=password]').fill(crypto.randomBytes(24).toString('hex'))
+    await click('登录')
+    await page.getByRole('alert').waitFor()
+    await page.locator('[name=name]').fill('admin')
+    await page.locator('[name=password]').fill(password)
+    await click('登录')
+    await page.locator('.dailyMonitor').waitFor()
+    stage = 'correct invalid input'
+    await click('监控网址')
+    await page.getByLabel('公开网址').fill('https://www.biztint.com/ready?q=private')
+    await click('识别网址')
+    await page.getByText(/不含端口、凭据/).waitFor()
+    await page.getByLabel('公开网址').fill('https://127.0.0.1')
+    await click('识别网址')
+    await page.getByLabel('新项目名称').fill('本机')
+    await click('预览拓扑')
+    await page.locator('.reviewFlow [role=alert]').waitFor()
+    await click('返回')
+    assert.equal((await catalog()).projects.length,0)
+    stage = 'first site'
+    await page.getByLabel('公开网址').fill('www.biztint.com/ready')
+    await click('识别网址')
+    const title = page.getByLabel('新项目名称')
+    assert.equal(await title.inputValue(), 'www.biztint.com')
+    await title.fill('独立站')
+    await click('预览拓扑')
+    await click('修改归属')
+    await title.waitFor()
+    const cancelled = await catalog()
+    assert.equal(cancelled.resources.length, 0)
+    assert.equal(cancelled.projects.length, 0)
+    assert.equal(cancelled.events?.length || 0, 0)
+    await click('预览拓扑')
+    await click('确认并开始监控')
+    await button(page,'全部项目').waitFor()
+    await page.reload()
+    await button(page,'设置并试发通知').waitFor()
+    const c = await catalog()
+    assert.equal(c.projects.length,1)
+    assert.equal(c.resources.filter(n=>n.kind==='site').length,1)
+    await nav(page,'SSL 证书','资源')
+    await button(page,'按证书到期排序').waitFor()
+    await page.reload()
+    await button(page,'按证书到期排序').waitFor()
+    await nav(page,'项目')
+    await click('打开项目 独立站')
+    await click('性能趋势')
+    await page.getByLabel('对照资源').selectOption({index:1})
+    await page.getByLabel('时间范围',{exact:true}).first().selectOption('24')
+    assert.deepEqual(await page.getByLabel('时间范围',{exact:true}).evaluateAll(xs=>xs.map(x=>x.value)),['24','24'])
+    await click('事件记录')
+    await page.getByText('故障时间线',{exact:true}).waitFor()
+    await click('拓扑图')
+    await click('历史回放')
+    await click('回到当前')
+    await nav(page,'今日简报')
+    await click('设置并试发通知')
+    await page.locator('.channelRow').first().waitFor()
+    assert.deepEqual(errors,[])
+    console.log('PASS URL, cancellation, confirmation, reload, notifications')
+    await ctx.close()
+    return
+  }
   if (process.env.PM_BUSINESS_FLOW === '1' || process.env.PM_ENV_FLOW === '1' || process.env.PM_INFRA_FLOW === '1') {
     stage = 'business grouping'
     const host = 'west'
@@ -149,6 +227,7 @@ async function flow(browser) {
       await click('确认添加环境')
       const picker = page.getByLabel('切换环境')
       await picker.selectOption(test)
+      await click('资源明细')
       await page.getByText(/部署与共享资源/).click()
       assert.equal((await catalog()).projects.find(p => p.id === test).parent, prod)
       await click('分级策略')
@@ -277,9 +356,20 @@ async function flow(browser) {
       access:{Provider:'vercel',Scope:'team',Token:'test-fixture'},generation:c.generation})
     const original = (await catalog()).hosted[0].ID
     await nav(page,'安装与集成')
-    const help = page.locator('details').filter({has:page.getByText('如何选择接入方式和授权范围？',{exact:true})}).first()
-    await help.locator('summary').first().click()
-    assert.match(await help.innerText(), /原关联.*更新授权/)
+    for (const [name,providers] of [['连接 DNS',['dns','digitalocean']],['连接云平台',['vercel','railway','pages','workers','supabase']]]) {
+      await click(name)
+      const choice = page.getByLabel('来源平台')
+      for (const key of providers) {
+        await choice.selectOption(key)
+        const token = page.getByLabel('API Token',{exact:true})
+        assert.equal(await token.inputValue(),'')
+        assert(await button(page,'验证授权').isDisabled())
+        await token.fill('test-fixture')
+      }
+      await page.locator('.hosted').getByRole('button',{name:'取消',exact:true}).first().click()
+      assert.equal((await catalog()).hosted.length,1)
+    }
+    await page.locator('summary').filter({hasText:'已连接平台与授权管理'}).click()
     await page.locator('.hosted summary').filter({hasText:'Pine'}).click()
     await page.getByText('更新授权',{exact:true}).click()
     const token = page.getByLabel('新 API Token')
@@ -338,7 +428,12 @@ async function flow(browser) {
     async function acknowledge() {
       await nav(page, '今日简报')
       await click('查看影响路径')
-      await page.locator('.impactPanel').waitFor()
+      const panel = page.locator('.impactPanel')
+      await panel.waitFor()
+      for (const q of ['影响谁','判断依据','先查什么']) {
+        await button(panel,q).click()
+        await panel.getByText(/未调用 AI/).waitFor()
+      }
       await click('确认告警')
       await button(page,'确认告警').waitFor({state:'hidden'})
     }
@@ -352,19 +447,21 @@ async function flow(browser) {
       await button(settings,'保存策略').click()
       await page.getByText(/策略已保存/).waitFor()
       await nav(page, '今日简报')
-      await page.getByText('先接入一个网站或一台服务器', {exact:true}).waitFor()
-      await click('接入网址')
-      const box = page.locator('dialog')
-      await box.getByLabel('项目名称').fill('独立官网')
-      await button(box,'创建项目').click()
-      await box.getByLabel('公开网址').fill('https://www.biztint.com/ready')
-      await click('预览资源')
-      await click('取消预览')
-      await box.getByLabel('公开网址').waitFor()
+      await click('监控网址')
+      await page.getByLabel('公开网址').fill('https://www.biztint.com/ready')
+      await click('识别网址')
+      await page.getByLabel('新项目名称').fill('独立官网')
+      await click('预览拓扑')
+      await click('修改归属')
+      await page.getByLabel('新项目名称').waitFor()
       assert.equal((await catalog()).resources.length,0)
-      await click('预览资源')
-      await click('确认入库')
-      await button(page,'拓扑图').waitFor()
+      await click('预览拓扑')
+      await click('确认并开始监控')
+      const savedAt = Date.now()
+      await button(page,'全部项目').waitFor()
+      await nav(page,'项目')
+      await click('打开项目 独立官网')
+      await button(page,'历史回放').waitFor()
       await page.reload()
       const read = async (predicate) => {
         for (let i=0; i<55; i++) {
@@ -389,6 +486,7 @@ async function flow(browser) {
       }
       stage = 'first HTTP success'
       const {site} = await read(p=>p?.Code===200 && p.State==='ok')
+      console.log('valid HTTP reading observed after ms', Date.now()-savedAt)
       await enable()
       stage = 'HTTP 200 content mismatch'
       await rule('pascal-missing-test-content')
@@ -403,7 +501,7 @@ async function flow(browser) {
       stage = 'HTTP replay'
       await nav(page,'项目')
       await click('打开项目 独立官网')
-      await click('回放')
+      await click('历史回放')
       await page.getByLabel('选择监控资源').selectOption(site.key)
       await page.getByLabel('回放时间').fill(String(failed.incident.Opened))
       await page.getByText(/当时响应 · HTTP 200/).waitFor()
@@ -469,7 +567,7 @@ async function flow(browser) {
       await page.locator('summary').filter({hasText:'就绪探针'}).first().click()
       await page.getByText(/累计补传 1 项/).first().waitFor()
       await page.getByText(/HTTP 200 · 7 ms/).first().waitFor()
-      await click('回放')
+      await click('历史回放')
       await page.getByLabel('回放时间').fill(String((await catalog()).events[0].Opened))
       await page.getByText(/HTTP 503 · 7 ms/).first().waitFor()
     } else if (metricFlow) {
@@ -511,10 +609,10 @@ async function flow(browser) {
       await click('打开项目 报表')
       await page.locator('summary').filter({hasText:'报表队列'}).first().click()
       await page.getByText('当前待处理 2 项').first().waitFor()
-      await click('回放')
+      await click('历史回放')
       await page.getByLabel('回放时间').fill(String(incident.Opened))
       await page.getByText('当前待处理 7 项').first().waitFor()
-      await click('性能')
+      await click('性能趋势')
       await page.getByLabel('趋势指标').first().selectOption('Depth')
       await page.getByLabel('到期待处理趋势').first().waitFor()
       await nav(page,'安装与集成')
@@ -541,11 +639,10 @@ async function flow(browser) {
       stage = 'job preview'
       await nav(page, '安装与集成')
       const entry = page.locator('.entry')
-      await button(entry, '创建项目').click()
-      const box = page.locator('dialog')
-      await box.getByLabel('项目名称').fill('周报')
-      await button(box, '创建项目').click()
-      await box.waitFor({state:'hidden'})
+      await button(entry, '手动创建空项目').click()
+      await entry.locator('form input').fill('周报')
+      await button(entry, '确认创建空项目').click()
+      await button(entry, '查看项目拓扑').waitFor()
       const form = entry.locator('details').filter({hasText:'任务与 AI 助手'})
       await form.locator('summary').click()
       const fill = async () => {
@@ -607,14 +704,18 @@ async function flow(browser) {
       stage = 'job replay'
       await nav(page,'项目')
       await click('打开项目 周报')
+      await click('资源明细')
       await page.locator('summary').filter({hasText:'生成周报'}).click()
       await page.getByText(/模型 成功 · 工具 成功 · 渠道 未上报/).waitFor()
-      await click('回放')
+      await page.getByText(/最终收件未知/).first().waitFor()
+      await click('拓扑图')
+      await click('历史回放')
       const slider = page.getByLabel('回放时间')
       await slider.fill(String(failed.events[0].Opened))
       await page.getByText(/模型 失败 · 工具 未上报 · 渠道 未上报/).waitFor()
       await slider.fill(String(rejected.resources[0].latest.At))
       await page.getByText(/模型 成功 · 工具 成功 · 渠道 失败/).waitFor()
+      await page.getByText('任务消息发送失败',{exact:true}).waitFor()
     }
     assert.equal(new Set(received).size,3)
     assert.equal((await post('notifications')).Notify.Log.length,3)
@@ -692,6 +793,9 @@ async function flow(browser) {
     stage = 'incident delivery log'
     await click('本组投递记录')
     await page.getByRole('heading',{name:'本组投递记录'}).waitFor()
+    await page.reload()
+    await button(page,'返回事件').waitFor()
+    assert.equal(await page.locator('.channelRow').count(),0)
     await page.getByLabel('筛选渠道',{exact:true}).selectOption('webhook')
     await status.selectOption('uncertain')
     await page.getByText('没有匹配的记录',{exact:true}).waitFor()
@@ -1130,7 +1234,7 @@ async function flow(browser) {
   await page.setViewportSize({width:1440,height:900})
   await nav(page,'项目')
   await click('打开项目 独立项目')
-  await click('明细表')
+  await click('资源明细')
   await assetFilter('设备','未绑定设备')
   await button(page,'独立回执').waitFor()
   assert.equal(await button(page,'east-web').count(),0)

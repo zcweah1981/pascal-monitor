@@ -91,7 +91,8 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
   }
   function read(e) {
     e.preventDefault()
-    const raw = input.trim()
+    const text = input.trim()
+    const raw = text.includes('://') ? text : 'https://' + text
     if (
       !/^https?:\/\/[^\s:@?#%\\]+$/i.test(raw) ||
       raw
@@ -112,34 +113,35 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
     <section className="scanPage entry">
       {!mode && (
         <>
-          <div className="between">
-            <h2>先连接来源，发现你的项目</h2>
-            <button className="border" onClick={() => open('web')}>
-              直接接入网址
-            </button>
-          </div>
-          <small>只读发现 → 核对项目和环境 → 预览拓扑 → 确认监控。可以分批接入。</small>
+          <h2>{catalog.resources.length ? '添加监控来源' : '你想先监控什么？'}</h2>
+          <small>先发现，再确认。预览时可以调整归属，确认后才开始检查。</small>
           {result && (
             <div className="taskSummary" role="status">
               <b>已确认 · {result}</b>
               <small>
                 {created && !catalog.resources.some((n) => n.projects.includes(created.title))
                   ? '空项目尚未开启监控。'
-                  : '新增检查等待首次采样。后续发现的入口仍需单独确认。'}
+                  : '在项目拓扑中查看首检结果。没有读数的检查会显示待验证。'}
               </small>
               {created && (
-                <button className="primary" onClick={() => go('projects', created.id)}>
-                  查看项目拓扑
-                </button>
+                <div className="row">
+                  <button className="primary" onClick={() => go('projects', created.id)}>查看项目拓扑</button>
+                  <button className="border" onClick={() => go('notifications')}>设置并试发通知</button>
+                </div>
               )}
             </div>
           )}
           <div className="entryOptions">
             <section className="taskSummary">
+              <b><Globe /> 网站与接口</b>
+              <span>输入域名或网址，检查访问、解析和证书。无需安装软件。</span>
+              <button className="primary" onClick={() => open('web')}>监控网址</button>
+            </section>
+            <section className="taskSummary">
               <b>
-                <HardDrives /> VPS 服务器
+                <HardDrives /> 服务器 / VPS
               </b>
-              <span>安装 Agent，识别容器、服务和代理路由。</span>
+              <span>复制一条命令安装 Agent，自动发现服务和关联网站。</span>
               <div className="row">
                 <button className="border" onClick={add}>
                   安装 Agent
@@ -151,6 +153,8 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
                 )}
               </div>
             </section>
+          </div>
+          <div className="entryOptions">
             <section className="taskSummary">
               <b>
                 <Globe /> DNS 解析
@@ -211,7 +215,8 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
             <label>
               公开网址
               <input
-                type="url"
+                type="text"
+                inputMode="url"
                 required
                 autoFocus
                 value={input}
@@ -219,7 +224,7 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
-            <small>仅接入有权检查的公网地址。按网址生成候选资源，确认后首次联网检测。</small>
+            <small>输入有权监控的公网域名或完整网址。省略协议时使用 HTTPS。保留具体路径，确认后首次检测。</small>
             {error && (
               <p role="alert" className="red">
                 {error}

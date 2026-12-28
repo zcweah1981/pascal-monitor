@@ -6,11 +6,12 @@ import { Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Impact, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
-const tabs = ['概览', '拓扑图', '明细表', '性能', '回放']
+const tabs = { 拓扑图: '拓扑图', 明细表: '资源明细', 性能: '性能趋势', 事件记录: '事件记录' }
 const rules = { authorization: '平台授权', offline: '设备离线', expiry: '注册到期', 'tls-expiry': '证书到期', check: '监控检查' }
-function ResourcePicker({ nodes, value, choose }) {
+function ResourcePicker({ nodes, value, choose, compare }) {
   return (
-    <select aria-label="选择监控资源" value={value} onChange={(e) => choose(e.target.value)}>
+    <select aria-label={compare ? '对照资源' : '选择监控资源'} value={value} onChange={(e) => choose(e.target.value)}>
+      {compare && <option value="">不对照</option>}
       {nodes.map((n) => (
         <option key={n.key} value={n.key}>
           {n.name} · {kinds[n.kind]} · {n.host}
@@ -398,6 +399,8 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const [initial, jump] = useState(null)
   const [fault, inspect] = useState('')
   const [metric, pick] = useState('')
+  const [against, compare] = useState('')
+  const [period, changePeriod] = useState(1)
   const space = data.Space
   const replay = view === '回放'
   const gen = catalog.generation
@@ -426,23 +429,30 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
   const event = incidents.find((e) => e.ID === fault) || incidents[0]
   const resource = monitored.find((n) => n.key === (metric || focus)) || services[0] || monitored[0]
+  const peer = monitored.find(n => n.key === against && n.key !== resource?.key)
   const valid = board != null
   return (
     <>
       <div className="scanTabs">
-        {tabs.map((t) => (
+        {Object.keys(tabs).map((t) => (
           <button
             key={t}
-            aria-pressed={t === view}
+            aria-pressed={t === (replay ? '拓扑图' : view)}
             onClick={() => {
               jump(null)
               pick('')
               openView(t)
             }}
           >
-            {t}
+            {tabs[t]}
           </button>
         ))}
+        {(replay || view === '拓扑图') && (
+          <button className="scopeButton" onClick={() => {
+            jump(null)
+            openView(replay ? '拓扑图' : '回放')
+          }}>{replay ? '回到当前' : '历史回放'}</button>
+        )}
         <button className="scopeButton" aria-expanded={policy} onClick={() => edit(!policy)}>
           {policy ? '收起策略' : '分级策略'}
         </button>
@@ -453,10 +463,14 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
         <p>正在读取项目监控…</p>
       ) : (
         <>
+          {view === '拓扑图' && <div className="between scanGroups">
+            <strong>公网入口 · {services.length ? summary(services) : '未配置'}　内部服务 · {inside.length ? summary(inside) : '未配置'}</strong>
+            <button onClick={() => openView('事件记录')}>活动告警 · {incidents.length} <ArrowRight /></button>
+          </div>}
           {policy && <Strategy {...{ board, project, list, data, request, reload }} />}
-          {(view === '概览' || replay) && (
+          {(view === '事件记录' || replay) && (
             <div className="between scanGroups">
-              <h2>{replay ? '故障回放' : '监控概览'}</h2>
+              <h2>{replay ? '历史拓扑 · 仅显示当时证据' : '事件记录'}</h2>
               <select
                 aria-label="故障时间范围"
                 value={hours}
@@ -474,7 +488,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
               </select>
             </div>
           )}
-          {view === '概览' && (
+          {view === '事件记录' && (
             <div className="dailyMonitor">
               <section className="briefing">
                 <div>
@@ -511,7 +525,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                     .sort((a, b) => Number(a.latest?.State === 'ok') - Number(b.latest?.State === 'ok'))
                     .slice(0, 6)
                     .map((n) => (
-                      <button key={n.key} className="item between" onClick={() => openView('性能', n)}>
+                      <button key={n.key} className="item between" onClick={() => { pick(n.key); openView('性能', n) }}>
                         <span>
                           <b>{n.name}</b>
                           <small>
@@ -548,7 +562,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                 <Impact
                   event={event}
                   catalog={catalog}
-                  go={(page, key) => (page === 'projects' ? openView('拓扑图', index.get(key)) : go(page, key))}
+                  go={(page, key) => (page === 'projects' && index.has(key) ? openView('拓扑图', index.get(key)) : go(page, key))}
                 />
               )}
               <Timeline
@@ -564,13 +578,24 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
             (resource ? (
               <section className="event">
                 <div className="between">
-                  <h2>资源性能</h2>
+                  <h2>性能趋势</h2>
                   <ResourcePicker nodes={monitored} value={resource.key} choose={pick} />
                 </div>
                 <p>
                   {kinds[resource.kind]} · {describe(resource)} · 每 {resource.checks[0].seconds} 秒
                 </p>
-                <Trend key={resource.key} {...{ resource, space, request }} expanded />
+                {monitored.length > 1 && <div className="row">
+                  <label>对照资源 <ResourcePicker compare nodes={monitored.filter(n=>n.key !== resource.key)}
+                    value={peer?.key || ''} choose={compare} /></label>
+                  <small>同一时段对照各自的单位与峰值。同步波动只是排查线索。</small>
+                </div>}
+                <Trend key={resource.key} {...{ resource, space, request }} expanded
+                  shared={peer ? {period, changePeriod} : null} />
+                {peer && <>
+                  <h3>{peer.name} · {kinds[peer.kind]}</h3>
+                  <Trend key={'peer:'+peer.key} resource={peer} {...{ space, request }} expanded
+                    shared={{period, changePeriod}} />
+                </>}
               </section>
             ) : (
               <div className="empty">项目尚无监控资源</div>
