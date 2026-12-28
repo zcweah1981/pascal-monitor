@@ -30,6 +30,9 @@ import {
   Confirm,
 } from './UI'
 import { tabs, levels, groupNodes, health, active, visible, describe, project, uid, isIssue, merge } from '../workspace'
+import { Impact } from './Impact'
+import { edgeType, edgeIn, impact } from './model'
+import { forget, usable, edgeKey } from './platforms'
 import { Timeline, Incidents, Trends } from './Workbench'
 import {
   ruleSummary,
@@ -41,7 +44,6 @@ import {
   projectEvents,
   snapshot,
   metric,
-  relation,
   roles,
   reading,
 } from './model'
@@ -253,11 +255,16 @@ export function Dashboard() {
 }
 function Topology({ p, env, nodes, manage, show, graph, frame, events, open, live, index, seek, details, event }) {
   const { s, r, go, edit, asset, night, change } = useStudio()
+  const [analysis, analyze] = useState(false)
+  const [editing, correct] = useState(null)
+  const [kind, setKind] = useState('依赖')
   const [picked, pick] = useState(r.focus)
   const [from, setFrom] = useState(nodes[0]?.id),
     [to, setTo] = useState(nodes[1]?.id)
   const byId = (id) => nodes.find((n) => n.id === id)
-  const edges = graph.edges.filter(([a, b]) => byId(a) && byId(b))
+  const scope = p.id + '/' + env
+  const edges = graph.edges.filter((e) => byId(e[0]) && byId(e[1]) && edgeIn(e, scope))
+  const bridge = nodes.some((n) => n.upstream)
   const chosen = byId(picked) || byId(event?.node) || nodes.find(isIssue) || nodes[0]
   const focus = useRef()
   useLayoutEffect(() => {
@@ -280,8 +287,9 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
       </Hint>
     )
   const { layout, cols, height } = layoutGraph(nodes, edges)
-  const near = edges.filter((edge) => edge.includes(chosen.id)).flat()
-  const issue = nodes.find(isIssue)
+  const near = edges.filter((edge) => edge.slice(0, 2).includes(chosen.id)).flat()
+  const issue = isIssue(chosen) ? chosen : nodes.find(isIssue)
+  const affected = bridge && issue ? impact(nodes, edges, issue.id) : []
   const entry = nodes.find((n) => n.type === '网站') || nodes.find((n) => n.type === '接口')
   const probes = frame ? [] : s.probes.filter((probe) => byId(probe.target))
   const historyEvents = events.filter((e) => e.frames?.length)
@@ -310,7 +318,8 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
       return [(x * w) / 100, (y * h) / 100]
     }
     return {
-      graphic: edges.flatMap(([a, b]) => {
+      graphic: edges.flatMap((edge) => {
+        const [a, b] = edge
         const [x, y] = point(a),
           [u, v] = point(b),
           dx = Math.sign(u - x) || 1
@@ -321,8 +330,16 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
           Math.abs(u - x) > (w / cols) * 1.1
             ? [[x, y], [lane, y], [lane, y + 58], [u - (dx * w) / cols / 2, y + 58], [u - (dx * w) / cols / 2, v], end]
             : [[x, y], [lane, y], [lane, v], end]
-        const dep = relation(byId(a), byId(b)) === '依赖'
-        const stroke = [a, b].includes(chosen.id) ? color : night ? '#77909b' : '#8699b6'
+        const dep = edgeType(edge, byId(a), byId(b)) === '依赖'
+        const stroke = affected.some((path) => path[0] === a && path[1] === b)
+          ? night
+            ? '#ffc45b'
+            : '#ad6100'
+          : [a, b].includes(chosen.id)
+            ? color
+            : night
+              ? '#77909b'
+              : '#8699b6'
         const [ex, ey] = end
         return [
           {
@@ -343,7 +360,10 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
       }),
     }
   }
-  const close = () => show(false)
+  const close = () => {
+    correct(null)
+    show(false)
+  }
   return (
     <>
       <div className="statusStrip">
@@ -374,10 +394,10 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
         <div className="scopeGraph">
           <div className="canvasScroll">
             <div
-              className="canvas"
+              className={bridge ? 'canvas platformMap' : 'canvas'}
               style={{
                 height: frame && height <= 370 ? 315 : height,
-                minWidth: cols * 186,
+                minWidth: cols * (bridge ? 154 : 186),
                 '--node-width': 79 / cols + '%',
               }}
             >
@@ -389,6 +409,7 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
                     className={'graphItem ' + (chosen === n ? 'selected ' : '') + n.state}
                     aria-pressed={chosen === n}
                     data-neighbor={near.includes(n.id)}
+                    data-impact={affected.some((path) => path[0] === n.id)}
                     ref={chosen === n ? focus : null}
                     key={n.id}
                     title={n.name}
@@ -397,7 +418,7 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
                   >
                     <I />
                     <span>
-                      <small>{n.type}</small>
+                      <small>{n.upstream ? n.provider || n.source : n.type}</small>
                       <b>{n.name}</b>
                       <small>
                         {n.state !== 'ok'
@@ -419,7 +440,7 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
               })}
             </div>
             <small className="legend">
-              <ArrowRight /> 实线为依赖，虚线为承载或关联
+              <ArrowRight /> 实线为依赖，虚线为承载或关联{affected.length > 0 ? ' · 橙线为潜在影响' : ''}
             </small>
           </div>
           {event ? (
@@ -463,12 +484,24 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
                   ? '最近心跳 ' + chosen.run.heartbeat
                   : '暂无有效读数'}
           </small>
+          {bridge && (
+            <button
+              className="outline impactButton"
+              onClick={() => {
+                selectNode(chosen.id)
+                analyze(true)
+              }}
+            >
+              影响分析 <ArrowRight />
+            </button>
+          )}
           <hr />
           {edges
-            .filter((edge) => edge.includes(chosen.id))
-            .map(([a, b]) => {
+            .filter((edge) => edge.slice(0, 2).includes(chosen.id))
+            .map((edge) => {
+              const [a, b] = edge
               const peer = byId(a === chosen.id ? b : a)
-              const kind = relation(chosen, peer)
+              const kind = edgeType(edge, chosen, peer)
               return (
                 <Line
                   key={a + b}
@@ -536,31 +569,80 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
                 : probe.ms + ' ms'}
         </Line>
       ))}
+      {analysis && <Impact {...{ nodes, edges, chosen, frame, env, selectNode }} close={() => analyze(false)} />}
       {manage && !frame && (
         <Modal title="管理依赖" close={close}>
-          <p>箭头由使用方指向依赖项。变更会影响共享这两个节点的项目。</p>
-          {edges.map(([a, b]) => (
-            <Line key={a + b} title={byId(a).name + ' → ' + byId(b).name}>
-              <button
-                onClick={() => change('已解除依赖', (d) => (d.edges = d.edges.filter((e) => e[0] !== a || e[1] !== b)))}
-              >
-                解除
-              </button>
-            </Line>
-          ))}
-          <Field label="使用方">
-            <Select label="使用方" value={from} options={nodes} onChange={setFrom} />
-          </Field>
-          <Field label="依赖项">
-            <Select label="依赖项" options={nodes} value={to || nodes[0].id} onChange={setTo} />
-          </Field>
-          <button
-            className="primary"
-            disabled={!to || from === to || edges.some(([a, b]) => a === from && b === to)}
-            onClick={() => change('已确认依赖', (d) => d.edges.push([from, to]))}
-          >
-            确认关联
-          </button>
+          <section className="bridgeDetail">
+            <p>
+              {p.name} · {env}环境。箭头由使用方指向依赖项，调整仅影响当前范围，历史快照保留。
+            </p>
+            <button className="link" onClick={() => go('install', p.id, { mode: 'links', env })}>
+              核对跨平台建议 <ArrowRight />
+            </button>
+            {edges.map((edge) => {
+              const [a, b] = edge
+              return (
+                <Line
+                  key={a + b}
+                  title={byId(a).name + ' → ' + byId(b).name}
+                  sub={edgeType(edge, byId(a), byId(b)) + ' · ' + (edge[4] || '已有关系')}
+                >
+                  <button
+                    className="link"
+                    onClick={() => {
+                      correct(edge)
+                      setFrom(a)
+                      setTo(b)
+                      setKind(edgeType(edge, byId(a), byId(b)))
+                    }}
+                  >
+                    纠正
+                  </button>
+                  <button
+                    onClick={() => {
+                      change('已解除当前环境依赖', (d) => forget(d, d.edges[s.edges.indexOf(edge)], scope))
+                      correct(null)
+                    }}
+                  >
+                    解除
+                  </button>
+                </Line>
+              )
+            })}
+            <h3>{editing ? '纠正依赖' : '手动添加依赖'}</h3>
+            <Field label="关系类型">
+              <Select label="关系类型" value={kind} options={['依赖', '承载', '关联']} onChange={setKind} />
+            </Field>
+            <Field label="使用方">
+              <Select label="使用方" value={from} options={nodes} onChange={setFrom} />
+            </Field>
+            <Field label="依赖项">
+              <Select label="依赖项" options={nodes} value={to || nodes[0].id} onChange={setTo} />
+            </Field>
+            <button
+              className="primary"
+              disabled={
+                !to ||
+                !usable(byId(from)) ||
+                !usable(byId(to)) ||
+                from === to ||
+                edges.some(
+                  (e) => e[0] === from && e[1] === to && (e !== editing || kind === edgeType(e, byId(from), byId(to))),
+                )
+              }
+              onClick={() => {
+                change('已确认依赖', (d) => {
+                  if (editing) forget(d, d.edges[s.edges.indexOf(editing)], scope)
+                  d.edges.push([from, to, scope, kind, '用户手动确认'])
+                  if (d.dismissed) delete d.dismissed[edgeKey(scope, from, to)]
+                })
+                correct(null)
+              }}
+            >
+              {editing ? '保存纠正' : '确认关联'}
+            </button>
+            {editing && <button onClick={() => correct(null)}>取消纠正</button>}
+          </section>
         </Modal>
       )}
     </>

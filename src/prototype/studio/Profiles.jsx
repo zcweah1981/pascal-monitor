@@ -62,7 +62,12 @@ const linked = (s, n) =>
       visible(a) &&
       a.id !== n.id &&
       scopes(a).some((k) => scopes(n).includes(k)) &&
-      s.edges.some((e) => e.includes(a.id) && e.includes(n.id)),
+      s.edges.some(
+        (e) =>
+          e.slice(0, 2).includes(a.id) &&
+          e.slice(0, 2).includes(n.id) &&
+          (!e[2] || (scopes(n).includes(e[2]) && scopes(a).includes(e[2]))),
+      ),
   )
 const http = (s, n) => linked(s, n).find((a) => ['网站', '接口'].includes(a.type))
 const resolve = (s, n) => n.domain || http(s, n)?.url || http(s, n)?.name || '未关联'
@@ -439,16 +444,23 @@ export function Profile({ n }) {
         <>
           <Evidence
             items={[
-              [n.type === '缓存' ? 'PING' : '只读查询', result(n)],
+              [
+                n.type === '缓存' ? 'PING' : n.provider === 'Supabase' && n.upstream ? '管理 API 健康' : '只读查询',
+                result(n),
+              ],
               ['连接数', val(n, 'connections')],
               ['已用容量', reading(n, 'size')],
               ['检查耗时', val(n, 'ms')],
             ]}
           />
-          {n.provider === 'Supabase' && (
-            <Line title="公开接口" sub="公开接口和数据库连接独立核验">
-              Auth {fact(n, 'auth')} · REST {fact(n, 'rest')}
-            </Line>
+          {n.provider === 'Supabase' && n.upstream ? (
+            <p>项目引用 {n.ref} · 仅检查平台服务健康。未授权公开 API 或 SQL 直连。</p>
+          ) : (
+            n.provider === 'Supabase' && (
+              <Line title="公开接口" sub="公开接口和数据库连接独立核验">
+                Auth {fact(n, 'auth')} · REST {fact(n, 'rest')}
+              </Line>
+            )
           )}
           {n.type === '缓存' && (
             <Line title="队列积压" sub={'最久等待 · ' + fact(n, 'oldest')}>

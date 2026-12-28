@@ -15,6 +15,7 @@ import {
   Modal,
   Confirm,
 } from './UI'
+import { allowed } from './platforms'
 import { Profile, resourceColumns, intro, sortRisk } from './Profiles'
 import {
   splitScope,
@@ -216,9 +217,11 @@ export function Asset() {
   const backToMap = r.mode === 'map' && r.focus && s.projects.some((x) => x.id === r.focus)
 
   const links = s.edges
-    .filter((e) => e.includes(n.id))
+    .filter(
+      (e) => e.slice(0, 2).includes(n.id) && (!e[2] || e.slice(0, 2).every((id) => scopes(node(id)).includes(e[2]))),
+    )
     .map((e) => node(e.find((id) => id !== n.id)))
-    .filter((x) => x && visible(x) && scopes(x).some((k) => scopes(n).includes(k)))
+    .filter((x, i, all) => x && all.indexOf(x) === i && visible(x) && scopes(x).some((k) => scopes(n).includes(k)))
   const save = (label, fn) =>
     change(label, (d) =>
       fn(
@@ -233,7 +236,8 @@ export function Asset() {
     归档资源: (a, d) => archive(d, a),
     移除资源: (a, d) => archive(d, a, true),
     开启监控: (a) => (a.state = 'pending'),
-    恢复到待验证: (a) => (a.state = 'pending'),
+    恢复到待验证: (a, d) =>
+      (a.state = a.upstream && a.provider && !allowed(d, a.provider, a.upstream) ? 'denied' : 'pending'),
     模拟部署失败: (a, d) => check(d, a, false),
     模拟检查失败: (a, d) => check(d, a, false),
     模拟复测通过: (a, d) => check(d, a, true),
@@ -278,6 +282,15 @@ export function Asset() {
         <section>
           <h2>检查详情</h2>
           {n.provider && <Line title="监控来源">{n.provider}</Line>}
+          {n.upstream && n.provider && (
+            <Line
+              title="跨平台归属"
+              sub={n.signal}
+              onClick={edit ? () => go('install', '', { mode: 'links', env: n.upstream }) : undefined}
+            >
+              {edit ? '管理授权' : ''}
+            </Line>
+          )}
           <Line title="检查状态">
             <Status value={n.state} />
           </Line>
@@ -355,14 +368,16 @@ export function Asset() {
                 ? ['开启监控', '归档资源']
                 : isIssue(n)
                   ? n.state === 'denied'
-                    ? ['重新授权']
+                    ? n.upstream
+                      ? []
+                      : ['重新授权']
                     : []
                   : [
                       ...(active(n)
                         ? [
                             '暂停监控',
                             n.type === '托管应用' ? '模拟部署失败' : '模拟检查失败',
-                            ...(n.provider ? ['撤销授权'] : []),
+                            ...(n.provider && !n.upstream ? ['撤销授权'] : []),
                           ]
                         : ['恢复监控']),
                       '归档资源',
@@ -546,8 +561,17 @@ export function Devices() {
           </button>
         )}
         {edit && (
-          <button className="primary" onClick={() => go('install', '', { mode: 'host', focus: host.id })}>
-            {host.pairing ? '模拟配对' : host.revoked ? '重新配对' : '重新扫描'}
+          <button
+            className="primary"
+            onClick={() =>
+              go(
+                'install',
+                '',
+                host.upstream ? { mode: 'links', env: host.upstream } : { mode: 'host', focus: host.id },
+              )
+            }
+          >
+            {host.upstream ? '核对跨平台授权' : host.pairing ? '模拟配对' : host.revoked ? '重新配对' : '重新扫描'}
           </button>
         )}
       </Header>
@@ -595,7 +619,8 @@ export function Devices() {
             {host.pairing ? '尚未上报版本' : '当前版本 ' + (host.version || 'v1.6.0')}
             。演练只使用示例授权范围，绝不执行命令。
           </p>
-          {edit && !host.revoked && !host.pairing && (
+          {host.upstream && <p>此主机仅允许读取健康信息，未授权维护操作。</p>}
+          {edit && !host.upstream && !host.revoked && !host.pairing && (
             <div className="actions">
               {ops.map((label, i) => (
                 <button

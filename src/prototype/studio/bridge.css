@@ -1,0 +1,193 @@
+.studio .bridge {
+  max-width: 980px;
+  margin: auto;
+}
+.studio .bridge .spread h2,
+.studio .bridge .spread h3 {
+  margin: 0;
+}
+.studio .bridge p {
+  margin: 10px 0 20px;
+}
+.studio .bridge .providerList {
+  margin-top: 22px;
+}
+.studio .providerRow,
+.studio .platformItem,
+.studio .suggestion {
+  display: grid;
+  align-items: center;
+  gap: 18px;
+  border-top: 1px solid var(--line);
+  padding: 11px 0;
+}
+.studio .providerRow {
+  grid-template-columns: 1.2fr 2fr 90px 110px;
+}
+.studio .sourceMark,
+.studio .bridgeTip,
+.studio .platformItem label,
+.studio .suggestion strong {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studio .sourceMark svg {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  padding: 7px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.studio .bridgeTip svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.studio .providerRow small,
+.studio .platformItem small,
+.studio .suggestion small {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.studio .platformItem {
+  grid-template-columns: 1.25fr 1fr minmax(220px, 1fr);
+}
+.studio .bridgeFields {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.studio .bridgeFields .field {
+  flex: 1;
+  min-width: 164px;
+  margin: 0;
+}
+.studio .bridge .spread {
+  margin-bottom: 14px;
+}
+.studio .suggestion {
+  grid-template-columns: 1fr auto;
+}
+.studio .suggestion strong {
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+.studio .suggestion strong svg {
+  color: var(--accent);
+}
+.studio .suggestion select {
+  margin-top: 12px;
+}
+.studio .bridgeFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.studio .bridgeFooter .primary {
+  margin-left: auto;
+}
+.studio dialog.pop:has(.bridgeDetail) {
+  height: fit-content;
+  width: min(92vw, 640px);
+}
+.studio .pathLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.studio .pathLine button {
+  background: var(--tint);
+  color: var(--accent);
+  padding: 6px 9px;
+}
+.studio .pathLine svg {
+  color: var(--sub);
+}
+.studio .boardMap .graphItem[data-impact='true']:not(.selected) {
+  border-color: var(--warn);
+}
+.studio .bridgeDetail .line {
+  flex-wrap: wrap;
+}
+.studio .bridgeDetail .line > span:first-child {
+  flex: 1;
+  min-width: 180px;
+}
+.studio .bridgeDetail .actions {
+  margin-top: 16px;
+}
+@media (max-width: 960px) {
+  .studio .providerRow {
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+  }
+  .studio .providerRow > div {
+    grid-row: 2;
+    min-width: 0;
+  }
+  .studio .providerRow > span:nth-child(3) {
+    justify-self: end;
+  }
+  .studio .platformItem,
+  .studio .suggestion {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .studio .suggestion .actions {
+    justify-content: flex-end;
+  }
+  .studio .bridge select {
+    min-width: 0;
+    width: 100%;
+  }
+  .studio .bridgeFooter button {
+    padding-inline: 8px;
+  }
+  .studio .bridge .spread {
+    flex-wrap: wrap;
+  }
+}
+
+.studio .impactButton {
+  margin: 12px 0;
+  display: flex;
+}
+.studio .platformMap .graphItem {
+  gap: 6px;
+}
+.studio .platformMap .graphItem > svg:first-child {
+  width: 18px;
+}
+.studio .platformMap .graphItem > span {
+  min-width: 0;
+}
+.studio .platformMap .graphItem small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio dialog.pop:has([aria-label='模拟验证结果']) {
+  height: fit-content;
+}
+
+.studio .pathLine button:not([data-state='ok']) {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 9%, var(--bg));
+}
+.studio dialog.pop:has(.pathLine) {
+  width: min(92vw, 780px);
+}
+.studio .bridgeFooter {
+  z-index: 1;
+}

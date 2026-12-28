@@ -28,6 +28,10 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 ## 交互原型
 
+[跨平台只读接入](http://127.0.0.1:5206/?bridge&light&view=install&mode=links) · [生产环境故障定位](http://127.0.0.1:5206/?linked&failure&night&view=map&id=shop&focus=pine-live-db) · [测试环境拓扑](http://127.0.0.1:5206/?linked&light&view=map&id=shop&env=测试&focus=pine-test-db) · [设计与验收](design-qa.md#跨平台关联与故障影响)
+
+在「安装与集成 → 跨平台关联」点击「体验全部平台」，核对项目、生产或测试环境，逐条确认、纠正或忽略建议。预览后确认接入，再点「模拟首次检查」。也可以直接打开故障样例，点击 Shop DB 的「影响分析」，对照独立公网读数，模拟恢复后回看故障拓扑。三个链接分别使用独立的浏览器本地数据，重复访问保留改动。使用新的浏览器上下文可从初始场景体验。无需真实令牌、服务器或外部账号。
+
 [首次接入与环境核对](http://127.0.0.1:5206/?envdemo&empty&conflict&light&view=install&mode=host) · [跨环境共享的 Redis](http://127.0.0.1:5206/?envdemo&night&view=map&id=agency&env=测试&focus=cache) · [测试环境默认策略](http://127.0.0.1:5206/?envdemo&view=policy&mode=template)。首次接入点击“模拟连接并扫描”，把标记冲突的 pine-web 选为测试，核对预览后确认并模拟首次检查。前者使用独立空白空间，后两者共用另一份有数据的示例。演示修改仅保存在当前浏览器。
 
 新版项目工作台可直接打开 [AgencyScope 生产拓扑](http://127.0.0.1:5206/?workbench&light&view=map&id=agency)、[故障回看](http://127.0.0.1:5206/?workbench&night&view=map&id=agency&mode=slow&focus=agencyweb)、[性能趋势](http://127.0.0.1:5206/?workbench&view=perf&id=agency)和[测试环境事件](http://127.0.0.1:5206/?workbench&view=incidents&id=agency&env=测试)。`?workbench` 使用独立本地样例。已有演示空间不会被重置，未存档的旧事件无法回放。
@@ -90,6 +94,7 @@ try {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/studio-profiles.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/workbench.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/environments.browser.js --raw
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/platforms.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
 } finally {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check close

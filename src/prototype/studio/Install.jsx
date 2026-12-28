@@ -14,6 +14,7 @@ import {
   CaretDown,
 } from '@phosphor-icons/react'
 import { Header, Field, Select, Line, Hint, useStudio } from './UI'
+import { Bridge } from './Bridge'
 import { NewProject } from './Projects'
 import { uid, resource, website, visible, candidates, names } from '../workspace'
 import { splitScope, assign, scopes, belongs, envLabel } from './model'
@@ -38,6 +39,10 @@ const services = {
 }
 const types = { VPS: '服务器', Docker: '容器', 'TLS 证书': '证书' }
 export function Install() {
+  const { r } = useStudio()
+  return r.mode === 'links' ? <Bridge /> : <SingleInstall />
+}
+function SingleInstall() {
   const { s, r, go, node, change, asset, owner } = useStudio()
   const mode = Object.hasOwn(methods, r.mode) ? r.mode : 'web'
   const [pid, setId] = useState(s.projects.find((p) => p.id === r.id)?.id || s.projects[0]?.id)
@@ -323,6 +328,12 @@ export function Install() {
   return (
     <>
       <Header title="安装与集成" sub="先选择要监控的对象，再确认检查范围。">
+        {!step && (
+          <button className="primary" onClick={() => go('install', r.id || '', { mode: 'links', env: r.env })}>
+            <TreeStructure />
+            跨平台关联
+          </button>
+        )}
         {!step && (
           <button className="outline" onClick={() => show(true)}>
             <Plus />

@@ -98,7 +98,21 @@ export function Events() {
             <p>{ev.proof}</p>
             <h3>可能影响</h3>
             <p>{ev.affected?.join('、') || ev.scope} · 以当时记录为准</p>
-            <p>当时关联 · {ev.names.join('、') || '未记录'}。关联资源不一定发生故障。</p>
+            {ev.paths ? (
+              ev.paths.map((path, i) => (
+                <Line
+                  key={i}
+                  title={path.name}
+                  sub={
+                    '可能影响 · ' +
+                    (path.users.join('、') || '没有已确认的上游') +
+                    (path.entry ? '。当时公网检查 · ' + path.entry : '')
+                  }
+                />
+              ))
+            ) : (
+              <p>当时关联 · {ev.names.join('、') || '未记录'}。关联资源不一定发生故障。</p>
+            )}
             {scopes(ev.scopeIds ? ev : n).map((k) => (
               <button
                 key={k}
@@ -157,7 +171,10 @@ export function Events() {
                 <b>{question}</b>
                 <p>
                   {/影响|谁/.test(question)
-                    ? ev.scope + '。其他项目是否受影响还没有证据。'
+                    ? ev.paths
+                      ? ev.paths.map((x) => x.name + ' · ' + (x.users.join('、') || '没有已确认的上游')).join('。') +
+                        '。仅为潜在影响，请核对使用方状态。'
+                      : ev.scope + '。其他项目是否受影响还没有证据。'
                     : /原因|为什么/.test(question)
                       ? ev.proof + ' 暂无足够证据确认根因。'
                       : /建议|怎么|下一步/.test(question)

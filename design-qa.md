@@ -2,6 +2,21 @@
 
 2026-12-28 · 本地浏览器演示。正式控制台、服务端与线上监控未变更。
 
+## 跨平台关联与故障影响
+
+[交互入口](README.md#交互原型) · [接入前后对照](docs/design/qa/platform-compare.png) · [窄屏接入](docs/design/qa/platform-mobile.png)。沿用独立通栏、统一蓝色 P、蓝白与墨绿主题。「安装与集成」和项目的「管理依赖」都能进入关联向导。演示平台信息来自内置样例，不要求输入密钥。
+
+| 操作 | 可核对的结果 |
+| --- | --- |
+| [只读授权](docs/design/qa/platform-grant.png) | 单独验证 Vercel、Railway、Cloudflare、Supabase、VPS 的读取范围，或一次补齐演示连接。权限不足和授权过期均不覆盖原连接。VPS 不开放维护操作。 |
+| [识别项目与环境](docs/design/qa/platform-pick.png) | 核对部署标记、项目引用和 Compose 标签。同一平台项目可建议沿用已有业务。允许改归属或排除候选。已确认的归属在资源详情中调整。生产和测试各有独立部署。 |
+| [依赖核对](docs/design/qa/platform-proof.png) | 完整域名可提示绑定，容器和主机标识可支持承载。仅同项目、同环境的调用候选仍需人工核实。纠正或忽略的原建议在复扫时保留标记，只有明确确认的关系写入拓扑。 |
+| [生产拓扑](docs/design/qa/platform-topology.png) · [测试拓扑](docs/design/qa/platform-test.png) | 星桥商城的生产链路为 Cloudflare Workers → Vercel → Railway → Supabase，另有 VPS 的订单队列依赖同一数据库。测试使用 Pages 和独立数据库。可在当前环境更改、解除依赖，或切换环境核对。 |
+| [故障影响](docs/design/qa/platform-impact.png) | 生产数据库服务检查异常。沿已确认的调用与承载关系反查，显示两个直接、两个间接使用方。橙线标记潜在影响，公网检查保持 HTTP 200。模拟恢复和纠正依赖后，回看事件保留当时的关系和读数。 |
+| 撤销并重新授权 | 失效节点不产生新建议，保留历史。公网检查独立。重新接入后等待读数，不用授权前的正常状态替代。 |
+
+回归用例见 [关联规则](tests/platforms.test.mjs) 和 [浏览器流程](tests/platforms.browser.js)。样例的服务状态、推测与确认均为交互设计演练，不代表真实账户权限、请求追踪或通知送达。
+
 ## 环境识别与日常监控
 
 [原型入口](README.md#交互原型) · [同尺寸前后对照](docs/design/qa/env-compare.png) · [手机核对页](docs/design/qa/env-mobile.png)。以原有接入向导为设计依据，保留独立顶栏、两套主题、蓝色 P 和二级菜单。冲突项排在最前，手机只展开当前步骤的文字。确认和演练只写当前浏览器的示例空间。

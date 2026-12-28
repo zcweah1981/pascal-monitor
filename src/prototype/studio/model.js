@@ -239,6 +239,8 @@ export function describe(n) {
     case 'offline':
       return ['主机停止上报，公网访问结果仍独立判断。', '检查 Agent 和主机网络。']
     case 'down':
+      if (n.upstream && n.provider === 'Supabase')
+        return ['管理 API 报告数据库服务异常。', '核对平台健康和独立公网检查，再排查使用方。']
       if (n.type === '托管应用') return ['最近部署失败，公网入口另行检测。', '核对发布记录与正在提供服务的版本。']
       return ['检测没有通过，使用此资源的服务可能受影响。', '核对最近的响应和依赖关系。']
     case 'pending':
@@ -290,16 +292,16 @@ export function capture(s, event, at, label) {
     at,
     label,
     nodes: nodes.map((n) => {
-      const { id, type, name, state, detail, env, host, provider, source, cpu, memory, ms, days, run } = n
+      const { id, type, name, state, detail, env, upstream, host, provider, source, cpu, memory, ms, days, run } = n
       return assign(
         {
           id,
           type,
           name,
           state,
-          detail: state === 'ok' || state === 'late' ? detail : describe({ state, type })[0],
+          detail: state === 'ok' || state === 'late' ? detail : describe(n)[0],
           env,
-
+          upstream,
           host,
           provider,
           source,
@@ -312,7 +314,9 @@ export function capture(s, event, at, label) {
         scopes(n).filter((k) => scopes(event).includes(k)),
       )
     }),
-    edges: s.edges.filter(([a, b]) => ids.has(a) && ids.has(b)).map((e) => [...e]),
+    edges: s.edges
+      .filter(([a, b, k]) => ids.has(a) && ids.has(b) && (!k || scopes(event).includes(k)))
+      .map((e) => [...e]),
   }
 }
 export function projectEvents(s, pid, env) {
@@ -347,7 +351,13 @@ export function eventComparison(event, nodes) {
 }
 export function snapshot(frame, pid, env) {
   const nodes = groupNodes(frame, pid, env)
-  return { nodes, edges: frame.edges.filter((edge) => edge.every((id) => nodes.some((n) => n.id === id))) }
+  return {
+    nodes,
+    edges: frame.edges.filter(
+      (edge) =>
+        (!edge[2] || edge[2] === pid + '/' + env) && edge.slice(0, 2).every((id) => nodes.some((n) => n.id === id)),
+    ),
+  }
 }
 function demoFrames(s, e) {
   const frame = (at, label, changes = {}) => {
@@ -452,24 +462,42 @@ export function check(s, n, ok = true) {
       rule,
       suppression,
       muted: !!suppression,
-      proof: n.type === '托管应用' ? '平台报告部署失败，公网访问结果单独判断。' : '连续检查失败，具体原因仍需核对。',
+      proof: n.upstream
+        ? describe(n)[0]
+        : n.type === '托管应用'
+          ? '平台报告部署失败，公网访问结果单独判断。'
+          : '连续检查失败，具体原因仍需核对。',
       names: s.nodes.filter((x) => visible(x) && scopes(x).some((k) => scopes(n).includes(k))).map((x) => x.name),
     })
     const event = s.events[0]
     event.frames = [capture(s, event, event.at, '检查异常')]
+    if (n.upstream) {
+      const first = event.frames[0]
+      event.paths = scopes(n).map((scope) => {
+        const graph = snapshot(first, ...splitScope(scope))
+        const paths = impact(graph.nodes, graph.edges, n.id)
+        return {
+          name: scopeName(s, scope),
+          users: paths.map((path) => graph.nodes.find((x) => x.id === path[0]).name),
+          entry: graph.nodes.find((x) => x.type === '网站')?.detail,
+        }
+      })
+    }
     if (!suppression) deliver(s, title, event)
   }
 }
 export function archive(s, a, remove = false) {
   if (a.type === '服务器') disconnect(s, a)
   a.state = remove ? 'removed' : 'archived'
-  s.edges = s.edges.filter((e) => !e.includes(a.id))
+  s.edges = s.edges.filter((e) => e[0] !== a.id && e[1] !== a.id)
   if (remove) {
     assign(a, [])
     s.probes = s.probes.filter((p) => p.target !== a.id)
   }
 }
 export function merge(s, from, to) {
+  for (const graph of [s, ...s.events.flatMap((e) => e.frames || [])])
+    for (const edge of graph.edges) if (edge[2]?.startsWith(from + '/')) edge[2] = to + edge[2].slice(from.length)
   const remap = (n) => scopes(n).map((k) => (k.startsWith(from + '/') ? to + k.slice(from.length) : k))
   for (const n of s.nodes) assign(n, remap(n))
   for (const e of s.events) {
@@ -620,6 +648,26 @@ export const relation = (a, b) =>
     : [a, b].some((n) => ['证书', '域名', '托管应用'].includes(n.type))
       ? '关联'
       : '依赖'
+export const edgeIn = (edge, scope) => !edge[2] || edge[2] === scope
+export const edgeType = (edge, a, b) => edge[3] || relation(a, b)
+// Walk upstream one confirmed edge at a time. Binding facts never carry fault impact.
+export function impact(nodes, edges, id) {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  if (!byId.has(id) || byId.get(id).state === 'denied') return []
+  const paths = [[id]],
+    seen = new Set([id])
+  for (const path of paths) {
+    for (const e of edges) {
+      const [a, b] = e
+      if (b !== path[0] || seen.has(a) || !byId.has(a) || byId.get(a).state === 'denied') continue
+      if (edgeType(e, byId.get(a), byId.get(b)) === '关联') continue
+      paths.push([a, ...path])
+      seen.add(a)
+    }
+  }
+  return paths.slice(1)
+}
+
 export function layoutGraph(nodes, edges) {
   const depth = new Map(),
     pending = new Set(nodes.map((n) => n.id))
