@@ -347,6 +347,86 @@ async function flow(browser) {
     console.log('PASS device history')
     return
   }
+  if (process.env.PM_DESK_FLOW === '1') {
+    assert.equal(process.env.PM_LOCAL_CLOCK, '1')
+    stage = 'desk · VPS'
+    const host = 'west'
+    const { Pairs } = await post('pair-hosts',{hosts:[host]})
+    const { token } = await post('pair',{host},Pairs[0].Code)
+    await post('heartbeat',{},token)
+    const services = ['web','gallery','caddy'].map((service,i) => ({
+      ...app(host,'abc'[i],service), project:['shop','photos','proxy'][i], networks:['front'],
+    }))
+    const routes = ['pine.example','photos.example'].map((domain,i) =>
+      ({ domain, proxy:'west-caddy', certificate:true, bindings:[{upstream:services[i].name}] }))
+    await post('snapshots',{version:2,host,docker:'ok',proxy:'ok',services,routes,collectedAt:new Date().toISOString()},token)
+    await page.reload()
+    await nav(page,'安装与集成')
+    await page.getByText(/2 项共享资源/).first().waitFor()
+    stage = 'desk · DNS'
+    await click('连接 DNS')
+    await page.getByLabel('Zone ID').fill('first')
+    await page.getByLabel('API Token',{exact:true}).fill('fixture-first')
+    await click('验证授权')
+    await click('读取发现结果')
+    await click('保存到工作台，继续接入')
+    await page.getByText(/已保存 1 个来源/).waitFor()
+    stage = 'desk · multi-environment'
+    await click('连接云平台')
+    await page.getByLabel('API Token',{exact:true}).fill('test-fixture')
+    await click('验证授权')
+    await page.getByText('同时发现其他项目或环境').click()
+    await page.locator('.hosted input[type=checkbox]').check()
+    await click('加入工作台 · 2 个来源')
+    await page.getByText(/已保存 2 个来源/).waitFor()
+    await page.getByText(/1 组生产与测试环境/).waitFor()
+    await page.reload()
+    await page.getByText(/1 组生产与测试环境/).waitFor()
+    assert.equal((await catalog()).resources.length,0)
+    stage = 'desk · preview'
+    await click('预览推荐方案')
+    const select = page.getByLabel('预览项目')
+    await select.selectOption('shop')
+    await page.getByText(/监控覆盖 · 7 \/ 7/).waitFor()
+    await page.getByText(/跨平台关联依据/).click()
+    await page.locator('.desk').getByText('绑定域名',{exact:true}).first().waitFor()
+    await page.locator('.desk').getByText('DNS 同名记录',{exact:true}).waitFor()
+    await page.locator('.desk .scanDetail').getByRole('button',{name:/绑定域名 · Pine/}).click()
+    await page.locator('.desk .scanDetail').getByRole('button',{name:/绑定域名 · pine.example/}).click()
+    assert.equal((await catalog()).projects.length,0)
+    assert.equal(await page.locator('.desk .scanRoute').count(),1)
+    for (const theme of ['浅色','深色']) {
+      if (theme === '深色') await click('切换深色')
+      for (const [width,height] of [[390,844],[1280,850],[1440,900]]) {
+        await page.setViewportSize({width,height})
+        await layout(page)
+      }
+    }
+    stage = 'desk · correction'
+    await click('返回纠正')
+    await page.locator('.desk summary').filter({hasText:/^photos/}).click()
+    await page.getByLabel('west-gallery 项目归属').fill('Gallery')
+    await page.getByLabel('west-gallery 项目归属').fill('photos')
+    await click('批量预览拓扑')
+    await select.waitFor()
+    stage = 'desk · commit'
+    await click('确认批量监控')
+    await page.getByText(/已确认监控。首次读数/).waitFor()
+    await page.reload()
+    const c = await catalog()
+    assert.equal(c.projects.length,3)
+    assert.equal(c.projects.find(p => p.stage === 'testing').parent,c.projects.find(p => p.title === 'shop').id)
+    assert.equal(c.resources.filter(n => n.projects.length === 2).length,2)
+    assert.equal(c.resources.filter(n => n.kind === 'site' && n.name === 'pine.example').length,1)
+    assert.equal(c.hosted.length,2)
+    await page.getByText(/仅解析记录 · 1/).first().waitFor()
+    await page.getByText(/只看待核对 · 1/).waitFor()
+    assert.equal(await button(page,'预览推荐方案').count(),0)
+    assert.equal(c.edges.filter(e => e.evidence.startsWith('manual:')).length,0)
+    assert.deepEqual(errors,[])
+    console.log('PASS desk: DNS, shared VPS, two cloud environments, evidence, correction, confirmation and refresh')
+    return
+  }
   if (process.env.PM_HOSTED_FLOW === '1') {
     assert.equal(process.env.PM_LOCAL_CLOCK, '1')
     stage = 'hosted renewal'

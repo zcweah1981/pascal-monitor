@@ -702,6 +702,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               query={query}
               node={node}
               set={select}
+              proofs={proofs}
               detail={health ? undefined : () => openView('明细表', node)}
             >
               {health && <NodeImpact info={coverageByKey.get(node.key)} review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}

@@ -534,5 +534,8 @@ func (db *Store) applyDesk(tx *sql.Tx, o *overview, now int64) error {
 	if e != nil {
 		return e
 	}
-	return o.Catalog.readEnvironments(tx, o.Space)
+	if e = o.Catalog.readEnvironments(tx, o.Space); e != nil {
+		return e
+	}
+	return readHosted(tx, o.Space, o.Catalog, now)
 }

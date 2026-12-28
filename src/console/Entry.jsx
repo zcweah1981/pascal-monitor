@@ -9,7 +9,7 @@ import { Review } from './Review.jsx'
 import { Desk } from './Desk.jsx'
 import { savedSources } from './desk.js'
 
-export function Entry({ scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children }) {
+export function Entry({ page, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children }) {
   const [mode, show] = useState('')
   const [busy, lock] = useState(false)
   const [input, edit] = useState('')
@@ -20,6 +20,7 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
   const active = (data.Devices || []).filter((d) => d.State !== 'revoked')
   const [desk, update] = useState(null)
   const [failure, fail] = useState(false)
+  const [collected, report] = useState('')
   useEffect(() => {
     let live = true
     request('desk-load', { space: data.Space })
@@ -39,16 +40,34 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
   const sources = savedSources(desk)
   const pending = sources.filter((s) => !s.stale)
   const fresh = additions(catalog, pending)
-  async function collect(binding, digest) {
+  async function collect(binding, digest, choices) {
     if (!desk) throw Error('请先刷新工作台。')
-    const r = await request('desk-add', { ...binding, digest, space: data.Space, version: desk.Version })
-    if (r.Hosted.Issue) throw Error('来源验证失败，请核对授权后重试。')
-    update(r.Desk)
+    let current = desk
+    const failed = []
+    const targets = choices || [{ ID: binding.target, Env: binding.operation }]
+    for (const target of targets) {
+      const args = { ...binding, space: data.Space, target: target.ID, operation: target.Env }
+      try {
+        const proof = digest || (await request('hosted-preview', args)).Hosted.Digest
+        if (!proof) throw Error()
+        const r = await request('desk-add', { ...args, digest: proof, version: current.Version })
+        if (r.Hosted.Issue) throw Error()
+        current = r.Desk
+        update(prev => prev.Version > r.Desk.Version ? prev : r.Desk)
+      } catch (e) {
+        if (!choices) throw e.status ? e : Error('来源验证失败，请核对授权后重试。')
+        failed.push(target.Name + ' · ' + target.Label)
+      }
+    }
+    if (failed.length === targets.length) throw Error('本次未能加入来源，请核对授权或刷新工作台。')
     open('')
+    report('已保存 ' + (targets.length - failed.length) + ' 个来源，尚未开启监控。' +
+      (failed.length ? '未能加入，需重新读取：' + failed.join('、') : '可以继续连接其他来源，或直接预览。'))
   }
   const created = catalog.projects.find((p) => p.title === result)
   const ready = active.find((d) => d.Revision && !d.AwaitingScan && d.State === 'online')
   function open(next) {
+    report('')
     show(next)
     change('')
     choose('')
@@ -66,6 +85,7 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
   )
   const connect = {
     review,
+    collect,
     provider: ['dns', 'vercel'].includes(mode) ? mode : '',
     open: () => open('vercel'),
     close: () => open(''),
@@ -114,7 +134,7 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
       {!mode && (
         <>
           <h2>{catalog.resources.length ? '添加监控来源' : '你想先监控什么？'}</h2>
-          <small>先发现，再确认。预览时可以调整归属，确认后才开始检查。</small>
+          <small>按任意顺序连接服务器、DNS 或云平台。我们会自动整理项目，确认前不会开启监控。</small>
           {result && (
             <div className="taskSummary" role="status">
               <b>已确认 · {result}</b>
@@ -187,7 +207,7 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
       )}
       <div hidden={!!mode}>
         {desk ? (
-          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan }} />
+          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}

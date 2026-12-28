@@ -88,6 +88,9 @@ func TestDiscoveryDesk(t *testing.T) {
 	if len(preview.Catalog.Resources) != 8 {
 		t.Fatal("preview", len(preview.Catalog.Resources))
 	}
+	if len(preview.Catalog.Hosted) != 1 || preview.Catalog.Hosted[0].Snapshot.Domains[0] != "pine.example" {
+		t.Fatal("missing verified platform binding in preview")
+	}
 	for _, table := range []string{"projects", "checks", "resources", "hosted_apps", "imports", "dependencies"} {
 		scanCount(t, db, 0, "SELECT count(*) FROM "+table)
 	}
@@ -108,6 +111,20 @@ func TestDiscoveryDesk(t *testing.T) {
 	scanCount(t, db, 1, "SELECT count(*) FROM project_environments")
 	scanCount(t, db, 1, "SELECT count(*) FROM dependencies WHERE evidence LIKE 'manual:%'")
 	scanCount(t, db, 1, "SELECT count(*) FROM hosted_apps")
+}
+
+type deskTransport struct{ *platformTransport }
+
+func (d deskTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host != "api.cloudflare.com" {
+		return d.platformTransport.RoundTrip(r)
+	}
+	res, err := (deskDNS{d.t}).RoundTrip(r)
+	if err == nil && strings.HasSuffix(r.URL.Path, "/dns_records") {
+		res.Body.Close()
+		res.Body = io.NopCloser(strings.NewReader(`{"success":true,"result":[{"type":"A","name":"pine.example"},{"type":"A","name":"other.example"}]}`))
+	}
+	return res, err
 }
 
 type deskDNS struct{ t *testing.T }

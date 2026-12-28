@@ -1,37 +1,66 @@
 import React, { useState, useEffect } from 'react'
 import { TreeStructure } from '@phosphor-icons/react'
 import { checkAdvice } from './checkAdvice.js'
-import { deskRows, signature, stamp } from './desk.js'
+import { bindingProofs, scopeLabel } from './business.js'
+import { deskRows, signature, stamp, recommendedDraft, previewCoverage } from './desk.js'
 import { kinds, routes } from './discovery.js'
 import { Topology } from './Discovery.jsx'
 
 const unique = (a) => [...new Set(a.filter(Boolean))]
 const parse = (s) => unique(s.split(/[,，、]/).map((x) => x.trim()))
-function Trial({ catalog, titles }) {
+function Trial({ catalog, titles, sources }) {
   const [title, show] = useState(titles[0])
   const [key, pick] = useState('')
   const graph = { edges: catalog.edges, candidates: catalog.resources }
   const model = routes(graph, title)
+  const project = catalog.projects.find(p => p.title === title)
+  const coverage = previewCoverage(model.nodes)
+  const proofs = bindingProofs(model.nodes, catalog.hosted, project.id)
+  const dns = model.nodes.filter(n => n.kind === 'domain' &&
+    sources.some(s => !s.stale && s.Snapshot.Env === 'dns' && s.domains.includes(n.name)))
   return (
     <>
       <div className="row">
         <b>拓扑预览</b>
         <select aria-label="预览项目" value={title} onChange={(e) => show(e.target.value)}>
           {titles.map((t) => (
-            <option key={t}>{t}</option>
+            <option key={t} value={t}>{scopeLabel(catalog.projects.find(p => p.title === t))}</option>
           ))}
         </select>
         <span>
-          {catalog.projects.find((p) => p.title === title)?.stage === 'testing' ? '测试环境 · ' : ''}
           {model.nodes.length} 项资源 · {model.nodes.filter((n) => n.projects.length > 1).length} 项共享
         </span>
+      </div>
+      <div className="taskSummary">
+        <b>监控覆盖 · {coverage.checked} / {model.nodes.length} 项有检查计划</b>
+        <span>{coverage.summary || '仅登记'} · 含项目已有检查，共享资源不重复采集</span>
+        {!!coverage.reused && <small>另有 {coverage.reused} 项登记节点可参考同项目已有公网检查。源站健康需单独核对。</small>}
+        {coverage.hint && <small>{coverage.hint}</small>}
+        {coverage.missing.size > 0 && <details>
+          <summary>还有 {coverage.missing.size} 个入口需要补充检查</summary>
+          {model.nodes.filter(n => coverage.missing.has(n.key)).map(n =>
+            <button key={n.key} onClick={() => pick(n.key)}>{n.name} · {coverage.missing.get(n.key)}</button>)}
+        </details>}
+        {(proofs.length > 0 || dns.length > 0) && <details>
+          <summary>跨平台关联依据 · {proofs.length + dns.length}</summary>
+          <small>绑定和解析用于核对归属，不代表业务调用，不传播故障。点击资源查看检查计划。</small>
+          {proofs.map(({left,right,type}) =>
+            <div className="row" key={JSON.stringify([left.key,right.key])}>
+              <b>{type}</b>
+              {[left,right].map(n => <button key={n.key} onClick={() => pick(n.key)}>{n.name}</button>)}
+            </div>)}
+          {dns.map(n => <div className="row" key={n.key}>
+            <b>DNS 同名记录</b><button onClick={() => pick(n.key)}>{n.name}</button>
+          </div>)}
+        </details>}
       </div>
       {model.nodes.length > 0 && (
         <Topology
           scan={{ graph, trial: true, states: {} }}
           model={model}
           query=""
-          node={model.nodes.find((n) => n.key === key) || model.nodes[0]}
+          node={model.nodes.find((n) => n.key === key) || model.nodes.find(n => n.kind === 'site') || model.nodes[0]}
+          proofs={proofs}
           set={pick}
         />
       )}
@@ -39,7 +68,11 @@ function Trial({ catalog, titles }) {
   )
 }
 
-export function Desk({ desk, update, sources, scans, data, request, catalog, reload, go, rescan }) {
+export function Desk({ desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page }) {
+  const heading = React.useRef(null)
+  useEffect(() => {
+    if (collected) heading.current?.scrollIntoView({block: 'center'})
+  }, [collected])
   const [expanded, expand] = useState(!!desk.Draft.Picks?.length)
   const [local, set] = useState(null)
   const [editing, baseVersion] = useState(null)
@@ -76,6 +109,14 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
   const hashes = baseline?.signatures === signatures ? baseline.values : null
   const known = new Set(desk.Seen)
   const pending = rows.filter((n) => ['待核对', '项目建议', '共享资源'].includes(n.bucket))
+  const reusable = rows.filter(n => n.bucket === '可复用检查')
+  const dnsOnly = rows.filter(n => n.bucket === '仅解析记录')
+  const uncertain = pending.filter(n => n.bucket === '待核对')
+  const suggested = recommendedDraft(rows, catalog, data.Role === 'owner')
+  const projectNames = unique(suggested.Picks.flatMap(p => p.Projects))
+  const shared = suggested.Picks.filter(p => p.Projects.length > 1).length
+  const tooMany = suggested.Picks.length > 512 || suggested.Picks.filter(p => p.Key.startsWith('https://')).length > 32 ||
+    unique(suggested.Picks.map(p => p.Host)).length > 32
   const changes = hashes && desk.Reviewed ? rows.filter((n, i) => !known.has(hashes[i])) : []
   const failedRuns = rows.filter((n) => n.run?.state === 'failed')
   const categories = new Map([
@@ -99,11 +140,11 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
   })
   const groups = new Map()
   for (const n of categories.get(scope) || []) {
-    const group = !['待核对', '项目建议', '共享资源'].includes(n.bucket)
-      ? n.bucket + ' · ' + (n.host || n.source)
-      : n.titles.length > 1
-        ? '共享资源'
-        : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
+    const group = n.bucket === '待核对' && n.problem && !n.memory
+      ? '待确认归属 · ' + (n.host || n.source)
+      : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
+        ? n.bucket + ' · ' + (n.host || n.source)
+        : n.titles.length > 1 ? '共享资源' : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
     if (
       filter &&
       ![group, n.name, n.source, kinds[n.kind]].join(' ').toLowerCase().includes(filter.trim().toLowerCase())
@@ -131,7 +172,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
     const keep = new Set(values.flatMap((p) => p.Projects))
     change({
       Picks: values,
-      Parents: Object.fromEntries(Object.entries(parents).filter(([t]) => keep.has(t))),
+      Parents: Object.fromEntries(Object.entries(parents).filter(([t,p]) => keep.has(t) && (keep.has(p) || catalog.projects.some(x => x.title === p)))),
       Links: links.filter(
         (l) =>
           keep.has(l.Project) && [l.From, l.To].every((k) => next.has(k) || catalog.resources.some((n) => n.key === k)),
@@ -144,11 +185,11 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
     const keep = new Set(values.flatMap((p) => p.Projects))
     change({
       Picks: values,
-      Parents: Object.fromEntries(Object.entries(parents).filter(([t]) => keep.has(t))),
+      Parents: Object.fromEntries(Object.entries(parents).filter(([t,p]) => keep.has(t) && (keep.has(p) || catalog.projects.some(x => x.title === p)))),
       Links: links.filter((l) => ![l.From, l.To].some((k) => keys.has(k) && !parse(value).includes(l.Project))),
     })
   }
-  async function run(action, source, operation, node) {
+  async function run(action, { source, operation, node, proposal } = {}) {
     if (busy) return
     lock(true)
     warn('')
@@ -175,7 +216,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
               ],
             }
           : writes
-            ? { ...draft, Picks: picks.map(({ Text, ...p }) => p) }
+            ? proposal || { ...draft, Picks: picks.map(({ Text, ...p }) => p) }
             : undefined,
         generation: catalog.generation,
         previewId: action === 'confirm' ? desk.PreviewID : undefined,
@@ -183,11 +224,13 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
       update(r.Desk)
       baseVersion(r.Desk.Version)
       if (writes || action === 'confirm' || action === 'load') set(null)
-      preview(action === 'preview' ? r.Catalog : null)
+      preview(action === 'preview' ? { ...r.Catalog, previewID: r.Desk.PreviewID } : null)
       if (action === 'confirm') {
         finish(r.Catalog.projects.filter((p) => titles.includes(p.title)))
         tell('已确认监控。首次读数返回前显示待验证。')
-        reload()
+        if (!catalog.resources.length && page === 'daily')
+          go('projects', titles.length === 1 ? r.Catalog.projects.find(p => p.title === titles[0]).id : '')
+        else reload()
       } else if (action === 'review') {
         tell(operation === 'reset' ? '已清除这项偏好。' : '已记住本人的选择，未改变监控。')
         if (!categories.has(scope) || categories.get(scope).length === 1) focus('全部')
@@ -227,25 +270,60 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
     picks.some((p) => !p.Projects.length || (!p.Host && p.Projects.length > 1)) ||
     picks.filter((p) => p.Key.startsWith('https://')).length > 32
   const validTrial =
-    trial && desk.PreviewID && desk.Generation === catalog.generation && desk.Expires > Date.now() / 1000
+    trial && desk.PreviewID && trial.previewID === desk.PreviewID && desk.Generation === catalog.generation && desk.Expires > Date.now() / 1000
   return (
     <section className="desk">
       <div className="between">
-        <h2>
+        <h2 ref={heading}>
           <TreeStructure /> 统一发现工作台
         </h2>
         <button className="border" onClick={() => expand(!expanded)}>
           {expanded ? '收起工作台' : '集中核对'}
         </button>
       </div>
-      <small>
-        {pending.length ? `有 ${pending.length} 项待核对，涉及 ${unique(pending.flatMap(n => n.titles)).length} 个建议项目名。先核对归属，再预览监控。`
-          : rows.length ? '暂无待核对的归属。可查看全部候选与已处理记录。' : '连接服务器或保存平台来源后，可在这里一起核对。'}
-        {!!picks.length && ` 已选 ${picks.length} 项`}{local ? ' · 草稿未保存' : ''}
-      </small>
-      <small>
-        {scans.length} / {devices.length} 台 VPS 可核对 · {sources.length} 个已保存来源 · {rows.length} 项候选
-      </small>
+      {collected && !notice && !validTrial && <small role="status">{collected}</small>}
+      {!validTrial && (
+        <div className="taskSummary">
+          <div className="between">
+            <b>{pending.length
+              ? `${projectNames.length} 个项目范围 · ${suggested.Picks.length} 项可直接预览`
+              : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
+            {!picks.length && suggested.Picks.length > 0 && !tooMany &&
+              <button className="primary" disabled={busy} onClick={() => {
+                expand(true)
+                run('preview', {proposal: suggested})
+              }}>预览推荐方案</button>}
+          </div>
+          {projectNames.length > 0 && <small>{projectNames.slice(0, 5).join('、')}{projectNames.length > 5 ? ' 等' : ''}
+            {shared > 0 && ` · ${shared} 项共享资源`}
+            {Object.keys(suggested.Parents).length > 0 && ` · ${Object.keys(suggested.Parents).length} 组生产与测试环境`}
+          </small>}
+          <div className="row">
+            {uncertain.length > 0 && <button className="border" disabled={busy} onClick={() => {
+              expand(true)
+              if (!picks.length && !tooMany && suggested.Picks.length) change(suggested)
+              focus('待核对')
+              search('')
+            }}>只看待核对 · {uncertain.length}</button>}
+            {!!reusable.length && <button disabled={busy} onClick={() => {
+              expand(true)
+              focus('可复用检查')
+              search('')
+            }}>可复用检查 · {reusable.length}</button>}
+            {!!dnsOnly.length && <button disabled={busy} onClick={() => {
+              expand(true)
+              focus('仅解析记录')
+              search('')
+            }}>仅解析记录 · {dnsOnly.length}</button>}
+            <small>{tooMany ? '候选较多，请展开工作台分批选择。' : uncertain.length
+              ? '未确认的归属单独保留，不影响其他项目接入。' : '预览不会开启监控，可以返回调整。'}</small>
+          </div>
+          <small>
+            {scans.length} / {devices.length} 台 VPS 可核对 · {sources.length} 个已保存来源 · {rows.length} 项候选
+            {!!picks.length && ` · 已选 ${picks.length} 项`}{local ? ' · 草稿未保存' : ''}
+          </small>
+        </div>
+      )}
       {desk.Reviewed > 0 && changes.length > 0 && (
         <button
           onClick={() => {
@@ -308,16 +386,16 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                   {s.Issue ? '读取失败' : s.stale ? '需要更新' : ''}
                 </span>
                 <div className="row">
-                  <button disabled={busy} onClick={() => run('follow', s.ID, s.Follow ? 'stop' : 'start')}>
+                  <button disabled={busy} onClick={() => run('follow', {source: s.ID, operation: s.Follow ? 'stop' : 'start'})}>
                     {s.Follow ? '停止自动更新' : '每 5 分钟更新'}
                   </button>
-                  <button disabled={busy} onClick={() => run('refresh', s.ID)}>
+                  <button disabled={busy} onClick={() => run('refresh', {source: s.ID})}>
                     更新发现
                   </button>
                   {forget === s.ID ? (
                     <>
                       <button onClick={() => ask('')}>取消</button>
-                      <button disabled={busy} onClick={() => run('forget', s.ID)}>
+                      <button disabled={busy} onClick={() => run('forget', {source: s.ID})}>
                         确认移除草稿授权
                       </button>
                     </>
@@ -331,7 +409,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
           </details>
           {validTrial ? (
             <>
-              <Trial catalog={trial} titles={titles} />
+              <Trial catalog={trial} titles={titles} sources={sources} />
               <div className="row">
                 <button className="border" disabled={busy} onClick={() => preview(null)}>
                   返回纠正
@@ -340,7 +418,8 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                   确认批量监控
                 </button>
                 <small>
-                  共 {titles.length} 个项目范围，{picks.length} 项选择。云应用确认后转为持续同步。
+                  共 {titles.length} 个项目范围，{picks.length} 项选择。确认后开始检查，仅监控有权访问的目标。
+                  {Object.entries(parents).map(([test,prod]) => <span key={test}> {test} 将作为 {prod} 的测试环境，告警独立判断。</span>)}
                 </small>
               </div>
             </>
@@ -366,7 +445,8 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                   </button>
                 </div>
                 <small>
-                  {scope === '任务失败' || scope === '单次任务'
+                  {scope === '仅解析记录' ? '解析记录可能指向内部服务。仅勾选允许公开检查的网址，再选择所属项目。'
+                    : scope === '任务失败' || scope === '单次任务'
                     ? '这里显示发现时的执行结果。勾选任务并确认项目后，才会持续检查失败和恢复。漏跑判断需另外配置预期周期。'
                     : '先选资源，再预览拓扑。只有确认后才开启监控。单次任务、采集组件和暂缓项可在筛选中查看。'}
                 </small>
@@ -397,7 +477,8 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                         <details key={scope + name} open={scope === '任务失败' || undefined}>
                           <summary>
                             {name} · {chosen.length} / {items.length} 项{' '}
-                            {items.some((n) => n.test) ? ' · 测试线索' : ''}
+                            {items.every((n) => n.test) ? ' · 测试线索' : ''}
+                            {items[0].problem && items.every(n => n.problem === items[0].problem) && ' · ' + items[0].problem}
                           </summary>
                           <div className="row">
                             <button
@@ -464,18 +545,18 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                               )}
                               <div className="row">
                                 {desk.Decisions?.[n.key] && !(n.run && n.memory === 'task') ? (
-                                  <button disabled={busy} onClick={() => run('review', n.key, 'reset')}>
+                                  <button disabled={busy} onClick={() => run('review', {source:n.key, operation:'reset'})}>
                                     清除偏好
                                   </button>
                                 ) : null}
                                 {!selected.has(n.key) && !n.stale && !n.memory && (
                                   <>
                                     {n.kind === 'systemd' && !n.run && (
-                                      <button disabled={busy} onClick={() => run('review', n.key, 'task', n)}>
+                                      <button disabled={busy} onClick={() => run('review', {source:n.key, operation:'task', node:n})}>
                                         标为单次任务
                                       </button>
                                     )}
-                                    <button disabled={busy} onClick={() => run('review', n.key, 'defer', n)}>
+                                    <button disabled={busy} onClick={() => run('review', {source:n.key, operation:'defer', node:n})}>
                                       暂不推荐
                                     </button>
                                   </>
@@ -486,7 +567,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                                     .Projects.every((t) => catalog.projects.some((p) => p.title === t)) && (
                                     <button
                                       disabled={busy || n.stale}
-                                      onClick={() => run('review', n.key, 'assign', n)}
+                                      onClick={() => run('review', {source:n.key, operation:'assign', node:n})}
                                     >
                                       记住归属
                                     </button>

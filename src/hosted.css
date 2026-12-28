@@ -15,6 +15,8 @@
 .hosted fieldset { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 .hosted fieldset > :not(label), .hosted fieldset > label:first-of-type { grid-column: 1 / -1; }
 .hosted label { gap: 6px; }
+.hosted label.endpoint { display: flex; align-items: center; padding-block: 8px; }
+.hosted .endpoint input { width: auto; }
 .hosted input, .hosted select { min-width: 0; width: 100%; }
 .hosted summary { cursor: pointer; padding-block: 8px; }
 .hosted .between, .hosted .row { flex-wrap: wrap; gap: 8px; }

@@ -95,7 +95,7 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
   )
 }
 
-export function Topology({ scan, model, query, node, set, detail, children }) {
+export function Topology({ scan, model, query, node, set, detail, children, proofs = [] }) {
   const panel = useRef()
   const canvas = useRef()
   const previous = useRef(node.key)
@@ -118,6 +118,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
   const connections = [...new Set(related.map((e) => (e.from === node.key ? e.to : e.from)))]
     .map((k) => peers.get(k))
     .filter(Boolean)
+  const bindings = proofs.filter(p => p.left.key === node.key || p.right.key === node.key)
   const Icon = icons[node.kind]
   function card(n, cross = false) {
     const Glyph = icons[n.kind]
@@ -198,6 +199,13 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         {!!node.latest?.Task?.trigger && <small>最近触发 · {new Date(node.latest.Task.trigger*1000).toLocaleString('zh-CN')}</small>}
         {!!node.latest?.Task?.next && <small>计划触发 · {new Date(node.latest.Task.next*1000).toLocaleString('zh-CN')}</small>}
         {!!node.latest?.TaskEnded && <small>最近完成 · {new Date(node.latest.TaskEnded*1000).toLocaleString('zh-CN')}</small>}
+        {!!bindings.length && <div>
+          <small>平台关联 · 仅作归属依据</small>
+          {bindings.map(({ left, right, type }) => {
+            const peer = node.key === left.key ? right : left
+            return <button key={peer.key} onClick={() => set(peer.key)}>{type} · {peer.name}</button>
+          })}
+        </div>}
         {children}
         <p>{scan.trial && (node.provider || node.evidence === 'public-url') ? '本次预览包含的' + (node.provider || '公网') + '资源' : evidence(node)}</p>
         <div>归属 · {node.projects.join('、') || '待确认'}</div>
