@@ -57,6 +57,7 @@ const pages = {
 const initial = new URLSearchParams(location.search)
 const key =
   'pascal-studio-v1' +
+  (initial.has('quick') ? '-quick' : '') +
   (initial.has('linked') ? (initial.has('failure') ? '-failure' : '-linked') : initial.has('bridge') ? '-bridge' : '') +
   (initial.has('envdemo') ? '-envdemo' : '') +
   (initial.has('empty') ? '-new' : initial.has('workbench') ? '-workbench' : initial.has('review') ? '-review' : '')

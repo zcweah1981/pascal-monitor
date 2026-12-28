@@ -14,6 +14,9 @@ import {
   CaretDown,
 } from '@phosphor-icons/react'
 import { Header, Field, Select, Line, Hint, useStudio } from './UI'
+import { QuickAgent } from './QuickAgent'
+import { DnsInstall } from './DnsInstall'
+import './quick.css'
 import { Bridge } from './Bridge'
 import { NewProject } from './Projects'
 import { uid, resource, website, visible, candidates, names } from '../workspace'
@@ -40,6 +43,7 @@ const services = {
 const types = { VPS: '服务器', Docker: '容器', 'TLS 证书': '证书' }
 export function Install() {
   const { r } = useStudio()
+  if (r.mode === 'dns') return <DnsInstall />
   return r.mode === 'links' ? <Bridge /> : <SingleInstall />
 }
 function SingleInstall() {
@@ -61,7 +65,13 @@ function SingleInstall() {
       new URLSearchParams(location.search).has('conflict') && !r.focus ? '环境线索冲突' : '自动检测',
     ),
     [allowed, allow] = useState(false),
-    [label, rename] = useState(node(r.focus)?.name || 'Orion-01')
+    [label, rename] = useState(() => {
+      if (node(r.focus)) return node(r.focus).name
+      const used = new Set(s.nodes.filter((n) => n.type === '服务器').map((n) => n.name))
+      let i = 1
+      while (used.has('Orion-' + String(i).padStart(2, '0'))) i++
+      return 'Orion-' + String(i).padStart(2, '0')
+    })
   const [association, associate] = useState(''),
     [platformApp, app] = useState('weekly-web')
   const next = (step) => {
@@ -327,31 +337,36 @@ function SingleInstall() {
   const samples = chosen.map((n) => node(n.id)).filter(Boolean)
   return (
     <>
-      <Header title="安装与集成" sub="先选择要监控的对象，再确认检查范围。">
-        {!step && (
+      <Header
+        title="安装与集成"
+        sub={host ? '连接服务器后自动发现网站和容器，无需先建项目。' : '先选择要监控的对象，再确认检查范围。'}
+      >
+        {!step && !host && (
           <button className="primary" onClick={() => go('install', r.id || '', { mode: 'links', env: r.env })}>
             <TreeStructure />
             跨平台关联
           </button>
         )}
-        {!step && (
+        {!step && !host && (
           <button className="outline" onClick={() => show(true)}>
             <Plus />
             创建项目
           </button>
         )}
       </Header>
-      <ol className="steps" aria-label="接入进度">
-        {['选择接入方式', ...(host ? ['核对发现'] : []), '预览范围', '首次检查', '查看结果'].map((item, i) => {
-          const current = host || !step ? step : step - 1
-          return (
-            <li aria-current={current === i ? 'step' : undefined} className={i < current ? 'done' : ''} key={item}>
-              <span>{i < current ? '✓' : i + 1}</span>
-              {item}
-            </li>
-          )
-        })}
-      </ol>
+      {step > 0 && (
+        <ol className="steps" aria-label="接入进度">
+          {['选择接入方式', ...(host ? ['核对发现'] : []), '预览范围', '首次检查', '查看结果'].map((item, i) => {
+            const current = host || !step ? step : step - 1
+            return (
+              <li aria-current={current === i ? 'step' : undefined} className={i < current ? 'done' : ''} key={item}>
+                <span>{i < current ? '✓' : i + 1}</span>
+                {item}
+              </li>
+            )
+          })}
+        </ol>
+      )}
       {!step ? (
         <>
           <h2>你想监控什么？</h2>
@@ -374,7 +389,13 @@ function SingleInstall() {
             </div>
             <section>
               <h2>{methods[mode][3]}</h2>
-              <p>{host ? '只读发现，确认后才会启用监控。' : '确认后才会开始检测。'}</p>
+              {!host && <p>确认后才会开始检测。</p>}
+              {mode === 'web' && (
+                <button className="link dnsOpen" onClick={() => go('install', r.id || '', { mode: 'dns' })}>
+                  <Globe />从 DNS 服务商批量发现
+                  <ArrowRight />
+                </button>
+              )}
               {!host && !p ? (
                 <button className="primary" onClick={() => show(true)}>
                   创建第一个项目
@@ -419,25 +440,21 @@ function SingleInstall() {
                   )}
                   {host && (
                     <>
-                      <Field label="服务器名称">
-                        <input required disabled={!!r.focus} value={label} onChange={(e) => rename(e.target.value)} />
-                      </Field>
-                      <Field label="发现范围与模拟连接情况">
-                        <Select
-                          label="模拟连接情况"
-                          options={['自动检测', '环境线索冲突', '仅主机', '容器权限不足', '连接超时']}
-                          value={limited}
-                          onChange={limit}
-                        />
-                      </Field>
-                      <details>
-                        <summary>安装说明与权限</summary>
-                        <p>
-                          正式接入时，在 Linux 主机上运行一次性配对命令。自动检测 Docker、Caddy 和
-                          Nginx，只读取可见的元数据。远程维护需要另外授权。
-                        </p>
+                      {!r.focus && <QuickAgent />}
+                      <details className="agentOptions" open={!!r.focus || limited !== '自动检测'}>
+                        <summary>服务器名称与模拟选项</summary>
+                        <Field label="服务器名称">
+                          <input required disabled={!!r.focus} value={label} onChange={(e) => rename(e.target.value)} />
+                        </Field>
+                        <Field label="发现范围与模拟连接情况">
+                          <Select
+                            label="模拟连接情况"
+                            options={['自动检测', '环境线索冲突', '仅主机', '容器权限不足', '连接超时']}
+                            value={limited}
+                            onChange={limit}
+                          />
+                        </Field>
                       </details>
-                      <p>原型仅演示配对过程，不生成真实命令。</p>
                     </>
                   )}
                   {mode === 'cloud' && (

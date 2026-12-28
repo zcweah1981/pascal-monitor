@@ -2,6 +2,14 @@
 
 2026-12-28 · 本地浏览器演示。正式控制台、服务端与线上监控未变更。
 
+## 快捷安装与多服务商 DNS 发现
+
+[快捷安装](docs/design/qa/quick-agent.png) · [手机体验](docs/design/qa/quick-mobile.png) · [服务商选择](docs/design/qa/quick-dns.png) · [归属核对](docs/design/qa/quick-review.png) · [可点击原型](README.md#交互原型)
+
+- 在服务器页复制智能体安装说明，或切换到 VPS 终端。原型的终端示例是注释，只展示安装程序的最后一步。正式命令由控制台附带下载校验，配对码只在终端输入。安装后按只读范围发现，模拟超时、权限不足、名称与重扫在折叠项中查看。
+- 网站与域名支持批量发现。模拟连接两个不同平台的账号，合并同名记录、展示来源、排除非网站候选、调整归属和测试环境。确认后演示公网检查。断开区域保留独立检查。样例不请求服务商 API，不验证真实权限或域名委派。
+- 服务商记录列表接口参考 [Cloudflare](https://developers.cloudflare.com/api/dns/records/methods/list/)、[阿里云](https://www.alibabacloud.com/help/en/dns/api-alidns-2015-01-09-describedomainrecords)、[腾讯云 DNSPod](https://cloud.tencent.com/document/api/1427/56166)、[华为云](https://support.huaweicloud.com/api-dns/dns_api_64003.html)、[AWS Route 53](https://docs.aws.amazon.com/Route53/latest/APIReference/API_ListResourceRecordSets.html)、[Google Cloud DNS](https://docs.cloud.google.com/dns/docs/reference/rest/v1/resourceRecordSets/list) 和 [Azure DNS](https://learn.microsoft.com/en-us/rest/api/dns/record-sets/list-by-dns-zone)。
+
 ## 跨平台关联与故障影响
 
 [交互入口](README.md#交互原型) · [接入前后对照](docs/design/qa/platform-compare.png) · [窄屏接入](docs/design/qa/platform-mobile.png)。沿用独立通栏、统一蓝色 P、蓝白与墨绿主题。「安装与集成」和项目的「管理依赖」都能进入关联向导。演示平台信息来自内置样例，不要求输入密钥。

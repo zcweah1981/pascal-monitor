@@ -119,6 +119,7 @@ async (base) => {
     await sees('测试站')
     await click('安装与集成')
     await click(/服务器 自动发现/)
+    await page.getByText('服务器名称与模拟选项').click()
     await select('模拟连接情况', '连接超时')
     await click('模拟连接并扫描')
     await sees('尚未收到配对请求')

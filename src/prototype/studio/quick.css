@@ -1,0 +1,89 @@
+.studio .dnsOpen {
+  margin: 0 0 20px;
+  padding-inline: 0;
+}
+.studio .quickAgent .actions {
+  gap: 4px;
+  margin: 14px 0;
+}
+.studio .quickAgent button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.studio .agentSnippet {
+  padding: 16px 18px;
+  background: var(--panel, var(--tint));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.studio .agentSnippet span {
+  width: 100%;
+  line-height: 1.7;
+  user-select: all;
+}
+.studio .agentSnippet button {
+  background: var(--bg);
+  color: var(--accent);
+}
+.studio .quickAgent .bridgeTip {
+  margin-bottom: 6px;
+}
+.studio .quickAgent small {
+  display: block;
+  line-height: 1.65;
+}
+.studio .agentOptions {
+  margin-top: 12px;
+}
+.studio .dnsVendors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+.studio .dnsVendors button {
+  border: 1px solid var(--line);
+  padding: 18px;
+  gap: 14px;
+  justify-content: flex-start;
+  text-align: left;
+}
+.studio .dnsVendors small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.studio .dnsVendors svg:first-child {
+  color: var(--accent);
+  width: 26px;
+  height: 26px;
+}
+.studio .dnsVendors svg:last-child {
+  margin-left: auto;
+  color: var(--sub);
+}
+.studio .dnsPane .field {
+  max-width: 380px;
+}
+.studio .dnsPane .platformItem label {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .studio .dnsVendors {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .studio .dnsVendors button {
+    padding: 12px;
+  }
+  .studio .quickAgent .actions button {
+    padding-inline: 9px;
+  }
+  .studio .dnsPane .bridgeFooter {
+    font-size: 14px;
+  }
+}

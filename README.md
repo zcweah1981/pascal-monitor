@@ -28,6 +28,8 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 ## 交互原型
 
+[智能体或 VPS 终端安装](http://127.0.0.1:5206/?quick&empty&light&view=install&mode=host) · [多服务商 DNS 发现](http://127.0.0.1:5206/?quick&empty&night&view=install&mode=dns)。两者共用独立的浏览器演示空间。无需真实凭据，不安装任何软件。选择「模拟连接并扫描」查看服务器发现结果，或从 DNS 批量发现网站。正式安装命令由正式控制台动态生成，配对码单独输入。
+
 [跨平台只读接入](http://127.0.0.1:5206/?bridge&light&view=install&mode=links) · [生产环境故障定位](http://127.0.0.1:5206/?linked&failure&night&view=map&id=shop&focus=pine-live-db) · [测试环境拓扑](http://127.0.0.1:5206/?linked&light&view=map&id=shop&env=测试&focus=pine-test-db) · [设计与验收](design-qa.md#跨平台关联与故障影响)
 
 在「安装与集成 → 跨平台关联」点击「体验全部平台」，核对项目、生产或测试环境，逐条确认、纠正或忽略建议。预览后确认接入，再点「模拟首次检查」。也可以直接打开故障样例，点击 Shop DB 的「影响分析」，对照独立公网读数，模拟恢复后回看故障拓扑。三个链接分别使用独立的浏览器本地数据，重复访问保留改动。使用新的浏览器上下文可从初始场景体验。无需真实令牌、服务器或外部账号。
@@ -95,6 +97,7 @@ try {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/workbench.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/environments.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/platforms.browser.js --raw
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/quick.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
 } finally {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check close
