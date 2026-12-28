@@ -35,6 +35,7 @@ type Identity struct {
 }
 
 type Client struct {
+	ResumeAt  int64
 	PortPlans map[string][]agent.Endpoint
 	id        Identity
 	http      *http.Client
@@ -170,6 +171,7 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 	delay := time.Second
 	for {
 		var reply struct {
+			ResumeAt    int64
 			Watch       []string
 			PortPlans   map[string][]agent.Endpoint
 			Interval    int
@@ -193,6 +195,7 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 		c.health = c.health[1:]
 		if len(c.health) == 0 {
 			if err == nil {
+				c.ResumeAt = reply.ResumeAt
 				c.PortPlans = reply.PortPlans
 			}
 			return reply.Watch, reply.Interval, reply.ProcessCost, err

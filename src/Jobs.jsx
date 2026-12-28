@@ -159,6 +159,46 @@ function ProbeSelection({node, options, catalog, data, request, reload}) {
   </fieldset>
 }
 
+function ProbeTransfer({row,node,catalog,data,request,reload}) {
+  const job=row.node.job, t=job.Transfer
+  const options=(node.latest?.Options||[]).filter(e=>e.Kind===row.kind)
+  const [choice,select]=useState('')
+  const [busy,lock]=useState(false)
+  const [error,warn]=useState('')
+  const endpoint=t?.Endpoint || options.find(o=>endpointName(o)===choice) || (options.length===1?options[0]:null)
+  const interval=node.checks.find(c=>['container','database'].includes(c.kind))?.seconds
+  const cadence=interval && 60%interval===0 && job.Interval>=120 ? 60 : interval
+  const ready=t?.Matches>=2 && job.Run>=t.Started && job.Phase==='ok' && !job.Buffer?.Pending
+  async function change(operation){
+    lock(true)
+    warn('')
+    try{
+      await request('container-probes',{operation,jobId:row.node.key,space:data.Space,target:node.key,generation:catalog.generation,
+        digest:node.latest?.Instance || '',ports:endpoint?[endpoint]:[],cursor:cadence || 0})
+      reload()
+    }catch{warn('未切换。请刷新核对端口、设备心跳和最近两次结果。回退前需恢复独立观察器并收到正常读数。')}
+    finally{lock(false)}
+  }
+  if(!t && !options.length) return <small>未发现匹配端口，继续用独立探针。</small>
+  return <details>
+    <summary>{t?.Active?'常驻 Agent · '+endpointName(endpoint):t?'并行核对 · 连续匹配 '+t.Matches+' 次':'改用常驻 Agent'}</summary>
+    <fieldset className="hostedBody" disabled={busy}>
+      {!t && options.length>1 && <select aria-label="核对端口" value={choice} onChange={e=>select(e.target.value)}>
+        <option value="">请选择原探针对应的端口</option>
+        {options.map(e=><option key={endpointName(e)}>{endpointName(e)}</option>)}
+      </select>}
+      {!t?.Active && <small>请核对原探针目标与 {endpoint ? endpointName(endpoint) : '所选端口'} 一致。连续两次正常匹配后才能切换。核对期间仍由独立观察器告警。</small>}
+      <small>沿用原检查的历史和告警策略。{t?.Active?'回退前请先启动原观察器，等待一次正常上报。':'接管后每 '+(cadence || '一个采样周期')+(cadence?' 秒':'')+' 记录一次。'}</small>
+      {error && <span role="alert">{error}</span>}
+      <div className="row">
+        {!t && <button disabled={!endpoint || job.Phase!=='ok'} onClick={()=>change('compare')}>开始核对</button>}
+        {t && !t.Active && <button disabled={!ready} onClick={()=>change('takeover')}>确认接管</button>}
+        {t && <button onClick={()=>change('observer')}>{t.Active?'切回独立观察器':'取消核对'}</button>}
+      </div>
+    </fieldset>
+  </details>
+}
+
 export function ContainerProbes({ node, catalog, data, request, reload, go }) {
   const rows = containerChecks(node,catalog)
   const advice = diagnosis(node,rows)
@@ -169,11 +209,13 @@ export function ContainerProbes({ node, catalog, data, request, reload, go }) {
     <div className="impactList">
       <strong>容器健康{rows.length ? ' · '+ rows.filter(v=>v.state==='ok').length+' / '+rows.length+' 项通过' : ''}</strong>
       {rows.map(r=>r.node ?
-        <button className="row" key={r.node.key} onClick={()=>go('resources',r.node.key)}>
+        <div key={r.node.key}><button className="row" onClick={()=>go('resources',r.node.key)}>
           <b>{sources[r.node.job.Source]}</b><span className={'signal-'+r.state}>{r.text} →</span>
-        </button> :
+        </button>
+          {canEdit ? <ProbeTransfer row={r} {...{node,catalog,data,request,reload}} /> : <small>{r.resident?'常驻 Agent':'独立观察器'}</small>}
+        </div> :
         <div className="row" key={r.kind}><b>{endpointName(r.endpoint)}</b><span className={'signal-'+r.state}>{r.text}</span></div>)}
-      {rows.some(r=>r.node) && <small>已有独立探针继续采样，点击查看历史。相同协议无需重复开启。</small>}
+      {rows.some(r=>r.node) && <small>点击探针查看历史。相同协议无需重复开启。</small>}
       {rows.some(r=>r.kind==='udp') && <small>UDP 绑定不能证明外网可达。</small>}
       {advice.map(t=><small key={t} className="warn">{t}</small>)}
       {advice.length>0 && !['warn','bad'].includes(node.latest?.State) && !catalog.events?.some(e=>e.Key===node.key&&!e.Ended) &&

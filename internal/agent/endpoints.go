@@ -130,6 +130,12 @@ func (r *LocalReading) discover(info endpointInfo) {
 	if hint == "" {
 		image, _, _ := strings.Cut(cfg.Image, "@")
 		image, _, _ = strings.Cut(image[strings.LastIndex(image, "/")+1:], ":")
+		// Rebuilt and digest-pinned images can retain upstream OCI metadata.
+		// Match exact repository and title together, never the container name.
+		source := strings.TrimSuffix(strings.TrimSuffix(cfg.Labels["org.opencontainers.image.source"], "/"), ".git")
+		if source == "https://github.com/searxng/searxng" && strings.EqualFold(cfg.Labels["org.opencontainers.image.title"], "searxng") {
+			image = "searxng"
+		}
 		switch image {
 		case "pgadmin4":
 			hint = "80/misc/ping"

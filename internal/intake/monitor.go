@@ -233,6 +233,9 @@ func (db *Store) ingestWithPlans(tx *sql.Tx, space, host string, now int64, h op
 			return nil, err
 		}
 	}
+	if err := db.routeProbes(tx, space, host, h, now, history, plans); err != nil {
+		return nil, err
+	}
 	return watch, nil
 }
 

@@ -159,6 +159,7 @@ func (c *Client) persistentHealth(ctx context.Context, raw []byte) ([]string, in
 	}
 	j.writeFailed = !saved
 	var reply struct {
+		ResumeAt             int64
 		Watch                []string
 		PortPlans            map[string][]agent.Endpoint
 		Interval             int
@@ -176,6 +177,7 @@ func (c *Client) persistentHealth(ctx context.Context, raw []byte) ([]string, in
 	if err != nil {
 		return nil, 0, false, err
 	}
+	c.ResumeAt = reply.ResumeAt
 	if !reflect.DeepEqual(c.PortPlans, reply.PortPlans) {
 		data, _ := json.Marshal(reply.PortPlans)
 		if j.write("port-plans", data) != nil {

@@ -43,6 +43,21 @@ func TestContainerEndpoints(t *testing.T) {
 		t.Fatal("host network")
 	}
 }
+func TestRebuiltHealthPath(t *testing.T) {
+	var x endpointInfo
+	if err := json.Unmarshal([]byte(`{"Config":{"Image":"sha256:abcd","ExposedPorts":{"8080/tcp":{}},"Labels":{"org.opencontainers.image.source":"https://github.com/searxng/searxng","org.opencontainers.image.title":"SearXNG"}},"NetworkSettings":{"Networks":{"backend":{"IPAddress":"172.17.0.2"}}}}`), &x); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{2, 1} {
+		var r LocalReading
+		r.discover(x)
+		if len(r.Options) != want || want == 2 && r.Options[1].Path != "/healthz" {
+			t.Fatal(r.Options)
+		}
+		x.Config.Labels["org.opencontainers.image.source"] += ".invalid"
+	}
+}
+
 func TestNativeHTTP(t *testing.T) {
 	calls := 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

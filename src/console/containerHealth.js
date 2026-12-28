@@ -5,7 +5,7 @@ export function containerChecks(node, catalog) {
   const rows = attached.flatMap(e => {
     const n = catalog.resources.find(r => r.key === e.to && r.job?.Source === e.evidence)
     return n ? [{kind:e.evidence.slice(7), node:n, state:n.latest?.State || 'unknown',
-      code:n.job.Sample?.Status, missed:n.job.Phase==='missed', text:n.latest?.Text || '等待首次探测'}] : []
+      code:n.job.Sample?.Status, resident:n.job.Transfer?.Active, missed:n.job.Phase==='missed', text:n.latest?.Text || '等待首次探测'}] : []
   })
   for (const e of node.ports || []) {
     const v = node.latest?.Results?.find(r => endpointName(r) === endpointName(e))
@@ -25,7 +25,8 @@ export function diagnosis(node, rows) {
   const advice = []
   if (['stopped','missing','exited'].includes(docker)) advice.push('容器已停止或本轮未发现。先核对部署实例和最近重启时间，再检查网络。')
   if (docker==='unhealthy') advice.push('Docker 自检失败。核对自检路径、超时和启动宽限期。')
-  if (rows.some(r=>r.missed)) advice.push('独立探针未按时上报。先看观察器和上报网络，暂时无法据此判定服务中断。')
+  if (rows.some(r=>r.missed && r.resident)) advice.push('Agent 未按时上报探针读数。核对主机在线状态、容器网络和端口声明。')
+  if (rows.some(r=>r.missed && !r.resident)) advice.push('独立探针未按时上报。先看观察器和上报网络，暂时无法据此判定服务中断。')
   if (bad('tcp')) advice.push('端口未连通。核对容器内部端口、监听地址和探针所在网络。')
   if (http) {
     const reach = rows.some(r=>r.kind==='tcp' && r.state==='ok' && r.endpoint && r.endpoint.Port===http.endpoint?.Port)

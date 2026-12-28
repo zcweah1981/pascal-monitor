@@ -218,7 +218,17 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return map[string]any{"ok": true, "Watch": watch, "PortPlans": plans, "Interval": pol.Interval, "ProcessCost": true, "History": true}, tx.Commit()
+		var resumeAt int64
+		// CPU sampling alone takes a second. Include the first reading even after slow startup.
+		if health.Seconds < 15 && health.At > 0 {
+			if err = tx.QueryRow(`SELECT coalesce(max((SELECT max(s.at) FROM samples s WHERE s.space=c.space AND s.resource=c.resource)),0)
+             FROM checks c JOIN resources r ON c.space=r.space AND r.key=c.resource
+             WHERE r.space=? AND r.host=? AND c.seconds=? AND c.kind IN ('host','container','database','systemd')`, space, host, pol.Interval).Scan(&resumeAt); err != nil {
+				return nil, err
+			}
+			resumeAt += int64(pol.Interval)
+		}
+		return map[string]any{"ok": true, "Watch": watch, "PortPlans": plans, "Interval": pol.Interval, "ResumeAt": resumeAt, "ProcessCost": true, "History": true}, tx.Commit()
 	}
 	if op == "health-history" {
 		if len(history) == 0 || len(history) > 12 {

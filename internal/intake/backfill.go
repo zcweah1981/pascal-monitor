@@ -35,6 +35,12 @@ func backfill(tx *sql.Tx, space, key string, j *jobState, now int64, points []bu
 		// Old live samples were keyed by arrival. The receipt API accepts up
 		// to five seconds of clock skew and strictly less than one minute late.
 		duplicate, occupied := false, false
+		// A live reading sent first on reconnect may shift the cadence.
+		// Check each replay against the preceding run, not the new phase.
+		window := int64(5)
+		if t := j.Transfer; t != nil && t.Active {
+			window = max(window, t.Cadence)
+		}
 		err := scanRows(tx, "SELECT at,payload FROM samples WHERE space=? AND resource=? AND at BETWEEN ? AND ?", func(row *sql.Rows) error {
 			var at int64
 			var b []byte
@@ -48,6 +54,10 @@ func backfill(tx *sql.Tx, space, key string, j *jobState, now int64, points []bu
 			if at == v.Run {
 				occupied = true
 			}
+			if t := j.Transfer; t != nil && t.Active && p.Job != nil && p.Job.Sample != nil &&
+				p.Job.Run >= t.Started && p.Job.Run < v.Run && v.Run-p.Job.Run < t.Cadence-3 {
+				duplicate = true
+			}
 			if p.Job != nil && p.Job.Sample != nil && p.Job.Run == v.Run {
 				if !reflect.DeepEqual(p.Job.Sample, &v.Sample) {
 					return stale
@@ -55,7 +65,7 @@ func backfill(tx *sql.Tx, space, key string, j *jobState, now int64, points []bu
 				duplicate = true
 			}
 			return nil
-		}, space, key, v.Run-5, v.Run+59)
+		}, space, key, v.Run-window, v.Run+59)
 		if err != nil {
 			return err
 		}

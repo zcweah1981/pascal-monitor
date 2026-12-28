@@ -36,6 +36,7 @@ function readings(n, device) {
     case 'job':
       if (['health_http', 'health_tcp', 'health_udp', 'postgres', 'redis', 'queue', 'worker_stats', 'pg_worker', 'pg_queue', 'pg_sync'].includes(n.job?.Source)) return [
         ['检查结果', v.Text || '待验证'],
+        ...(n.job.Transfer ? [['采集来源', n.job.Transfer.Active ? '常驻 Agent · 沿用原探针历史和告警策略' : '独立观察器 · Agent 并行核对中']] : []),
         ...(n.job.Buffer ? [['采样连续性', <ReceiptHealth job={n.job} />]] : []),
         ['最近正常', n.job.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],
         ['下次采样期限', n.job.Due ? when(n.job.Due) : '已逾期'],

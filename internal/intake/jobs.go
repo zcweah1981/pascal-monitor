@@ -32,6 +32,7 @@ type jobEvidence struct {
 	evidenceFlags
 }
 type jobState struct {
+	Transfer                                                         *probeTransfer   `json:",omitempty"`
 	Buffer                                                           *business.Buffer `json:",omitempty"`
 	Backfilled                                                       int64            `json:",omitempty"`
 	LastBackfill                                                     int64            `json:",omitempty"`
@@ -301,6 +302,20 @@ func (db *Store) receipt(token string, body io.Reader) (any, error) {
 	var j jobState
 	if err = json.Unmarshal(raw, &j); err != nil {
 		return nil, err
+	}
+	if t := j.Transfer; t != nil && t.Active {
+		// A rollback requires fresh evidence from the old observer, never a
+		// second writer of history, deadlines or incidents.
+		if r.Sample != nil && r.Run > t.Standby && r.Run >= t.Started && r.Run <= now+5 && now-r.Run < min(j.Interval, 60) {
+			if state, _ := r.Sample.Result(j.Source, j.Timeout); state == "ok" {
+				t.Standby = r.Run
+				if err = saveJob(tx, space, key, j); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, tx.Commit()
+			}
+		}
+		return map[string]bool{"ok": true}, nil
 	}
 	if r.Event == "backfill" {
 		if err = backfill(tx, space, key, &j, now, r.Points); err != nil {

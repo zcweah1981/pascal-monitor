@@ -334,6 +334,9 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 		if generation != in.Generation {
 			return conflict
 		}
+		if in.Operation != "" {
+			return o.transferProbe(tx, in, now)
+		}
 		return o.configurePorts(tx, in, now)
 	}
 	if op == "job-cadence" {

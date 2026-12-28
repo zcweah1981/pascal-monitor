@@ -104,10 +104,10 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string, watch []st
 	var meter processMeter
 	support := false
 	interval := 30
-	tick := time.NewTicker(time.Duration(interval) * time.Second)
-	defer tick.Stop()
+	var next int64
 	for ctx.Err() == nil {
 		h.At = time.Now().Unix()
+		next = h.At + int64(interval)
 		h.Metrics, _ = agent.Sample()
 		h.RX, h.TX = traffic()
 		h.Seconds = int64(time.Since(start).Seconds())
@@ -145,23 +145,27 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string, watch []st
 		if err == nil {
 			if n >= 15 && n <= 300 && n != interval {
 				interval = n
-				tick.Reset(time.Duration(n) * time.Second)
+				next = h.At + int64(interval)
 			}
 			prime := len(watch) == 0 && len(keys) > 0
 			watch = keys
+			// A restart between ticks can produce a valid but deduplicated
+			// sample. Align the next tick to the last accepted reading.
+			if c.ResumeAt > h.At && c.ResumeAt < next {
+				next = c.ResumeAt
+			}
 			// On startup the server supplies the watch list in the first reply.
 			// Read those targets now rather than leaving a full interval unobserved.
 			if prime {
 				// Start the cadence at the first watched sample. A slow initial
 				// reply would otherwise put the next tick inside the dedup window.
-				tick.Reset(time.Duration(interval) * time.Second)
 				continue
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-time.After(time.Until(time.Unix(next, 100000000))):
 		}
 	}
 }
