@@ -14,6 +14,8 @@ import {
   website,
 } from '../src/prototype/workspace.js'
 
+import { applicableRules, layoutGraph, policyFor, probeRows, reading, relation } from '../src/prototype/studio/model.js'
+
 test('按资源类型只计一次，项目与平台都是关联条件', () => {
   const s = space('示例')
   const types = Object.values(resourceGroups).flat()
@@ -28,7 +30,7 @@ test('按资源类型只计一次，项目与平台都是关联条件', () => {
   for (const p of ['agency', 'thread']) assert.ok(groupNodes(s, p).some((n) => n.id === 'cache'))
   assert.deepEqual(
     groupNodes(s, 'agency', '测试').map((n) => n.id),
-    ['preview'],
+    ['preview', 'stage'],
   )
   merge(s, 'thread', 'agency')
   assert.deepEqual(s.nodes.find((n) => n.id === 'cache').projects, ['agency'])
@@ -81,4 +83,60 @@ test('重复故障只通知一次，恢复留痕，维护期间不投递，归�
   assert.equal(s.probes.length, 0)
   assert.equal(s.events[0].node, web.id)
   assert.equal(space('新空间', true).nodes.length, 0)
+})
+
+test('共享资源按字段合成更严格的策略，资源例外可恢复，工作空间默认值不变', () => {
+  const s = space('策略')
+  const shared = s.nodes.find((n) => n.id === 'east')
+  s.overrides = {
+    'agency/生产': { cpu: '75%', recovery: '1 次' },
+    'thread/生产': { cpu: '85%', recovery: '3 次' },
+    'resource/east': { cpu: '95%' },
+  }
+  assert.equal(policyFor(s, shared).cpu, '95%')
+  assert.equal(policyFor(s, shared, true).cpu, '75%')
+  assert.equal(policyFor(s, shared).recovery, '3 次')
+  assert.equal(
+    policyFor(
+      s,
+      s.nodes.find((n) => n.id === 'stage'),
+    ).cpu,
+    '90%',
+  )
+  assert.equal(applicableRules(shared).includes('tls'), false)
+  assert.equal(applicableRules({ type: '证书' }).includes('tls'), true)
+})
+
+test('拓扑保留环路与孤立节点，区分承载、关联和依赖', () => {
+  const nodes = [
+    { id: 'a', type: '服务器' },
+    { id: 'b', type: '容器' },
+    { id: 'c', type: '缓存' },
+    { id: 'd', type: '证书' },
+  ]
+  const edges = [
+    ['b', 'a'],
+    ['b', 'c'],
+    ['c', 'b'],
+  ]
+  const { layout } = layoutGraph(nodes, edges)
+  assert.equal(new Set(layout.map((x) => x.join(','))).size, nodes.length)
+  assert.ok(layout.flat().every((v) => v > 0 && v < 100))
+  assert.equal(relation(nodes[0], nodes[1]), '承载')
+  assert.equal(relation(nodes[1], nodes[2]), '依赖')
+  assert.equal(relation(nodes[1], nodes[3]), '关联')
+})
+
+test('缺失读数不补零，地区故障、探针离线与公网目标独立', () => {
+  const s = space('探针')
+  const site = s.nodes.find((n) => n.id === 'site')
+  s.probes = [{ id: 'p', target: 'site', ms: 90, failed: true }]
+  assert.equal(probeRows(s)[0].state, 'down')
+  s.probes[0].offline = true
+  assert.equal(probeRows(s)[0].state, 'offline')
+  assert.equal(reading(probeRows(s)[0], 'ms'), undefined)
+  assert.equal(reading(site, 'ms'), 59)
+  assert.equal(reading(site, 'cpu'), undefined)
+  assert.equal(reading({ state: 'ok', cpu: 0 }, 'cpu'), 0)
+  assert.equal(reading({ state: 'pending', cpu: 25 }, 'cpu'), undefined)
 })

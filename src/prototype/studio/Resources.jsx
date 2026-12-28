@@ -11,26 +11,17 @@ import {
   Grid,
   Empty,
   Select,
-  Tabs,
-  Trend,
   Line,
   Modal,
   Confirm,
 } from './UI'
+import { Profile, resourceColumns, intro, sortRisk } from './Profiles'
+import { policyFor, policyOrigin, probeRows, roles } from './model'
 import { resource, uid, disconnect, archive, levels, active, visible, describe, check, isIssue } from '../workspace'
 
-const special = {
-  域名: '解析与到期',
-  'SSL 证书': '证书有效期',
-  网站与接口: '响应结果',
-  服务器: '最近采样',
-  容器与服务: '运行情况',
-  数据库与缓存: '连接健康',
-  '任务与 AI': '执行结果',
-}
-export function Inventory({ nodes, embedded = false }) {
-  const { s, asset, query, r } = useStudio(),
-    cat = embedded ? '全部资源' : r.cat
+export function Inventory({ nodes, embedded = false, category }) {
+  const { s, asset, query, r, go } = useStudio(),
+    cat = embedded ? '全部资源' : category || r.cat
   const [filter, scope] = useState(''),
     [status, phase] = useState(''),
     [env, stage] = useState(''),
@@ -55,7 +46,8 @@ export function Inventory({ nodes, embedded = false }) {
       (!filter || n.projects.includes(filter)) &&
       (!shared || n.projects.length > 1),
   )
-  const result = (n) => (n.state === 'ok' || n.state === 'late' ? n.detail : levels[n.state])
+  const fields = resourceColumns(s, cat, embedded, owners)
+  if (['域名', 'SSL 证书'].includes(cat)) rows.sort(sortRisk)
   const names = [...new Set(nodes.map((n) => n.type))]
   return (
     <>
@@ -136,54 +128,31 @@ export function Inventory({ nodes, embedded = false }) {
       <Grid
         rows={rows}
         filter={[query, status, kind, env, filter, shared, source].join('/')}
-        columns={['资源名称', embedded ? '类型' : '所属项目', special[cat] || '最近检查', '状态']}
-        values={(n) => [
-          n.name,
-          embedded ? n.type : owners(n),
-          ['证书', '域名'].includes(n.type) ? Number(n.detail.match(/(\d+) 天/)?.[1] || 9999) : result(n),
-          levels[n.state],
-        ]}
-        cells={(n) => [
-          <span>
-            {n.name}
-            <small>
-              {!embedded && n.type + ' · '}
-              {n.env}
-            </small>
-          </span>,
-          embedded ? n.type : owners(n),
-          result(n),
-          <Status value={n.state} />,
-        ]}
-        onRow={asset}
+        columns={fields.map(([title]) => title)}
+        values={(n) => fields.map(([, value]) => value(n))}
+        cells={(n) => fields.map(([, value, render]) => (render || value)(n) ?? '—')}
+        onRow={(n) => (n.pairing ? go('devices', n.id) : asset(n))}
       />
     </>
   )
 }
 export function Resources() {
   const { s, r, go, edit } = useStudio()
-  const [tab, pick] = useState('current')
+  const [tab, pick] = useState(r.mode === 'history' ? 'history' : 'current')
+  if (r.cat === '服务器与设备') return <Devices />
+  if (r.cat === '外部探针') return <Probes />
   const types = groups[r.cat],
-    nodes = s.nodes.filter((n) => !n.pairing && (!types.length || types.includes(n.type)))
+    nodes = s.nodes.concat(probeRows(s)).filter((n) => !n.pairing && (!types.length || types.includes(n.type)))
   const list = nodes.filter((n) =>
-    ['archived', 'removed'].includes(tab)
-      ? n.state === tab
+    tab === 'history'
+      ? !visible(n)
       : tab === 'review'
         ? ['unknown', 'pending', 'denied', 'registered'].includes(n.state)
         : visible(n),
   )
   return (
     <>
-      <Header
-        title={r.cat}
-        sub={
-          r.cat === 'SSL 证书'
-            ? '查看证书有效期。域名注册到期请到「域名」查看。'
-            : r.cat === '域名'
-              ? '查看解析与注册到期时间。显示未知时请核对注册商记录。'
-              : '选择一项资源，查看检查依据和关联项目。'
-        }
-      >
+      <Header title={r.cat} sub={intro(r.cat)}>
         {edit && (
           <button
             className="primary"
@@ -193,7 +162,7 @@ export function Resources() {
                   ? 'job'
                   : types.some((t) => ['服务器', '容器'].includes(t))
                     ? 'host'
-                    : types.some((t) => ['数据库'].includes(t))
+                    : types.some((t) => ['数据库', '托管应用'].includes(t))
                       ? 'cloud'
                       : 'web',
               })
@@ -204,17 +173,23 @@ export function Resources() {
           </button>
         )}
       </Header>
-      <Tabs
-        options={{
-          current: '在管 · ' + nodes.filter(visible).length,
-          review: '待核对',
-          archived: '已归档',
-          removed: '已移除',
-        }}
-        value={tab}
-        change={pick}
-      />
-      <Inventory key={tab} nodes={list} />
+      <div className="actions scopeBar">
+        {tab !== 'current' && (
+          <button className="link" onClick={() => pick('current')}>
+            返回当前资源
+          </button>
+        )}
+        {tab === 'current' && nodes.some((n) => ['unknown', 'pending', 'denied', 'registered'].includes(n.state)) && (
+          <button className="link" onClick={() => pick('review')}>
+            仅看待核对
+          </button>
+        )}
+        {tab === 'current' && nodes.some((n) => !visible(n)) && (
+          <button onClick={() => pick('history')}>查看历史资源</button>
+        )}
+        {tab !== 'current' && <b>{tab === 'history' ? '已归档与已移除' : '待核对'}</b>}
+      </div>
+      <Inventory key={tab} nodes={list} category={tab === 'history' ? '全部资源' : r.cat} />
     </>
   )
 }
@@ -225,6 +200,8 @@ export function Asset() {
     [ids, select] = useState(n?.projects || []),
     [expected, assert] = useState(n?.expected || '')
   if (!n) return <Empty>请从资源列表重新选择。</Empty>
+  const policy = policyFor(s, n)
+  const backToMap = r.mode === 'map' && r.focus && s.projects.some((x) => x.id === r.focus)
   const projects = s.projects.filter((p) => n.projects.includes(p.id))
   const links = s.edges
     .filter((e) => e.includes(n.id))
@@ -245,6 +222,7 @@ export function Asset() {
     移除资源: (a, d) => archive(d, a, true),
     开启监控: (a) => (a.state = 'pending'),
     恢复到待验证: (a) => (a.state = 'pending'),
+    模拟部署失败: (a, d) => check(d, a, false),
     模拟检查失败: (a, d) => check(d, a, false),
     模拟复测通过: (a, d) => check(d, a, true),
     重新授权: (a) => (a.state = 'pending'),
@@ -252,20 +230,38 @@ export function Asset() {
   }
   return (
     <>
-      <button className="crumb" onClick={() => go('assets', '', { cat: r.cat })}>
+      <button
+        className="crumb"
+        onClick={() =>
+          backToMap
+            ? go('map', r.focus, { env: r.env, focus: n.id })
+            : go(visible(n) && n.type === '服务器' ? 'devices' : 'assets', '', {
+                cat: visible(n) ? r.cat : '全部资源',
+                mode: visible(n) ? 'current' : 'history',
+              })
+        }
+      >
         <ArrowLeft />
-        {r.cat}
+        {backToMap ? '返回项目拓扑' : visible(n) ? r.cat : '历史资源'}
       </button>
       <Header title={n.name} sub={n.type + ' · ' + n.env + '环境'}>
         <Status value={n.state} />
+        {n.type === '服务器' && visible(n) && (
+          <button className="outline" onClick={() => go('devices', n.id)}>
+            管理 Agent
+          </button>
+        )}
       </Header>
       <Hint
         title={describe(n)[0]}
-        action={edit && !n.pairing && active(n) && !['denied', 'unknown'].includes(n.state) ? '模拟复测通过' : null}
+        action={
+          edit && !n.pairing && active(n) && !['ok', 'denied', 'unknown'].includes(n.state) ? '模拟复测通过' : null
+        }
         click={() => save('复测通过', actions['模拟复测通过'])}
       >
-        {describe(n)[1]}
+        {n.state === 'ok' ? roles[n.type] : describe(n)[1]}
       </Hint>
+      <Profile n={n} />
       <div className="columns">
         <section>
           <h2>检查详情</h2>
@@ -273,19 +269,20 @@ export function Asset() {
           <Line title="检查状态">
             <Status value={n.state} />
           </Line>
-          <Line title="检查频率">
-            {n.frequency ||
-              (n.type === '证书' ? '每天' : s.overrides?.[n.projects[0] + '/' + n.env]?.interval || s.policy.interval)}
-          </Line>
-          {n.url && <Line title="访问地址" sub={n.url} />}
-          {n.type === '任务' && (
-            <>
-              <Line title="执行来源">{n.source}</Line>
-              <Line title="任务结果" sub={n.state === 'ok' ? '任务已完成' : '没有最新结果'} />
-              <Line title="最终收件" sub={n.state === 'ok' ? '接收端已确认' : '尚未确认'} />
-            </>
+          {visible(n) && (
+            <Line
+              title={policyOrigin(s, n)}
+              sub={
+                active(n)
+                  ? (n.frequency || policy.interval) + ' · 连续失败 ' + policy.failure + ' 后提醒'
+                  : '未启用检查'
+              }
+              onClick={() => go('policy', n.id, { mode: 'resource' })}
+            >
+              查看策略
+            </Line>
           )}
-          {n.type === '服务器' && <Line title="管理 Agent" onClick={() => go('devices', n.id)} />}
+          {n.url && <Line title="访问地址" sub={n.url} />}
           {n.type === '网站' && (
             <details>
               <summary>网页检查规则</summary>
@@ -297,16 +294,6 @@ export function Asset() {
                   保存规则
                 </button>
               )}
-            </details>
-          )}
-          {['网站', '接口', '数据库', '服务器', '缓存'].includes(n.type) && n.state === 'ok' && (
-            <details>
-              <summary>近 24 小时趋势</summary>
-              <Trend
-                large
-                value={parseInt(n.detail.match(/(\d+)\s*(ms|%)/)?.[1] || 80)}
-                unit={n.type === '服务器' ? '%' : ' ms'}
-              />
             </details>
           )}
         </section>
@@ -348,9 +335,7 @@ export function Asset() {
           <p>只改变示例状态，不会操作真实资源。</p>
           <div className="actions">
             {(!visible(n)
-              ? owner
-                ? ['恢复到待验证', '移除资源']
-                : ['恢复到待验证']
+              ? [...(n.type === '任务' ? [] : ['恢复到待验证']), ...(owner ? ['移除资源'] : [])]
               : n.state === 'registered'
                 ? ['开启监控', '归档资源']
                 : isIssue(n)
@@ -358,7 +343,13 @@ export function Asset() {
                     ? ['重新授权']
                     : []
                   : [
-                      ...(active(n) ? ['暂停监控', '模拟检查失败', ...(n.provider ? ['撤销授权'] : [])] : ['恢复监控']),
+                      ...(active(n)
+                        ? [
+                            '暂停监控',
+                            n.type === '托管应用' ? '模拟部署失败' : '模拟检查失败',
+                            ...(n.provider ? ['撤销授权'] : []),
+                          ]
+                        : ['恢复监控']),
                       '归档资源',
                     ]
             ).map((t) => (
@@ -403,7 +394,7 @@ export function Asset() {
             {dialog === '移除资源'
               ? '将解除项目归属和探针绑定。'
               : dialog === '归档资源'
-                ? '将停止检查并解除关联依赖。'
+                ? '将停止检查并解除关联依赖。' + (n.type === '任务' ? '原任务令牌也将失效。' : '')
                 : ''}
             历史记录保留，实际服务不受影响。
           </p>
@@ -430,7 +421,7 @@ export function Devices() {
   if (!host)
     return (
       <>
-        <Header title="设备管理" sub="查看 Agent 连接和发现记录。停止上报不代表网站不可访问。">
+        <Header title="服务器与设备" sub={intro('服务器与设备')}>
           {edit && (
             <button className="outline" onClick={() => task('batch')}>
               批量添加
@@ -470,20 +461,15 @@ export function Devices() {
             )}
           </Confirm>
         )}
-        <Grid
-          rows={hosts.filter((h) => h.name.toLowerCase().includes(query))}
-          columns={['设备', '分组', '连接', 'Agent 版本']}
-          values={(h) => [h.name, h.group, h.state, h.version]}
-          cells={(h) => [
-            h.name,
-            h.group || '未分组',
-            <Status value={h.revoked ? 'denied' : h.state}>
-              {h.pairing ? '待配对' : h.revoked ? '已撤销' : h.state === 'ok' ? '在线' : levels[h.state]}
-            </Status>,
-            h.pairing ? '尚未上报' : h.version || 'v1.6.0',
-          ]}
-          onRow={(h) => go('devices', h.id)}
-        />
+        <div className="scopeBar actions">
+          <small>
+            已纳管 {hosts.filter(visible).length} 台 · 待配对 {hosts.filter((n) => n.pairing).length} 台
+          </small>
+          {s.nodes.some((n) => n.type === '服务器' && !visible(n) && !n.pairing) && (
+            <button onClick={() => go('assets', '', { mode: 'history' })}>查看历史资源</button>
+          )}
+        </div>
+        <Inventory nodes={hosts} category="服务器与设备" />
       </>
     )
   const linked = s.nodes.filter((n) => n.host === host.id && visible(n))
@@ -493,7 +479,7 @@ export function Devices() {
     <>
       <button className="crumb" onClick={() => go('devices')}>
         <ArrowLeft />
-        设备管理
+        服务器与设备
       </button>
       <Header
         title={host.name}
@@ -620,7 +606,7 @@ export function Devices() {
   )
 }
 export function Probes() {
-  const { s, change, node, edit, query } = useStudio()
+  const { s, change, node, edit, query, r, go } = useStudio()
   const sites = s.nodes.filter((n) => n.type === '网站' && active(n))
   const [dialog, set] = useState(''),
     [name, input] = useState(''),
@@ -634,19 +620,56 @@ export function Probes() {
           </button>
         )}
       </Header>
-      {s.probes
-        .filter((p) => p.name.toLowerCase().includes(query))
+      <Inventory nodes={probeRows(s)} category="外部探针" />
+      {probeRows(s)
+        .filter((p) => p.id === r.id)
         .map((p) => (
-          <details key={p.id} open>
-            <summary>
-              {p.name}　·　{node(p.target)?.name}
-            </summary>
-            <Line title="控制台">{node(p.target)?.state === 'ok' ? node(p.target).detail : '暂无有效结果'}</Line>
-            <Line title={p.name}>HTTP 200 · {p.ms} ms</Line>
-            {edit && <button onClick={() => set(p.id)}>撤销探针</button>}
-          </details>
+          <section key={p.id}>
+            <div className="sectionTitle">
+              <h2>{p.name}</h2>
+              <Status value={p.state} />
+            </div>
+            <p>
+              {p.offline
+                ? '该地点缺少观测数据，无法据此判断目标故障。'
+                : p.failed
+                  ? '当前地点访问失败。请对照其他地区的结果。'
+                  : '独立探针只检查绑定入口，无权读取主机清单。'}
+            </p>
+            <Line
+              title={node(p.target)?.name}
+              sub="查看入口与其他地区"
+              onClick={() => go('asset', p.target, { cat: '网站与接口' })}
+            >
+              控制台 · {node(p.target)?.state === 'ok' ? node(p.target).detail : '暂无有效结果'}
+            </Line>
+            <Line title={p.name} sub="独立网络">
+              {p.state === 'ok' ? 'HTTP 200 · ' + p.ms + ' ms' : levels[p.state]}
+            </Line>
+            {edit && (
+              <div className="actions">
+                {[
+                  ['offline', '模拟探针断线', '恢复探针'],
+                  ['failed', '模拟地区异常', '恢复地区访问'],
+                ].map(([key, label, undo]) => (
+                  <button
+                    className="outline"
+                    key={key}
+                    disabled={key === 'failed' && p.offline}
+                    onClick={() =>
+                      change('已更新模拟观测', (d) => {
+                        d.probes.find((a) => a.id === p.id)[key] = !p[key]
+                      })
+                    }
+                  >
+                    {p[key] ? undo : label}
+                  </button>
+                ))}
+                <button onClick={() => set(p.id)}>撤销探针</button>
+              </div>
+            )}
+          </section>
         ))}
-      {!s.probes.length && <Empty>尚未添加外部探针</Empty>}
       {dialog === 'add' ? (
         <Modal title="添加独立探针" close={() => set('')}>
           <p>使用独立身份，只检查指定的公网网址。配对仅在原型中模拟。</p>

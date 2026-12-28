@@ -31,7 +31,9 @@ import { Dashboard, Project } from './Projects'
 import { Resources, Asset, Devices, Probes } from './Resources'
 import { Install } from './Install'
 import { Events, Notifications, Policy, Admin, Login } from './Manage'
+import { restoreExamples, probeRows } from './model'
 import './studio.css'
+import './monitoring.css'
 
 const pages = {
   brief: ['今日简报', Newspaper, Dashboard],
@@ -41,7 +43,7 @@ const pages = {
   install: ['安装与集成', Plugs, Install],
   notices: ['通知中心', Gear, Notifications],
   policy: ['监控策略', Pulse, Policy],
-  devices: ['设备管理', HardDrives, Devices],
+  devices: ['服务器与设备', HardDrives, Devices],
   probes: ['外部探针', Globe, Probes],
   asset: ['资源详情', Database, Asset],
   members: ['成员权限', UsersThree, Admin],
@@ -51,11 +53,14 @@ const pages = {
   login: ['登录', UserCircle, Login],
 }
 const initial = new URLSearchParams(location.search)
-const key = 'pascal-studio-v1' + (initial.has('empty') ? '-new' : '')
+const key = 'pascal-studio-v1' + (initial.has('empty') ? '-new' : initial.has('review') ? '-review' : '')
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(key))
-    if (saved?.spaces?.length) return saved
+    if (saved?.spaces?.length) {
+      saved.spaces.forEach(restoreExamples)
+      return saved
+    }
   } catch {}
   return { spaces: [space('松果工作室', initial.has('empty'))], index: 0, role: '所有者' }
 }
@@ -66,13 +71,13 @@ function route() {
     view: Object.hasOwn(pages, view) || Object.hasOwn(tabs, view) ? view : 'brief',
     id: q.get('id') || q.get('project'),
     env: q.get('env') || '生产',
-    cat: Object.hasOwn(groups, q.get('cat')) ? q.get('cat') : '全部资源',
+    cat: q.get('cat') === '服务器' ? '服务器与设备' : Object.hasOwn(groups, q.get('cat')) ? q.get('cat') : '全部资源',
     mode: q.get('mode'),
     focus: q.get('focus'),
   }
 }
 const branchFor = (v) =>
-  Object.hasOwn(tabs, v) || ['projects', 'policy'].includes(v)
+  Object.hasOwn(tabs, v) || v === 'projects'
     ? 'projects'
     : ['assets', 'asset', 'devices', 'probes'].includes(v)
       ? 'assets'
@@ -87,6 +92,15 @@ export function Studio() {
     [message, toast] = useState('')
   const [showAll, toggleAll] = useState(false)
   const [night, theme] = useState(() => initial.has('night') || (!initial.has('light') && db.night))
+  function toggleTheme() {
+    const url = new URL(location.href)
+    if (url.searchParams.has('night') || url.searchParams.has('light')) {
+      url.searchParams.delete(night ? 'night' : 'light')
+      url.searchParams.set(night ? 'light' : 'night', '')
+      history.replaceState(history.state, '', url)
+    }
+    theme(!night)
+  }
   const s = db.spaces[db.index],
     owner = db.role === '所有者',
     edit = db.role !== '只读成员',
@@ -113,7 +127,15 @@ export function Studio() {
     toast(label)
   }
   const node = (id) => s.nodes.find((n) => n.id === id)
-  const asset = (n) => go('asset', n.id, { cat: groupFor(n) })
+  const asset = (n) => {
+    if (n.type === '外部探针') return go('probes', n.id)
+    if (v === 'map') {
+      const q = new URLSearchParams(location.hash.slice(1) || location.search)
+      q.set('focus', n.id)
+      history.replaceState(history.state, '', '#' + q)
+    }
+    go('asset', n.id, { cat: groupFor(n), ...(v === 'map' ? { mode: 'map', focus: r.id, env: r.env } : {}) })
+  }
   useEffect(() => {
     try {
       localStorage.setItem(key, JSON.stringify({ ...db, night }))
@@ -193,9 +215,9 @@ export function Studio() {
             {id === 'projects' ? (
               <>
                 {entry('全部项目', Stack, () => go('projects'), v === 'projects')}
-                {edit && link('policy')}
+
                 {shortcuts.map((a) =>
-                  entry(a.name, Cube, () => go('overview', a.id), Object.hasOwn(tabs, v) && r.id === a.id, null, a.id),
+                  entry(a.name, Cube, () => go('map', a.id), Object.hasOwn(tabs, v) && r.id === a.id, null, a.id),
                 )}
                 {s.projects.length > 6 &&
                   entry(showAll ? '收起项目' : '展开其余 ' + (s.projects.length - 5) + ' 个', List, () =>
@@ -208,17 +230,24 @@ export function Studio() {
                   entry(
                     name,
                     icons[types[0]] || Database,
-                    () => go('assets', '', { cat: name }),
-                    ['asset', 'assets'].includes(v) && r.cat === name,
+                    () =>
+                      go(name === '服务器与设备' ? 'devices' : name === '外部探针' ? 'probes' : 'assets', '', {
+                        cat: name,
+                      }),
+                    v === 'devices'
+                      ? name === '服务器与设备'
+                      : v === 'probes'
+                        ? name === '外部探针'
+                        : ['asset', 'assets'].includes(v) && r.cat === name,
                     <small>
-                      {s.nodes.filter((n) => visible(n) && (!types.length || types.includes(n.type))).length}
+                      {
+                        (name === '全部资源' || name === '外部探针' ? s.nodes.concat(probeRows(s)) : s.nodes).filter(
+                          (n) => visible(n) && (!types.length || types.includes(n.type)),
+                        ).length
+                      }
                     </small>,
                   ),
                 )}
-                <div className="resourceTools">
-                  {link('devices')}
-                  {link('probes')}
-                </div>
               </>
             )}
           </div>
@@ -229,8 +258,9 @@ export function Studio() {
   const profile = ['spaces', 'members', ...(edit ? ['audit'] : []), 'password']
   const matches = (t) => String(t).toLowerCase().includes(query.trim().toLowerCase())
   const results = [
-    ...s.projects.filter((p) => matches(p.name)).map((p) => [p.name, '项目', () => go('overview', p.id)]),
+    ...s.projects.filter((p) => matches(p.name)).map((p) => [p.name, '项目', () => go('map', p.id)]),
     ...s.nodes
+      .concat(probeRows(s))
       .filter((n) => !n.pairing && matches(n.name + n.type + (n.provider || '')))
       .map((n) => [n.name, n.type, () => asset(n)]),
     ...Object.keys(pages)
@@ -238,7 +268,7 @@ export function Studio() {
         (k) =>
           matches(pages[k][0]) &&
           !['asset', 'login'].includes(k) &&
-          (edit || !['install', 'policy', 'audit', 'notices'].includes(k)),
+          (edit || !['install', 'audit', 'notices'].includes(k)),
       )
       .map((k) => [pages[k][0], '页面', () => go(k)]),
   ].slice(0, 8)
@@ -364,7 +394,7 @@ export function Studio() {
               )}
             </>
           ) : (
-            <button className="userButton" onClick={() => theme(!night)}>
+            <button className="userButton" onClick={toggleTheme}>
               {night ? <Sun /> : <Moon />}
             </button>
           )}
@@ -383,12 +413,13 @@ export function Studio() {
                 {edit && link('install')}
               </nav>
               <div>
+                {link('policy')}
                 {edit && link('notices')}
-                {entry(night ? '切换浅色' : '切换深色', night ? Sun : Moon, () => theme(!night))}
+                {entry(night ? '切换浅色' : '切换深色', night ? Sun : Moon, toggleTheme)}
               </div>
             </aside>
             <main className="room" key={[s.id, v, r.id, r.env, r.cat, r.mode, r.focus].join('/')}>
-              {!edit && ['install', 'policy', 'notices', 'audit'].includes(v) ? (
+              {!edit && ['install', 'notices', 'audit'].includes(v) ? (
                 <p>只读成员无法进行此操作。请联系工作空间管理员。</p>
               ) : (
                 <Screen />

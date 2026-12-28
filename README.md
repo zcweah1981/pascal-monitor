@@ -36,7 +36,9 @@ npm run dev
 
 [今日简报](http://127.0.0.1:5206/?light) · [墨绿拓扑图](http://127.0.0.1:5206/?night&view=map&id=weekly) · [安装与集成](http://127.0.0.1:5206/?view=install) · [资源总表](http://127.0.0.1:5206/?view=assets) · [成员权限](http://127.0.0.1:5206/?view=members)
 
-新版蓝白与墨绿主题共用蓝色 P，左下角切换。展开“项目”按业务查看，展开“资源”按类型查看。域名和 SSL 证书分别展示注册到期、证书有效期。“更多筛选”可按来源查找跨平台资源。右上角账户菜单提供空间、权限与原型演练。[新版验收记录](design-qa.md) · [旧版原型](http://127.0.0.1:5206/?classic) · [旧版费用演示](http://127.0.0.1:5206/?classic&view=cloud)
+蓝白与墨绿主题共用蓝色 P，左下角切换。项目默认打开拓扑，选中节点后可进入专属详情。资源按类别展开，监控策略在左下角统一管理。右上角账户菜单提供空间、权限与原型演练。[新版验收记录](design-qa.md) · [旧版原型](http://127.0.0.1:5206/?classic) · [旧版费用演示](http://127.0.0.1:5206/?classic&view=cloud)
+
+已体验过旧样例时，可用独立的本地演示空间打开[业务拓扑](http://127.0.0.1:5206/?review&view=map&id=weekly&night)、[四台服务器](http://127.0.0.1:5206/?review&view=devices&light)、[共享数据库](http://127.0.0.1:5206/?review&view=asset&id=db&cat=数据库与缓存)和[工作空间策略](http://127.0.0.1:5206/?review&view=policy)。这些入口共用一份本地演示状态，不覆盖旧样例。另有[首次接入体验](http://127.0.0.1:5206/?empty&view=brief)。
 
 [首次接入](http://127.0.0.1:5206/?empty=1) 使用单独的本地示例空间。添加网站前先创建项目，或选择服务器模拟扫描并核对归属。确认后选择“模拟首次检查”查看读数。在简报中进入异常事件，确认告警并查看资源，选择“模拟复测通过”后在通知中心查看投递记录。操作仅写入当前浏览器，不要输入真实凭据。
 
@@ -81,6 +83,7 @@ Push-Location output/playwright
 try {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check open http://127.0.0.1:5206/ --browser=chrome
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/studio.browser.js --raw
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/studio-profiles.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
 } finally {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check close

@@ -25,9 +25,9 @@ const methods = {
   job: [CalendarCheck, '任务与 AI 助手', '检查任务有没有按时完成', '监控任务'],
 }
 const services = {
-  Vercel: '网站',
-  Railway: '接口',
-  Cloudflare: '域名',
+  Vercel: '托管应用',
+  Railway: '托管应用',
+  Cloudflare: '托管应用',
   Supabase: '数据库',
   PostgreSQL: '数据库',
   MySQL: '数据库',
@@ -67,7 +67,7 @@ export function Install() {
       const existing = s.nodes.find((a) => a.type === '服务器' && a.id === r.focus && (visible(a) || a.pairing))
       const machine = existing?.id || uid()
       if (!existing && s.nodes.some((n) => n.type === '服务器' && n.name === label.trim()))
-        return warn('这台服务器已经接入，请到设备管理选择重新扫描。')
+        return warn('这台服务器已经接入，请到服务器与设备选择重新扫描。')
       if (limited === '连接超时') return warn('尚未收到配对请求。请检查主机网络，或切换模拟连接情况。')
       choices = candidates(limited === '容器权限不足')
         .filter((c) => limited !== '仅主机' || c.id === 'vps')
@@ -102,13 +102,23 @@ export function Install() {
           platformApp,
           kind,
           pid,
-          kind === '数据库' ? '只读查询正常 · 16 ms' : kind === '缓存' ? '连接正常 · 3 ms' : '平台检查通过',
-          { provider, env, proof: '已选择平台项目 ' + platformApp + '，归属由你确认。' },
+          kind === '数据库' ? '只读查询正常 · 16 ms' : kind === '缓存' ? '连接正常 · 3 ms' : '部署就绪',
+          {
+            provider,
+            env,
+            ...(kind === '托管应用' ? { released: '09:42' } : {}),
+            proof: '已选择平台项目 ' + platformApp + '，归属由你确认。',
+          },
         ),
       ]
     } else
       choices = [
-        resource(uid(), name.trim(), '任务', pid, '已收到任务回执和收件确认', { source, frequency: cycle, env }),
+        resource(uid(), name.trim(), '任务', pid, '已收到任务回执和收件确认', {
+          source,
+          frequency: cycle,
+          env,
+          run: { start: '09:42', duration: 18, result: '任务已完成', receipt: '接收端已确认' },
+        }),
       ]
     if (!host)
       choices = choices.map((n) => {
@@ -218,6 +228,17 @@ export function Install() {
           </button>
         )}
       </Header>
+      <ol className="steps" aria-label="接入进度">
+        {['选择接入方式', ...(host ? ['核对发现'] : []), '预览范围', '首次检查', '查看结果'].map((item, i) => {
+          const current = host || !step ? step : step - 1
+          return (
+            <li aria-current={current === i ? 'step' : undefined} className={i < current ? 'done' : ''} key={item}>
+              <span>{i < current ? '✓' : i + 1}</span>
+              {item}
+            </li>
+          )
+        })}
+      </ol>
       {!step ? (
         <>
           <h2>你想监控什么？</h2>
@@ -316,7 +337,9 @@ export function Install() {
                       <p>
                         {['MySQL', 'Redis', 'PostgreSQL'].includes(provider)
                           ? '选择服务端已登记的只读连接。仅检查连接、查询与容量。'
-                          : '仅读取所选项目、部署状态和绑定域名。不会修改部署。'}
+                          : provider === 'Supabase'
+                            ? '模拟只读健康检查。管理接口、公开接口和直连查询的授权互相独立。'
+                            : '仅读取所选项目、部署状态和绑定域名。不会修改部署。'}
                       </p>
                       <label>
                         <input type="checkbox" checked={allowed} onChange={(e) => allow(e.target.checked)} />{' '}
@@ -487,7 +510,13 @@ export function Install() {
               if (step === 3) {
                 change('已模拟首检', (d) =>
                   d.nodes.forEach((n) => {
-                    if (chosen.some((x) => x.id === n.id) && n.state === 'pending') n.state = 'ok'
+                    if (chosen.some((x) => x.id === n.id) && n.state === 'pending') {
+                      n.state = 'ok'
+                      if (n.type === '服务器') Object.assign(n, { disk: 43, rx: 1.2, tx: 0.4 })
+                      if (n.type === '容器') Object.assign(n, { cpu: 7, memory: 13, restarts: 0 })
+                      if (n.type === '证书') Object.assign(n, { match: '匹配', chain: '通过' })
+                      if (n.type === '域名') n.dns = '正常'
+                    }
                   }),
                 )
                 next(4)

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Sparkle, ArrowRight, Plus, ArrowLeft } from '@phosphor-icons/react'
 import { useStudio, Header, Field, Grid, Select, Status, Line, Hint, Modal, Empty, Confirm, Tabs, logo } from './UI'
+import { applicableRules, policyFor, spacePolicy, policyOrigin } from './model'
 import { space, describe, uid, active } from '../workspace'
 
 export function Events() {
@@ -30,7 +31,9 @@ export function Events() {
               {ev.phase === '待处理' && (
                 <button
                   className="primary"
-                  onClick={() => update('已确认，恢复前仍会继续检查', (e) => (e.phase = '已确认'))}
+                  onClick={() =>
+                    update('已确认，恢复前仍会继续检查', (e) => Object.assign(e, { phase: '已确认', ackAt: '09:42' }))
+                  }
                 >
                   确认告警
                 </button>
@@ -47,11 +50,22 @@ export function Events() {
         </Hint>
         <div className="columns">
           <section>
-            <h2>发生了什么？</h2>
+            <h2>故障时间线</h2>
+            <div className="stepsLog">
+              <Line title={ev.at + ' · 检查异常'} sub={ev.title} />
+              {s.deliveries
+                .filter((d) => d.subject.includes(ev.title) && !d.subject.startsWith('已恢复'))
+                .map((d, i) => (
+                  <Line key={i} title={d.at + ' · ' + d.name} sub={d.status} />
+                ))}
+              {ev.ackAt && <Line title={ev.ackAt + ' · 已确认'} sub="检查继续运行" />}
+              {ev.ended && <Line title={ev.ended + ' · 已恢复'} sub="已通过复测" />}
+            </div>
+            <h3>检测证据</h3>
             <p>{ev.proof}</p>
             <h3>可能影响</h3>
             <p>{ev.scope} · 以当时记录为准</p>
-            <p>{ev.names.join('、')}</p>
+            <p>当时关联 · {ev.names.join('、') || '未记录'}。关联资源不一定发生故障。</p>
             {n.projects.map((id) => (
               <button key={id} className="link" onClick={() => go('map', id, { env: n.env, focus: n.id })}>
                 查看 {s.projects.find((p) => p.id === id)?.name} 拓扑图 <ArrowRight />
@@ -130,10 +144,10 @@ export function Events() {
       <Select label="状态" options={['全部状态', '待处理', '已确认', '已恢复']} value={status} onChange={filter} />
       <Grid
         rows={rows}
-        columns={['事件', '所属项目', '发生时间', '状态']}
-        values={(e) => [e.title, e.scope, e.at, e.phase]}
+        columns={['事件', '所属项目', '环境', '发生时间', '状态']}
+        values={(e) => [e.title, e.scope, e.env, e.at, e.phase]}
         filter={query + status}
-        cells={(e) => [e.title, e.scope, e.at, <Status value={e.ended ? 'ok' : 'late'}>{e.phase}</Status>]}
+        cells={(e) => [e.title, e.scope, e.env, e.at, <Status value={e.ended ? 'ok' : 'late'}>{e.phase}</Status>]}
         onRow={(e) => go('events', e.id)}
         empty="当前没有匹配的事件。"
       />
@@ -160,6 +174,15 @@ export function Notifications() {
           </button>
         )}
       </Header>
+      {!receipts && (
+        <div className="overviewStrip">
+          <b>{s.channels.filter((c) => c.enabled).length} 个渠道已启用</b>
+          <span>最近投递 · {s.deliveries[0]?.status || '尚无记录'}</span>
+          <button className="link" onClick={() => go('policy')}>
+            管理提醒规则
+          </button>
+        </div>
+      )}
       <Tabs
         options={{ channels: '通知渠道', receipts: '投递记录' }}
         value={receipts ? 'receipts' : 'channels'}
@@ -197,7 +220,12 @@ export function Notifications() {
                   className="outline"
                   onClick={() =>
                     change('模拟试发成功', (d) =>
-                      d.deliveries.unshift({ name: c.name, at: '09:42', subject: '测试消息', status: '接收端已确认' }),
+                      d.deliveries.unshift({
+                        name: c.name,
+                        at: '09:42',
+                        subject: '测试消息',
+                        status: c.name === 'Webhook' ? '接收端已确认' : '渠道已接受',
+                      }),
                     )
                   }
                 >
@@ -233,7 +261,12 @@ export function Notifications() {
               onClick={() => {
                 change('已添加并试发，请确认后启用', (d) => {
                   d.channels.push({ name, enabled: false })
-                  d.deliveries.unshift({ name, subject: '测试消息', at: '09:42', status: '接收端已确认' })
+                  d.deliveries.unshift({
+                    name,
+                    subject: '测试消息',
+                    at: '09:42',
+                    status: name === 'Webhook' ? '接收端已确认' : '渠道已接受',
+                  })
                 })
                 show(false)
               }}
@@ -247,103 +280,200 @@ export function Notifications() {
   )
 }
 export function Policy() {
-  const { s, r, go, change } = useStudio()
+  const { s, r, go, change, edit, node } = useStudio()
+  const resource = r.mode === 'resource' ? node(r.id) : null
   const p = s.projects.find((a) => a.id === r.id)
-  const key = p ? p.id + '/' + r.env : 'default'
-  const [config, set] = useState(s.overrides?.[key] || s.policy),
+  const key = resource ? 'resource/' + resource.id : p ? p.id + '/' + r.env : 'default'
+  const local = !!(p || resource)
+  const inherited = resource ? policyFor(s, resource, true) : spacePolicy(s)
+  const [changes, set] = useState(s.overrides?.[key] || {}),
     [target, pick] = useState('all'),
     [duration, length] = useState('30 分钟'),
     [confirm, open] = useState(false)
-  const save = () => {
-    change('监控策略已保存', (d) => {
-      if (p) d.overrides = { ...d.overrides, [key]: config }
-      else d.policy = config
-    })
-    open(false)
+  const config = { ...inherited, ...changes }
+  const rules = {
+    interval: ['检查间隔', '1 分钟', '5 分钟', '10 分钟', '30 分钟'],
+    failure: ['连续失败后告警', '1 次', '2 次', '3 次', '5 次'],
+    recovery: ['连续成功后恢复', '1 次', '2 次', '3 次'],
+    retention: ['保留历史记录', '7 天', '30 天', '90 天'],
+    cpu: ['CPU 使用率', '75%', '85%', '90%', '95%'],
+    memory: ['内存使用率', '75%', '85%', '90%', '95%'],
+    disk: ['根分区使用率', '75%', '85%', '90%', '95%'],
+    tls: ['证书到期前', '7 天', '14 天', '30 天'],
+    domain: ['域名到期前', '7 天', '14 天', '30 天', '60 天'],
+    latency: ['响应时间超过', '500 ms', '1000 ms', '2000 ms'],
   }
+  const patch = (d) => {
+    if (!local) d.policy = config
+    else {
+      d.overrides = { ...d.overrides }
+      if (Object.keys(changes).length) d.overrides[key] = changes
+      else delete d.overrides[key]
+    }
+  }
+  const draft = { ...s }
+  patch(draft)
+  const covered = s.nodes.filter(
+    (n) => active(n) && (resource ? n === resource : !p || (n.projects.includes(p.id) && n.env === r.env)),
+  )
+  const affected = covered.filter((n) => {
+    const before = policyFor(s, n),
+      after = policyFor(draft, n)
+    return applicableRules(n).some((k) => before[k] !== after[k])
+  })
+  const relevant = (keys) => keys.filter((k) => !resource || applicableRules(resource).includes(k))
+  const web = relevant(['latency', 'domain', 'tls']),
+    machine = relevant(['cpu', 'memory', 'disk'])
+  const field = (k) => (
+    <Field
+      key={k}
+      label={rules[k][0]}
+      hint={local ? (Object.hasOwn(changes, k) ? '单独设置' : '沿用 ' + inherited[k]) : null}
+    >
+      <Select
+        label={rules[k][0]}
+        disabled={!edit}
+        options={local ? [{ id: '', name: '继承 · ' + inherited[k] }, ...rules[k].slice(1)] : rules[k].slice(1)}
+        value={local ? changes[k] || '' : config[k]}
+        onChange={(v) => {
+          const next = { ...changes }
+          if (v) next[k] = v
+          else delete next[k]
+          set(next)
+        }}
+      />
+    </Field>
+  )
   return (
     <>
-      <Header title="监控策略" sub="没有单独设置的环境沿用工作空间默认值。" />
+      <Header title="监控策略" sub={s.name + ' · 默认规则适用于整个工作空间，单独设置的项目和资源优先。'}>
+        {edit && (
+          <button className="outline" onClick={() => go('notices')}>
+            通知中心
+          </button>
+        )}
+      </Header>
+      <div className="overviewStrip">
+        <Select
+          label="策略范围"
+          value={key}
+          options={[
+            { id: 'default', name: '工作空间默认' },
+            ...s.projects.flatMap((a) => a.envs.map((env) => ({ id: a.id + '/' + env, name: a.name + ' · ' + env }))),
+            ...s.nodes
+              .filter((n) => !n.pairing && !['removed', 'archived'].includes(n.state))
+              .map((a) => ({ id: 'resource/' + a.id, name: a.name + ' · ' + a.type + ' · ' + a.env })),
+          ]}
+          onChange={(v) => {
+            const [a, b] = v.split('/')
+            if (a === 'resource') go('policy', b, { mode: 'resource' })
+            else go('policy', a === 'default' ? '' : a, b ? { env: b } : {})
+          }}
+        />
+        <small>
+          {covered.length} 项启用检查 ·{' '}
+          {resource ? policyOrigin(s, resource) : Object.keys(s.overrides || {}).length + ' 个例外范围'}
+        </small>
+        {edit && local && (
+          <button className="link" onClick={() => set({})}>
+            恢复继承
+          </button>
+        )}
+      </div>
       <div className="columns">
         <section>
           <h2>检查与告警</h2>
-          <Field label="生效范围">
-            <Select
-              label="策略范围"
-              value={key}
-              options={[
-                { id: 'default', name: '工作空间默认' },
-                ...s.projects.flatMap((a) =>
-                  a.envs.map((env) => ({ id: a.id + '/' + env, name: a.name + ' · ' + env })),
-                ),
-              ]}
-              onChange={(id) => {
-                const [pid, env] = id.split('/')
-                go('policy', pid, env ? { env } : {})
-              }}
-            />
-          </Field>
-          {Object.entries({
-            interval: ['检查间隔', '1 分钟', '5 分钟', '10 分钟', '30 分钟'],
-            failure: ['连续失败后告警', '1 次', '2 次', '3 次', '5 次'],
-            recovery: ['连续成功后恢复', '1 次', '2 次', '3 次'],
-            retention: ['保留历史记录', '7 天', '30 天', '90 天'],
-          }).map(([k, [label, ...options]]) => (
-            <Field key={k} label={label}>
-              <Select label={label} options={options} value={config[k]} onChange={(v) => set({ ...config, [k]: v })} />
-            </Field>
-          ))}
-          <button
-            className="primary"
-            onClick={() =>
-              parseInt(config.retention) < parseInt((s.overrides?.[key] || s.policy).retention) ? open(true) : save()
-            }
-          >
-            保存策略
-          </button>
+          <div className="ruleGrid">
+            {['interval', 'failure', 'recovery', ...(local ? [] : ['retention'])].map(field)}
+          </div>
+          {web.length > 0 && (
+            <details>
+              <summary>网站、域名与证书</summary>
+              {web.map(field)}
+            </details>
+          )}
+          {machine.length > 0 && (
+            <details>
+              <summary>服务器与容器</summary>
+              {machine.map(field)}
+            </details>
+          )}
+          {edit && (
+            <button className="primary" onClick={() => open(true)}>
+              保存策略
+            </button>
+          )}
           {confirm && (
-            <Confirm title="缩短历史保留范围？" action="确认保存" close={() => open(false)} onYes={save}>
-              <p>正式环境会清理过期数据。原型只演示策略变化。</p>
+            <Confirm
+              title="核对生效范围"
+              action="确认保存"
+              close={() => open(false)}
+              onYes={() => change('监控策略已保存', patch)}
+            >
+              <p>
+                {affected.length} 项监控的规则发生变化，{covered.length - affected.length}{' '}
+                项保留原值。共享资源只计一次。
+              </p>
+              {affected.map((n) => (
+                <Line
+                  key={n.id}
+                  title={n.name}
+                  sub={s.projects
+                    .filter((a) => n.projects.includes(a.id))
+                    .map((a) => a.name)
+                    .join('、')}
+                />
+              ))}
+              {parseInt(config.retention) < parseInt(s.policy.retention) && (
+                <p>保留时间缩短后，正式环境会清理到期记录。</p>
+              )}
             </Confirm>
           )}
         </section>
         <section>
           <h2>维护窗口</h2>
           <p>维护期间继续检查，暂停相关通知。演示时间固定，可手动结束。</p>
-          <Field label="维护对象">
-            <Select
-              label="维护对象"
-              options={[
-                { id: 'all', name: '整个工作空间' },
-                ...s.nodes.filter(active).map((n) => ({ ...n, name: n.name + ' · ' + n.type })),
-              ]}
-              value={target}
-              onChange={pick}
-            />
-          </Field>
-          <Field label="持续时间">
-            <Select label="持续时间" options={['30 分钟', '1 小时', '2 小时']} value={duration} onChange={length} />
-          </Field>
-          <button
-            className="outline"
-            disabled={s.windows.some((w) => w.target === target)}
-            onClick={() => change('已开始维护', (d) => d.windows.push({ target, duration }))}
-          >
-            开始维护
-          </button>
+          {edit && (
+            <>
+              <Field label="维护对象">
+                <Select
+                  label="维护对象"
+                  options={[
+                    { id: 'all', name: '整个工作空间' },
+                    ...s.nodes.filter(active).map((n) => ({ ...n, name: n.name + ' · ' + n.type })),
+                  ]}
+                  value={target}
+                  onChange={pick}
+                />
+              </Field>
+              <Field label="持续时间">
+                <Select label="持续时间" options={['30 分钟', '1 小时', '2 小时']} value={duration} onChange={length} />
+              </Field>
+              <button
+                className="outline"
+                disabled={s.windows.some((w) => w.target === target)}
+                onClick={() => change('已开始维护', (d) => d.windows.push({ target, duration }))}
+              >
+                开始维护
+              </button>
+            </>
+          )}
+          {!edit && !s.windows.length && <p>当前没有维护窗口。</p>}
           {s.windows.map((w) => (
             <Line
               key={w.target}
               title={s.nodes.find((n) => n.id === w.target)?.name || '整个工作空间'}
               sub={w.duration}
             >
-              <button
-                onClick={() =>
-                  change('已结束维护', (d) => (d.windows = d.windows.filter((a) => a.target !== w.target)))
-                }
-              >
-                结束维护
-              </button>
+              {edit && (
+                <button
+                  onClick={() =>
+                    change('已结束维护', (d) => (d.windows = d.windows.filter((a) => a.target !== w.target)))
+                  }
+                >
+                  结束维护
+                </button>
+              )}
             </Line>
           ))}
           <details>
@@ -360,7 +490,8 @@ export function Admin() {
   const [name, input] = useState(''),
     [role, pick] = useState('只读成员'),
     [modal, set] = useState(''),
-    [pass, password] = useState('')
+    [pass, password] = useState(''),
+    [actor, filterActor] = useState('全部身份')
   const match = (t) => t.toLowerCase().includes(query)
   if (r.view === 'password')
     return (
@@ -382,20 +513,36 @@ export function Admin() {
         >
           模拟修改
         </button>
-        <p>至少 8 位，两次输入须一致。</p>
+        <p aria-live="polite">
+          {name.length < 8
+            ? '至少 8 位，两次输入须一致。'
+            : !pass
+              ? '请再次输入示例密码。'
+              : pass === name
+                ? '两次输入一致。'
+                : '两次输入不一致，请重新核对。'}
+        </p>
       </section>
     )
   if (r.view === 'audit')
     return (
       <>
-        <Header title="操作记录" sub="仅显示本工作空间内的演练。" />
+        <Header title="操作记录" sub={s.name + ' · 可搜索操作名称或按操作者身份查看。'} />
+        <div className="overviewStrip">
+          <Select
+            label="操作者身份"
+            value={actor}
+            options={['全部身份', ...new Set(s.logs.map((a) => a.role))]}
+            onChange={filterActor}
+          />
+        </div>
         <Grid
-          rows={s.logs.filter((a) => match(a.label + a.role))}
+          rows={s.logs.filter((a) => match(a.label + a.role) && (actor === '全部身份' || a.role === actor))}
           columns={['操作', '身份', '时间']}
           values={(a) => [a.label, a.role, a.at]}
           cells={(a) => [a.label, a.role, a.at]}
-          filter={query}
-          empty="还没有操作记录。"
+          filter={query + actor}
+          empty="未找到相符的操作记录。"
         />
       </>
     )
@@ -412,6 +559,14 @@ export function Admin() {
           </button>
         )}
       </Header>
+      <div className="overviewStrip">
+        <b>{members ? s.members.length + ' 位成员' : s.name}</b>
+        <span>
+          {members
+            ? '所有者可授权管理员，只读成员只能查看监控结果。'
+            : '当前工作空间 · ' + s.projects.length + ' 个项目'}
+        </span>
+      </div>
       {members
         ? s.members
             .filter((a) => match(a.name))
@@ -505,6 +660,7 @@ export function Login() {
   if (activate)
     return (
       <main className="narrow">
+        <img src={logo} alt="Pascal Monitor" width="48" />
         <h1>首次激活</h1>
         <p>正式安装后，所有者使用一次性激活码创建管理员。这里只演示流程。</p>
         <Field label="示例激活码">

@@ -37,6 +37,8 @@ export const icons = {
   数据库: Database,
   缓存: Database,
   系统服务: Pulse,
+  托管应用: Cloud,
+  外部探针: Globe,
 }
 
 export function Mark({ id }) {
@@ -184,39 +186,75 @@ export function Grid({ rows, columns, cells, values, empty, filter = '', onRow }
     </>
   )
 }
-export function Trend({ index = 0, alert = false, large = false, hours = 24, value = 80, unit = ' ms' }) {
+export function Trend({
+  index = 0,
+  alert = false,
+  large = false,
+  hours = 24,
+  value,
+  unit = ' ms',
+  tap,
+  cursor,
+  samples,
+}) {
   const color = alert ? '#ef990e' : '#05b67a'
-  const data = wave(value, index % 3, hours, 36)
+  if (!Number.isFinite(value)) return <small>暂无读数</small>
+  const data = samples || wave(value, index % 3, hours, 36)
+  data[35] = value
+  let plotWidth
   return (
     <Plot
+      tap={
+        tap &&
+        ((ratio) => tap(Math.max(0, Math.min(35, Math.round(((ratio * plotWidth - 52) * 35) / (plotWidth - 76))))))
+      }
       className={large ? 'historyPlot' : 'miniPlot'}
-      make={() => ({
-        grid: large ? { left: 52, right: 24, top: 25, bottom: 34 } : { top: 4, bottom: 3, left: 2, right: 3 },
-        tooltip: { trigger: 'axis', renderMode: 'richText', formatter: ([x]) => x.name + ' · ' + x.value + unit },
-        xAxis: {
-          show: large,
-          type: 'category',
-          axisLabel: { interval: 11, color: '#8291a4' },
-          data: data.map((_, i) => (i === 35 ? '现在' : Math.round((((35 - i) * hours) / 35) * 10) / 10 + ' 小时前')),
-        },
-        yAxis: {
-          type: 'value',
-          scale: true,
-          show: large,
-          axisLabel: { color: '#8291a4' },
-          splitLine: { lineStyle: { color: '#8396ab32' } },
-        },
-        series: [
-          {
-            type: 'line',
-            symbol: 'none',
-            smooth: 0.42,
-            data,
-            lineStyle: { width: 2, color },
-            areaStyle: { color, opacity: 0.08 },
+      make={(width, height) => {
+        plotWidth = width
+        return {
+          graphic:
+            cursor == null
+              ? []
+              : [
+                  {
+                    type: 'line',
+                    shape: {
+                      x1: 52 + ((width - 76) * cursor) / 35,
+                      x2: 52 + ((width - 76) * cursor) / 35,
+                      y1: 25,
+                      y2: height - 34,
+                    },
+                    style: { stroke: '#8291a4', lineDash: [3, 3] },
+                  },
+                ],
+          grid: large ? { left: 52, right: 24, top: 25, bottom: 34 } : { top: 4, bottom: 3, left: 2, right: 3 },
+          tooltip: { trigger: 'axis', renderMode: 'richText', formatter: ([x]) => x.name + ' · ' + x.value + unit },
+          xAxis: {
+            show: large,
+            type: 'category',
+            boundaryGap: false,
+            axisLabel: { interval: 11, color: '#8291a4' },
+            data: data.map((_, i) => (i === 35 ? '现在' : Math.round((((35 - i) * hours) / 35) * 10) / 10 + ' 小时前')),
           },
-        ],
-      })}
+          yAxis: {
+            type: 'value',
+            scale: true,
+            show: large,
+            axisLabel: { color: '#8291a4' },
+            splitLine: { lineStyle: { color: '#8396ab32' } },
+          },
+          series: [
+            {
+              type: 'line',
+              symbol: 'none',
+              smooth: 0.42,
+              data,
+              lineStyle: { width: 2, color },
+              areaStyle: { color, opacity: 0.08 },
+            },
+          ],
+        }
+      }}
     />
   )
 }

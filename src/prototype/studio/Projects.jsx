@@ -4,6 +4,7 @@ import {
   ArrowsClockwise,
   CaretRight,
   CheckCircle,
+  Cube,
   Triangle,
   Lightning,
   CaretDown,
@@ -28,6 +29,7 @@ import {
   Confirm,
 } from './UI'
 import { tabs, levels, groupNodes, health, active, visible, describe, project, uid, isIssue, merge } from '../workspace'
+import { layoutGraph, metric, relation, roles, reading } from './model'
 import { Inventory } from './Resources'
 import { Plot } from '../Charts'
 import { use } from 'echarts/core'
@@ -93,6 +95,9 @@ export function Dashboard() {
       (x.p.name + x.env).toLowerCase().includes(query) &&
       (state === '全部状态' || (state === '正常' ? x.status === 'ok' : x.status !== 'ok')),
   )
+  const series = (x) =>
+    x.nodes.find((a) => ['网站', '接口'].includes(a.type) && metric(a) != null) ||
+    x.nodes.find((a) => metric(a) != null)
   const enabled = s.channels.filter((c) => c.enabled).length
   return (
     <>
@@ -131,7 +136,7 @@ export function Dashboard() {
                     : projects.length + ' 个项目当前正常'
                 }
                 action={event ? '查看事件' : lead ? '查看项目' : '全部项目'}
-                click={() => (event ? go('events', event.id) : lead ? go('overview', lead.p.id) : go('projects'))}
+                click={() => (event ? go('events', event.id) : lead ? go('map', lead.p.id) : go('projects'))}
               >
                 {issue?.state === 'late' && node('web')?.state === 'ok'
                   ? lead.p.name + '的网站可以访问，但后台任务已 12 分钟没有上报。'
@@ -162,8 +167,18 @@ export function Dashboard() {
                 </>,
                 x.env,
                 daily ? (
-                  x.nodes.some((n) => n.state === 'ok' || isIssue(n)) ? (
-                    <Trend index={s.projects.indexOf(x.p)} alert={x.status !== 'ok'} />
+                  series(x) ? (
+                    <span className="briefMetric">
+                      <Trend
+                        index={s.projects.indexOf(x.p)}
+                        value={metric(series(x))}
+                        unit={reading(series(x), 'cpu') != null ? '%' : ' ms'}
+                      />
+                      <small title={series(x).name}>
+                        {series(x).type} · {metric(series(x))}
+                        {reading(series(x), 'cpu') != null ? '%' : '\u00a0ms'}
+                      </small>
+                    </span>
                   ) : (
                     <small>暂无趋势</small>
                   )
@@ -176,7 +191,7 @@ export function Dashboard() {
                 </span>,
               ]}
               onRow={(x) =>
-                go('overview', x.p.id, {
+                go('map', x.p.id, {
                   env: x.p.envs.includes(x.env) ? x.env : x.nodes.find(isIssue)?.env || x.p.envs[0],
                 })
               }
@@ -210,7 +225,7 @@ export function Dashboard() {
   )
 }
 function Topology({ p, nodes, manage, show }) {
-  const { s, r, asset, night, change } = useStudio()
+  const { s, r, go, edit, asset, night, change } = useStudio()
   const [picked, pick] = useState(r.focus)
   const [from, setFrom] = useState(nodes[0]?.id),
     [to, setTo] = useState(nodes[1]?.id)
@@ -222,22 +237,40 @@ function Topology({ p, nodes, manage, show }) {
     const el = focus.current,
       scroll = el?.parentElement.parentElement
     if (el && scroll) {
+      if (r.focus === chosen?.id) el.focus({ preventScroll: true })
       scroll.scrollLeft = el.offsetLeft - scroll.clientWidth / 2
       scroll.scrollTop = el.offsetTop - scroll.clientHeight / 2
     }
   }, [chosen?.id])
-  if (!chosen) return <Empty>这个环境还没有可显示的节点。</Empty>
-  const weekly = p.id === 'weekly' && ['domain', 'web', 'api', 'db', 'job'].every(byId)
-  const positions = { domain: [11, 38], web: [37, 38], api: [63, 38], db: [87, 61], job: [87, 81] }
-  const extra = nodes.filter((n) => !weekly || !Object.hasOwn(positions, n.id))
-  const rows = Math.ceil(extra.length / 3)
-  const height = (weekly ? 480 : 0) + rows * 136
-  const layout = nodes.map((n) => {
-    const i = extra.indexOf(n)
-    return i < 0
-      ? [positions[n.id][0], (positions[n.id][1] * 480) / height]
-      : [16 + (i % 3) * 34, (((weekly ? 480 : 0) + Math.floor(i / 3) * 136 + 68) / height) * 100]
-  })
+  if (!chosen)
+    return (
+      <Hint
+        title="还没有可显示的节点"
+        action={edit ? '添加监控' : null}
+        click={() => go('install', p.id, { env: r.env })}
+      >
+        确认资源后，可从这里查看各环节的检查结果。
+      </Hint>
+    )
+  const { layout, cols, height } = layoutGraph(nodes, edges)
+  const near = edges.filter((edge) => edge.includes(chosen.id)).flat()
+  const issue = nodes.find(isIssue)
+  const entry = nodes.find((n) => n.type === '网站') || nodes.find((n) => n.type === '接口')
+  const probes = s.probes.filter((probe) => byId(probe.target))
+  const summary =
+    [
+      entry && '公网入口' + (entry.state === 'ok' ? '可访问' : ' · ' + levels[entry.state]),
+      issue && issue.name + ' · ' + levels[issue.state],
+      !issue && nodes.filter((n) => n.state !== 'ok').length > 0 ? '部分检查未就绪' : null,
+    ]
+      .filter(Boolean)
+      .join('，') || '已监控的节点运行正常'
+  function selectNode(id) {
+    pick(id)
+    const q = new URLSearchParams(location.hash.slice(1) || location.search)
+    q.set('focus', id)
+    history.replaceState(history.state, '', '#' + q)
+  }
   const color = night ? '#59edc7' : '#1855fc'
   function connections(w, h) {
     const point = (id) => {
@@ -248,63 +281,79 @@ function Topology({ p, nodes, manage, show }) {
       graphic: edges.flatMap(([a, b]) => {
         const [x, y] = point(a),
           [u, v] = point(b),
-          dx = Math.sign(u - x),
-          dy = Math.sign(v - y)
-        const side = dx !== 0
-        const end = side ? [u - dx * w * 0.105, v] : [u, v - dy * 35]
-        const bend = y + (dy || 1) * 58,
-          lane = u - dx * w * 0.147
-        let points = [[x, y], [x, v], end]
-        if (!weekly && side && (dy || Math.abs(u - x) > w * 0.4))
-          points = [[x, y], [x, bend], [lane, bend], [lane, v], end]
-        if (!side && Math.abs(v - y) > 170)
-          points = [[x, y], [x + w * 0.145, y], [x + w * 0.145, v - dy * 55], [u, v - dy * 55], end]
+          dx = Math.sign(u - x) || 1
+        const half = Math.min(115, (w / cols) * 0.395)
+        const end = [u - dx * half, v]
+        const lane = x + (dx * w) / cols / 2
+        const points =
+          Math.abs(u - x) > (w / cols) * 1.1
+            ? [[x, y], [lane, y], [lane, y + 58], [u - (dx * w) / cols / 2, y + 58], [u - (dx * w) / cols / 2, v], end]
+            : [[x, y], [lane, y], [lane, v], end]
+        const dep = relation(byId(a), byId(b)) === '依赖'
+        const stroke = [a, b].includes(chosen.id) ? color : night ? '#77909b' : '#8699b6'
         const [ex, ey] = end
         return [
-          { type: 'polyline', shape: { points }, style: { stroke: color, lineWidth: 1.6, fill: null } },
           {
             type: 'polyline',
-            shape: {
-              points: side
-                ? [[ex - dx * 7, ey - 5], end, [ex - dx * 7, ey + 5]]
-                : [[ex - 5, ey - dy * 7], end, [ex + 5, ey - dy * 7]],
-            },
-            style: { stroke: color, lineWidth: 1.6, fill: null },
+            shape: { points },
+            style: { stroke, lineDash: dep ? null : [5, 4], lineWidth: 1.6, fill: null },
           },
+          ...(dep
+            ? [
+                {
+                  type: 'polyline',
+                  shape: { points: [[ex - dx * 6, ey - 4], end, [ex - dx * 6, ey + 4]] },
+                  style: { stroke, lineWidth: 1.6, fill: null },
+                },
+              ]
+            : []),
         ]
       }),
     }
   }
   const close = () => show(false)
-  const missing = chosen.state !== 'ok'
   return (
     <>
       <div className="sectionTitle compact">
-        <Status value={chosen.state}>
-          {chosen.state === 'late' && byId('web')?.state === 'ok'
-            ? '网站可以访问，周报任务已 12 分钟没有上报。'
-            : chosen.name + ' · ' + levels[chosen.state]}
-        </Status>
+        <Status value={health(nodes)}>{summary}</Status>
+        <small>
+          {nodes.filter((a) => a.state === 'ok').length} / {nodes.length} 项正常
+        </small>
       </div>
       <div className="topo">
         <div className="canvasScroll">
-          <div className="canvas" style={{ height: Math.max(350, height) }}>
+          <div className="canvas" style={{ height, minWidth: cols * 186, '--node-width': 79 / cols + '%' }}>
             <Plot className="wires" make={connections} />
             {nodes.map((n, i) => {
               const I = n.name === 'Vercel' ? Triangle : n.name === 'Supabase' ? Lightning : icons[n.type] || Cube
               return (
                 <button
                   className={'graphItem ' + (chosen === n ? 'selected ' : '') + n.state}
+                  aria-pressed={chosen === n}
+                  data-neighbor={near.includes(n.id)}
                   ref={chosen === n ? focus : null}
                   key={n.id}
                   title={n.name}
                   style={{ left: layout[i][0] + '%', top: layout[i][1] + '%' }}
-                  onClick={() => pick(n.id)}
+                  onClick={() => selectNode(n.id)}
                 >
                   <I />
                   <span>
-                    <b>{n.id === 'domain' ? '域名' : n.name}</b>
-                    {n.id !== 'domain' && <small>{n.state === 'ok' ? n.type : levels[n.state]}</small>}
+                    <small>{n.type}</small>
+                    <b>{n.name}</b>
+                    <small>
+                      {n.state !== 'ok'
+                        ? levels[n.state]
+                        : reading(n, 'days') != null
+                          ? '剩余 ' + reading(n, 'days') + ' 天'
+                          : reading(n, 'cpu') != null
+                            ? 'CPU ' + reading(n, 'cpu') + '%'
+                            : reading(n, 'ms') != null
+                              ? (n.detail.match(/^HTTP (\d{3})/)?.[1] ? n.detail.slice(5, 8) + ' · ' : '') +
+                                reading(n, 'ms') +
+                                ' ms'
+                              : n.detail}
+                    </small>
                   </span>
                   {n.state === 'ok' && <CheckCircle weight="fill" />}
                 </button>
@@ -312,26 +361,64 @@ function Topology({ p, nodes, manage, show }) {
             })}
           </div>
           <small className="legend">
-            <ArrowRight /> 已确认依赖 · 选择节点查看详情
+            <ArrowRight /> 实线为依赖，虚线为承载或关联
           </small>
         </div>
-        <aside className="inspector">
-          <small>{chosen.type}详情</small>
+        <aside className="inspector" aria-live="polite">
+          <small>
+            {chosen.type} · {chosen.env}环境
+          </small>
           <h2>{chosen.name}</h2>
+          <p>{roles[chosen.type]}</p>
           <Status value={chosen.state}>{chosen.state === 'late' ? '上报中断' : levels[chosen.state]}</Status>
-          <p>
-            {chosen.state === 'late' ? '最近上报　09:30' : chosen.state === 'ok' ? chosen.detail : '当前没有有效读数'}
-          </p>
+          <p>{chosen.state === 'ok' || chosen.state === 'late' ? chosen.detail : describe(chosen)[0]}</p>
+          <small>
+            {chosen.provider || chosen.source || (chosen.host || chosen.type === '服务器' ? 'Agent' : '控制台')} ·{' '}
+            {chosen.state === 'ok'
+              ? '最近检查 09:42'
+              : chosen.run?.heartbeat
+                ? '最近心跳 ' + chosen.run.heartbeat
+                : '暂无有效读数'}
+          </small>
           <hr />
-          <h3>{missing ? '可能的影响' : '关联项目'}</h3>
-          <p>
-            {missing
-              ? describe(chosen)[0]
-              : s.projects
-                  .filter((a) => chosen.projects.includes(a.id))
-                  .map((a) => a.name)
-                  .join('、')}
-          </p>
+          {edges
+            .filter((edge) => edge.includes(chosen.id))
+            .map(([a, b]) => {
+              const peer = byId(a === chosen.id ? b : a)
+              const kind = relation(chosen, peer)
+              return (
+                <Line
+                  key={a + b}
+                  title={peer.name}
+                  sub={
+                    kind === '依赖'
+                      ? a === chosen.id
+                        ? '下游依赖'
+                        : '上游使用方'
+                      : kind === '承载'
+                        ? chosen.type === '服务器'
+                          ? '承载服务'
+                          : '所在主机'
+                        : '关联' + peer.type
+                  }
+                  onClick={() => selectNode(peer.id)}
+                >
+                  <Status value={peer.state} />
+                </Line>
+              )
+            })}
+          {!near.length && <p>未确认上下游关系</p>}
+          {chosen.state === 'late' && <p>{describe(chosen)[0]}</p>}
+          {chosen.projects.length > 1 && (
+            <p>
+              共享给{' '}
+              {s.projects
+                .filter((a) => chosen.projects.includes(a.id))
+                .map((a) => a.name)
+                .join('、')}
+              ，关联不代表已发生故障。
+            </p>
+          )}
           <h3>下一步</h3>
           <p>{describe(chosen)[1]}</p>
           <button className="primary" onClick={() => asset(chosen)}>
@@ -339,6 +426,22 @@ function Topology({ p, nodes, manage, show }) {
           </button>
         </aside>
       </div>
+      {probes.map((probe) => (
+        <Line
+          key={probe.id}
+          title={'外部观测 · ' + probe.name}
+          sub={byId(probe.target).name}
+          onClick={() => go('probes', probe.id)}
+        >
+          {probe.offline
+            ? '探针失联'
+            : !active(byId(probe.target))
+              ? '已暂停'
+              : probe.failed
+                ? '该地区失败'
+                : probe.ms + ' ms'}
+        </Line>
+      ))}
       {manage && (
         <Modal title="管理依赖" close={close}>
           <p>箭头由使用方指向依赖项。变更会影响共享这两个节点的项目。</p>
@@ -371,15 +474,13 @@ function Topology({ p, nodes, manage, show }) {
 }
 
 function Performance({ nodes }) {
-  const valid = nodes.filter(
-    (n) => n.state === 'ok' && ['网站', '接口', '数据库', '服务器', '容器', '缓存'].includes(n.type),
-  )
+  const valid = nodes.filter((n) => metric(n) != null)
   const [id, pick] = useState(''),
     [hours, range] = useState('24')
   const n = valid.find((x) => x.id === id) || valid[0]
   if (!n) return <Empty>还没有可绘制的性能读数。请检查采集状态。</Empty>
   const cpu = ['服务器', '容器'].includes(n.type)
-  const v = Number(n.detail.match(/(\d+)\s*(ms|%)/)?.[1] || 10)
+  const v = metric(n)
   return (
     <>
       <div className="sectionTitle">
@@ -417,6 +518,18 @@ function Replay({ events }) {
         />
       </div>
       <p>拖动时间轴，查看当时的检查结果。资源按发生时的记录展示。</p>
+      <div className="scopeBar">
+        {['发现异常', '影响范围', ...(e.ended ? ['恢复确认'] : [])].map((stage, j) => (
+          <button
+            key={stage}
+            className={point === j ? 'outline' : 'link'}
+            aria-pressed={point === j}
+            onClick={() => slide(j)}
+          >
+            {stage}
+          </button>
+        ))}
+      </div>
       <input
         aria-label="回放时间"
         type="range"
@@ -449,7 +562,8 @@ export function Project() {
   )
   const close = () => open(''),
     other = s.projects.filter((a) => p !== a)
-  const view = (key, environment = env) => go(key, p.id, { env: environment })
+  const view = (key, environment = env) =>
+    go(key, p.id, { env: environment, ...(environment === env && r.focus ? { focus: r.focus } : {}) })
   const issue = nodes.find(isIssue)
   return (
     <>
@@ -555,7 +669,7 @@ export function Project() {
           action="确认合并"
           onYes={() => {
             change('已合并项目', (d) => merge(d, p.id, to))
-            go('overview', to)
+            go('map', to)
           }}
         >
           <Field label={'将 ' + p.name + ' 合并到'}>

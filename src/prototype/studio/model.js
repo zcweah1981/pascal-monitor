@@ -3,7 +3,7 @@ export const uid = () => crypto.randomUUID()
 export const levels = {
   ok: '正常',
   late: '任务未上报',
-  down: '访问异常',
+  down: '检查异常',
   pending: '待验证',
   paused: '已暂停',
   archived: '已归档',
@@ -13,16 +13,18 @@ export const levels = {
   offline: '已离线',
   unknown: '状态未知',
 }
-export const tabs = { overview: '概览', map: '拓扑图', list: '明细表', perf: '性能', time: '回放' }
+export const tabs = { map: '拓扑图', overview: '概览', list: '明细表', perf: '性能', time: '回放' }
 export const groups = {
   全部资源: [],
   域名: ['域名'],
   'SSL 证书': ['证书'],
   网站与接口: ['网站', '接口'],
-  服务器: ['服务器'],
+  服务器与设备: ['服务器'],
   容器与服务: ['容器', '系统服务'],
+  托管应用: ['托管应用'],
   数据库与缓存: ['数据库', '缓存'],
   '任务与 AI': ['任务'],
+  外部探针: ['外部探针'],
 }
 export const groupFor = (n) => Object.keys(groups).find((g) => groups[g].includes(n?.type)) || '全部资源'
 export const isIssue = (n) => ['late', 'down', 'denied', 'offline'].includes(n.state)
@@ -61,7 +63,7 @@ export function space(name, empty = false) {
       provider: 'Vercel',
     }),
     resource('api', 'Railway', '接口', 'weekly', 'HTTP 200 · 94 ms', { provider: 'Railway' }),
-    resource('db', 'Supabase', '数据库', 'weekly', '查询正常 · 12 ms', { provider: 'Supabase' }),
+    resource('db', 'Supabase', '数据库', ['weekly', 'thread'], '查询正常 · 12 ms', { provider: 'Supabase' }),
     resource('job', '周报任务', '任务', 'weekly', '上次收到任务消息是 09:30。', { state: 'late', source: 'n8n' }),
     resource('sign', 'SIGN', '服务器', 'pascal', 'CPU 18% · 内存 42%'),
     resource('console', '控制台', '容器', 'pascal', '已运行 12 天', { host: 'sign' }),
@@ -78,17 +80,46 @@ export function space(name, empty = false) {
     resource('cdn', 'Cloudflare DNS', '域名', 'gallery', '解析正常', { provider: 'Cloudflare' }),
     resource('images', '图片服务', '系统服务', 'gallery', '进程在线', { state: 'registered' }),
   ]
+  nodes.push(
+    resource('north', '华北节点', '服务器', 'gallery', 'CPU 12% · 内存 38%'),
+    resource('stage', '测试节点', '服务器', 'agency', 'CPU 8% · 内存 21%', { env: '测试' }),
+    resource('media', 'gallery-web', '容器', 'gallery', '已运行 7 天', { host: 'north' }),
+    resource('worker', 'report-worker', '容器', 'thread', '已运行 23 天', { host: 'east' }),
+    resource('gateway', 'agency-api', '容器', 'agency', '已运行 4 天', { host: 'east' }),
+    resource('release', 'Weekly Web', '托管应用', 'weekly', '部署就绪', {
+      provider: 'Vercel',
+      domain: 'weekly.example.com',
+      released: '08:45',
+    }),
+    resource('backend', 'Weekly API', '托管应用', 'weekly', '部署就绪', { provider: 'Railway', released: '08:38' }),
+    resource('pages', 'Gallery Pages', '托管应用', 'gallery', '部署就绪', {
+      provider: 'Cloudflare',
+      domain: 'gallery.example.com',
+      released: '昨天 19:28',
+    }),
+  )
+  for (const n of nodes) Object.assign(n, examples[n.id])
   const edges = [
+    ['web', 'release'],
+    ['api', 'backend'],
+    ['library', 'pages'],
+    ['library', 'media'],
+    ['media', 'north'],
+    ['preview', 'stage'],
+    ['threadjob', 'worker'],
+    ['worker', 'east'],
+    ['gateway', 'east'],
+    ['cache', 'east'],
+    ['agencyweb', 'gateway'],
     ['domain', 'web'],
     ['web', 'api'],
     ['api', 'db'],
     ['api', 'job'],
     ['site', 'cert'],
-    ['cert', 'console'],
+    ['site', 'console'],
     ['console', 'sign'],
-    ['agencyweb', 'east'],
     ['agencyweb', 'cache'],
-    ['threadweb', 'east'],
+    ['threadweb', 'db'],
     ['threadweb', 'cache'],
     ['threadweb', 'threadjob'],
     ['cdn', 'library'],
@@ -146,7 +177,7 @@ export function space(name, empty = false) {
           name,
           at: '09:42',
           subject: '周报任务已 12 分钟没有上报',
-          status: '接收端已确认',
+          status: name === 'Webhook' ? '接收端已确认' : '渠道已接受',
         })),
     policy: { interval: '5 分钟', failure: '3 次', recovery: '2 次', retention: '30 天' },
   }
@@ -157,10 +188,11 @@ export function describe(n) {
     case 'late':
       return ['周报可能延迟，发送结果还不能确认。', '检查任务进程和网络连接。']
     case 'unknown':
-      return ['没有近期采样，无法判断健康状态。', '请到设备管理核对连接和授权。']
+      return ['没有近期采样，无法判断健康状态。', '请到服务器与设备核对连接和授权。']
     case 'offline':
       return ['主机停止上报，公网访问结果仍独立判断。', '检查 Agent 和主机网络。']
     case 'down':
+      if (n.type === '托管应用') return ['最近部署失败，公网入口另行检测。', '核对发布记录与正在提供服务的版本。']
       return ['检测没有通过，使用此资源的服务可能受影响。', '核对最近的响应和依赖关系。']
     case 'pending':
       return ['还没有收到首次读数。', '完成首次检查后再判断。']
@@ -201,7 +233,14 @@ export function website(input, pid, env) {
 }
 export function deliver(s, subject) {
   s.deliveries.unshift(
-    ...s.channels.filter((c) => c.enabled).map((c) => ({ name: c.name, subject, status: '接收端已确认', at: '09:42' })),
+    ...s.channels
+      .filter((c) => c.enabled)
+      .map((c) => ({
+        name: c.name,
+        subject,
+        status: c.name === 'Webhook' ? '接收端已确认' : '渠道已接受',
+        at: subject.startsWith('已恢复') ? '09:43' : '09:42',
+      })),
   )
 }
 export function disconnect(s, n) {
@@ -216,7 +255,12 @@ export function check(s, n, ok = true) {
   }
   const e = s.events.find((e) => e.node === n.id && !e.ended)
   n.state = ok ? 'ok' : n.type === '服务器' ? 'offline' : 'down'
-  if (ok && n.id === 'job') n.detail = '已收到任务结果，接收端已确认。'
+  if (n.type === '任务') {
+    n.run = ok
+      ? { deadline: n.run?.deadline, start: '09:42', duration: 18, result: '任务已完成', receipt: '接收端已确认' }
+      : { start: '09:42', result: '执行失败' }
+    n.detail = ok ? '已收到任务结果和独立收件回执' : '执行失败'
+  }
   if (e && ok) {
     e.ended = '09:43'
     e.phase = '已恢复'
@@ -239,7 +283,7 @@ export function check(s, n, ok = true) {
       scopeIds: n.projects.slice(),
       env: n.env,
       muted,
-      proof: '连续检查失败，具体原因仍需核对。',
+      proof: n.type === '托管应用' ? '平台报告部署失败，公网访问结果单独判断。' : '连续检查失败，具体原因仍需核对。',
       names: s.nodes
         .filter((x) => visible(x) && x.projects.some((id) => n.projects.includes(id)) && x.env === n.env)
         .map((x) => x.name),
@@ -259,7 +303,149 @@ export function archive(s, a, remove = false) {
 export function merge(s, from, to) {
   for (const n of s.nodes) n.projects = [...new Set(n.projects.map((id) => (id === from ? to : id)))]
   for (const e of s.events) if (e.scopeIds) e.scopeIds = [...new Set(e.scopeIds.map((id) => (id === from ? to : id)))]
+  for (const env of s.projects.find((p) => p.id === from).envs) if (s.overrides) delete s.overrides[from + '/' + env]
   const target = s.projects.find((p) => p.id === to)
   target.envs = [...new Set([...target.envs, ...s.projects.find((p) => p.id === from).envs])]
   s.projects = s.projects.filter((p) => p.id !== from)
+}
+
+// Structured readings in the offline demo. Do not infer receipt from a successful process.
+const examples = {
+  sign: { cpu: 18, memory: 42, disk: 36, rx: 2.1, tx: 0.8 },
+  east: { cpu: 26, memory: 57, disk: 86, rx: 5.2, tx: 1.3 },
+  north: { cpu: 12, memory: 38, disk: 48, rx: 1.3, tx: 0.4 },
+  stage: { cpu: 8, memory: 21, disk: 32, rx: 0.3, tx: 0.1 },
+  console: { cpu: 8, memory: 27, restarts: 0 },
+  media: { cpu: 5, memory: 14, restarts: 0 },
+  gateway: { cpu: 11, memory: 28, restarts: 1 },
+  worker: { cpu: 6, memory: 19, restarts: 0 },
+  db: { connections: 14, size: '1.8 GB', auth: '通过', rest: '未授权' },
+  cache: { connections: 7, size: '128 MB', queue: 3, oldest: '18 秒' },
+  cdn: { dns: '正常' },
+  domain: { dns: '正常' },
+  cert: { chain: '通过', match: '匹配' },
+  'gallery-cert': { chain: '通过', match: '匹配' },
+  job: { run: { heartbeat: '09:30', deadline: '09:40' }, frequency: '每 10 分钟' },
+  threadjob: {
+    run: {
+      start: '09:30',
+      duration: 32,
+      deadline: '10:35',
+      result: '任务已完成',
+      model: '成功',
+      tool: '成功',
+      receipt: '接收端已确认',
+    },
+    frequency: '每小时',
+  },
+}
+export function restoreExamples(s) {
+  // Keep previous workspaces and edits when loading the original demo.
+  for (const n of s.nodes) for (const [k, v] of Object.entries(examples[n.id] || {})) n[k] ??= v
+}
+export const reading = (n, key) => {
+  if (n?.state !== 'ok' || n.pairing) return
+  if (n[key] != null) return n[key]
+  const pattern = { ms: /(\d+)\s*ms/, days: /(\d+)\s*天/, cpu: /CPU\s*(\d+)%/, memory: /内存\s*(\d+)%/ }[key]
+  const value = pattern && n.detail?.match(pattern)?.[1]
+  if (value != null) return Number(value)
+}
+export const metric = (n) => reading(n, ['服务器', '容器'].includes(n.type) ? 'cpu' : 'ms')
+export const probeRows = (s) =>
+  s.probes.map((p) => {
+    const target = s.nodes.find((n) => n.id === p.target)
+    return {
+      ...p,
+      type: '外部探针',
+      env: target?.env,
+      projects: target?.projects || [],
+      state: p.offline ? 'offline' : !target || !active(target) ? 'paused' : p.failed ? 'down' : 'ok',
+      detail: p.failed ? '该地区访问失败' : p.ms + ' ms',
+    }
+  })
+export const defaults = {
+  interval: '5 分钟',
+  failure: '3 次',
+  recovery: '2 次',
+  retention: '30 天',
+  cpu: '90%',
+  memory: '90%',
+  disk: '90%',
+  tls: '14 天',
+  domain: '30 天',
+  latency: '1000 ms',
+}
+export function applicableRules(n) {
+  const extra = {
+    服务器: ['cpu', 'memory', 'disk'],
+    容器: ['cpu', 'memory'],
+    网站: ['latency'],
+    接口: ['latency'],
+    域名: ['domain'],
+    证书: ['tls'],
+  }
+  return ['interval', 'failure', 'recovery', 'retention', ...(extra[n.type] || [])]
+}
+export const spacePolicy = (s) => ({ ...defaults, ...s.policy })
+export function policyFor(s, n, inherit = false) {
+  const base = spacePolicy(s)
+  const configs = n.projects.map((id) => ({ ...base, ...s.overrides?.[id + '/' + n.env] }))
+  const result = { ...base }
+  if (configs.length)
+    for (const key of Object.keys(defaults)) {
+      if (key === 'retention') continue
+      const values = configs.map((c) => c[key]).sort((a, b) => parseInt(a) - parseInt(b))
+      result[key] = ['recovery', 'tls', 'domain'].includes(key) ? values.at(-1) : values[0]
+    }
+  return inherit ? result : { ...result, ...s.overrides?.['resource/' + n.id] }
+}
+export const policyOrigin = (s, n) =>
+  s.overrides?.['resource/' + n.id]
+    ? '资源例外'
+    : n.projects.some((id) => s.overrides?.[id + '/' + n.env])
+      ? n.projects.length > 1
+        ? '共享项目合并'
+        : '项目环境例外'
+      : '工作空间默认'
+export const roles = {
+  域名: '将访问地址解析到公网入口。注册到期和解析失败需要分别处理。',
+  网站: '从公网检查用户能否打开页面，并验证预期内容。',
+  接口: '为上游服务提供请求响应。接口超时可能导致页面部分功能不可用。',
+  证书: '验证 HTTPS 身份与有效期。证书失效可能触发浏览器拦截。',
+  服务器: '承载应用和后台服务。Agent 失联时，外部检查仍然独立有效。',
+  容器: '运行应用实例。进程在线时仍需检查实际响应。',
+  系统服务: '由系统管理的后台进程。服务状态与接口检查分别判断。',
+  数据库: '为关联服务存取数据。连接、只读查询和平台接口分别验证。',
+  缓存: '提供快速读写。可连接不能证明后台队列正在被消费。',
+  任务: '按计划执行后台工作。心跳只说明进程有回应，结果与收件需要独立回执。',
+  托管应用: '提供云端部署。最近一次发布失败时，上一版本仍可能对外服务。',
+}
+export const relation = (a, b) =>
+  [a, b].some((n) => n.type === '服务器')
+    ? '承载'
+    : [a, b].some((n) => ['证书', '域名', '托管应用'].includes(n.type))
+      ? '关联'
+      : '依赖'
+export function layoutGraph(nodes, edges) {
+  const depth = new Map(),
+    pending = new Set(nodes.map((n) => n.id))
+  while (pending.size) {
+    const ready = [...pending].filter((id) => !edges.some(([a, b]) => b === id && pending.has(a)))
+    // A cycle has no first node. Keep all its edges and break the layout tie only.
+    if (!ready.length) ready.push(pending.values().next().value)
+    for (const id of ready) {
+      depth.set(id, Math.max(0, ...edges.filter(([, b]) => id === b).map(([a]) => (depth.get(a) ?? -1) + 1)))
+      pending.delete(id)
+    }
+  }
+  const cols = Math.max(1, ...depth.values()) + 1
+  const buckets = Array.from({ length: cols }, () => [])
+  for (const n of nodes) buckets[depth.get(n.id)].push(n.id)
+  const height = Math.max(370, Math.max(...buckets.map((a) => a.length)) * 127 + 64)
+  const layout = nodes.map((n) => {
+    const col = depth.get(n.id),
+      items = buckets[col]
+    return [(100 * (col + 0.5)) / cols, 50 + ((items.indexOf(n.id) - (items.length - 1) / 2) * 12800) / height]
+  })
+  return { cols, layout, height }
 }

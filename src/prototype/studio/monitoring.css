@@ -1,0 +1,363 @@
+.studio .overviewStrip,
+.studio .scopeBar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin: 18px 0;
+}
+.studio .overviewStrip {
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+}
+.studio .overviewStrip .link {
+  margin-left: auto;
+}
+.studio .overviewStrip span,
+.studio .scrub {
+  color: var(--sub);
+}
+.studio .scopeBar:empty {
+  display: none;
+}
+.studio .graphItem {
+  width: var(--node-width);
+  max-width: 230px;
+  min-height: 92px;
+  justify-content: flex-start;
+  padding: 11px;
+  gap: 9px;
+}
+.studio .graphItem :is(small, b) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.studio .graphItem b {
+  font-size: 15px;
+}
+.studio .graphItem small {
+  font-size: 13px;
+}
+.studio .graphItem small:first-child {
+  color: var(--sub);
+}
+.studio .graphItem.selected,
+.studio .graphItem:focus-visible {
+  outline: 4px solid var(--tint);
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.studio .graphItem.selected:not(.ok) {
+  border-color: var(--warn);
+  outline-color: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+.studio .graphItem[data-neighbor='true']:not(.selected) {
+  border-color: var(--accent);
+}
+.studio .canvasScroll {
+  align-self: start;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+}
+.studio .topo {
+  gap: 22px;
+  grid-template-columns: minmax(0, 1fr) minmax(275px, 28%);
+}
+.studio .topo .inspector {
+  padding: 0 0 8px 20px;
+}
+.studio .inspector p {
+  font-size: 14px;
+  margin: 6px 0 14px;
+}
+.studio .inspector h2 {
+  margin: 6px 0;
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.studio .inspector h3 {
+  margin-top: 14px;
+}
+.studio .inspector .line {
+  padding: 9px 0;
+  font-size: 14px;
+}
+.studio .inspector .primary {
+  width: 100%;
+}
+.studio .inspector .signal {
+  font-size: 14px;
+}
+.studio .legend {
+  position: sticky;
+  left: 0;
+}
+.studio .evidence,
+.studio .metricPlots,
+.studio .ruleGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.studio .evidence {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 24px 0;
+  padding: 20px 0;
+  border-block: 1px solid var(--line);
+}
+.studio .evidence div + div {
+  border-left: 1px solid var(--line);
+  padding-left: 22px;
+}
+.studio .evidence b {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+  font-size: 19px;
+}
+.studio .metricPlots section {
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  margin: 0;
+}
+.studio .metricPlots .spread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.studio .metricPlots .spread b {
+  color: var(--accent);
+  font-size: 20px;
+}
+.studio .metricPlots .historyPlot {
+  height: 155px;
+}
+.studio .metricPlots section:last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+.studio .metricPlots .link {
+  font-size: 14px;
+  padding: 4px;
+}
+.studio .scrub {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font-size: 14px;
+  margin: 15px 0 24px;
+}
+.studio .scrub input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.studio .meter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.studio .meter b {
+  width: 36px;
+}
+.studio progress {
+  display: block;
+  height: 7px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 0;
+  width: clamp(48px, 5vw, 86px);
+  background: var(--edge);
+  color: var(--good);
+}
+.studio progress::-webkit-progress-bar {
+  background: var(--edge);
+}
+.studio progress::-webkit-progress-value {
+  background: currentColor;
+  border-radius: 8px;
+}
+.studio .meter[data-warn='true'] progress {
+  color: var(--warn);
+}
+.studio .cellLink > svg {
+  color: var(--accent);
+  flex: none;
+}
+.studio .cellLink small {
+  font-weight: 400;
+}
+.studio .sheet:has(.cellLink > svg) :is(td, th) {
+  padding: 14px 10px;
+  font-size: 14px;
+}
+.studio .sheet:has(.cellLink > svg) .miniPlot {
+  width: 145px;
+}
+.studio .stepsLog {
+  border-left: 2px solid var(--accent);
+  padding-left: 18px;
+  margin: 15px 0 24px;
+}
+.studio .briefMetric {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studio .briefMetric .miniPlot {
+  width: 46%;
+}
+.studio .briefMetric small {
+  font-size: 13px;
+}
+.studio .ruleGrid {
+  gap: 0 18px;
+}
+.studio .room .sectionTitle.compact .signal {
+  white-space: normal;
+}
+.studio .graphItem:focus-visible,
+.studio button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+@container studio (max-width: 970px) {
+  .studio .topo {
+    grid-template-columns: 1fr;
+  }
+  .studio .topo .inspector {
+    border: 0;
+    padding: 0;
+  }
+  .studio .sheet:has(.cellLink > svg) :is(td, th) {
+    padding-inline: 5px;
+  }
+}
+@container studio (max-width:700px) {
+  .studio .metricPlots,
+  .studio .ruleGrid {
+    grid-template-columns: 1fr;
+  }
+  .studio .evidence {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .studio .evidence div:nth-child(odd) {
+    padding-left: 0;
+    border: 0;
+  }
+  .studio .evidence b {
+    font-size: 16px;
+  }
+  .studio .scopeBar,
+  .studio .overviewStrip {
+    gap: 8px;
+  }
+  .studio .briefMetric small {
+    display: none;
+  }
+  .studio .briefMetric .miniPlot {
+    width: 100%;
+  }
+  .studio .sheet:has(.cellLink > svg) tr {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding-block: 12px;
+  }
+  .studio .sheet:has(.cellLink > svg) td:nth-child(n) {
+    padding: 3px 0;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .studio .sheet:has(.cellLink > svg) td:not(:first-child):before {
+    content: attr(data-label);
+    color: var(--sub);
+    font-size: 13px;
+    margin-right: 8px;
+  }
+  .studio .sheet:has(.cellLink > svg) .miniPlot {
+    display: block;
+  }
+  .studio .topo {
+    gap: 12px;
+  }
+  .studio .legend {
+    font-size: 12px;
+  }
+  .studio .topo .canvasScroll {
+    max-height: min(380px, 48vh);
+  }
+  .studio .topo .inspector .line {
+    padding: 6px 0;
+  }
+  .studio .graphItem {
+    width: var(--node-width);
+    font-size: 14px;
+  }
+}
+
+.studio .steps {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  list-style: none;
+  padding: 0 0 18px;
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 24px;
+}
+.studio .steps li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.studio .steps li:not(:last-child) {
+  flex: 1;
+}
+.studio .steps li:not(:last-child)::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+  margin-left: 8px;
+}
+.studio .steps li span {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+}
+.studio .steps li[aria-current],
+.studio .steps .done {
+  color: var(--accent);
+  font-weight: 600;
+}
+.studio .steps [aria-current] span {
+  background: var(--tint);
+  border-color: currentColor;
+}
+@media (max-width: 960px) {
+  .studio .steps {
+    gap: 8px;
+  }
+  .studio .steps li:not([aria-current]) {
+    font-size: 0;
+    gap: 0;
+  }
+  .studio .steps li span {
+    font-size: 13px;
+  }
+  .studio .steps li:not(:last-child)::after {
+    margin-left: 2px;
+  }
+}
