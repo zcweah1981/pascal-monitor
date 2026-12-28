@@ -209,7 +209,10 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 			}
 		}
 		health.Containers = nil
-		b, _ := json.Marshal(health)
+		b, err := telemetryJSON(tx, space, host, key, now, health)
+		if err != nil {
+			return nil, err
+		}
 		_, err = tx.Exec(`INSERT INTO telemetry(space,host,identity,seen,health) VALUES(?,?,?,?,?) ON CONFLICT(space,host) DO UPDATE SET seen=excluded.seen,health=excluded.health`, space, host, key, now, b)
 		if err != nil {
 			return nil, err
@@ -228,7 +231,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 			}
 			resumeAt += int64(pol.Interval)
 		}
-		return map[string]any{"ok": true, "Watch": watch, "PortPlans": plans, "Interval": pol.Interval, "ResumeAt": resumeAt, "ProcessCost": true, "History": true, "DiskSources": true}, tx.Commit()
+		return map[string]any{"ok": true, "Watch": watch, "PortPlans": plans, "Interval": pol.Interval, "ResumeAt": resumeAt, "ProcessCost": true, "History": true, "DiskSources": true, "DiskReview": true}, tx.Commit()
 	}
 	if op == "health-history" {
 		if len(history) == 0 || len(history) > 12 {

@@ -1,5 +1,26 @@
 import { projectEffects } from './topologyHealth.js'
 
+export const diskParts = {Images:'镜像层',Writable:'容器可写层',Volumes:'Docker 数据卷',Build:'非共享构建缓存',Logs:'容器 JSON 日志',SystemLogs:'系统日志',SystemCache:'系统缓存'}
+
+export function diskComparison(capacity, period) {
+  const {Current:now, Previous} = capacity.Sources || {}
+  const trail = capacity.DiskTrail || (Previous ? [Previous] : [])
+  const day = now && trail.filter(u=>Math.abs(now.At-u.At-86400)<=7200)
+    .sort((a,b)=>Math.abs(now.At-a.At-86400)-Math.abs(now.At-b.At-86400))[0]
+  const before = period==='day' && day || trail[0]
+  const points = [now,...trail.slice(0,3)]
+  const rows = Object.keys(diskParts).filter(k=>now?.[k]!=null).map(key=>{
+    const diff = before?.[key]!=null ? now[key]-before[key] : null
+    const rising = diff>0 && points.length===4 && points.slice(1).every((u,i)=>{
+      const gap = points[i].At-u.At
+      return gap>=5*3600 && gap<=7*3600 && u[key]!=null && points[i][key]>u[key]
+    })
+    return {key, size:now[key], diff, rising}
+  }).sort((a,b)=>b.size-a.size)
+  const fastest = rows.filter(r=>r.diff>=1048576).sort((a,b)=>b.diff-a.diff)[0]
+  return {now,before,day,rows,fastest}
+}
+
 export function diskEstimate(d) {
   if (d.Reason === 'short') return '小时数据不足，暂不预测'
   if (d.Reason === 'unstable') return '用量波动较大，暂不预测'

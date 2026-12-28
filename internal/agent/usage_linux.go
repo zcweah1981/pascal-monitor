@@ -19,9 +19,16 @@ func MeasureDisk(ctx context.Context, full bool) *DiskUsage {
 		u.dockerUsage(raw)
 	}
 	if full {
-		u.SystemLogs = treeBytes(ctx, "/var/log", false)
-		u.SystemCache = treeBytes(ctx, "/var/cache", false)
-		u.Logs = treeBytes(ctx, "/var/lib/docker/containers", true)
+		u.SystemLogs = treeBytes(ctx, "/var/log", nil)
+		u.SystemCache = treeBytes(ctx, "/var/cache", nil)
+		var largest int64
+		u.Logs = treeBytes(ctx, "/var/lib/docker/containers", &largest)
+		if u.Logs != nil {
+			if u.Review == nil {
+				u.Review = &DiskReview{}
+			}
+			u.Review.LargestLog = &largest
+		}
 	}
 	return u
 }
@@ -30,7 +37,8 @@ var idDir = regexp.MustCompile("^[a-f0-9]{64}$")
 var jsonLog = regexp.MustCompile("^[a-f0-9]{64}-json[.]log([.][0-9]+([.]gz)?)?$")
 
 // Bounded metadata traversal, never open files or follow symbolic links.
-func treeBytes(ctx context.Context, path string, dockerLogs bool) *int64 {
+func treeBytes(ctx context.Context, path string, largest *int64) *int64 {
+	dockerLogs := largest != nil
 	st, e := os.Lstat(path)
 	if e != nil || !st.IsDir() {
 		return nil
@@ -94,6 +102,9 @@ func treeBytes(ctx context.Context, path string, dockerLogs bool) *int64 {
 						return false
 					}
 				case syscall.S_IFREG:
+					if dockerLogs && len(name) == 64+len("-json.log") {
+						*largest = max(*largest, st.Blocks*512)
+					}
 					if !seen[st.Ino] {
 						total += st.Blocks * 512
 						seen[st.Ino] = true

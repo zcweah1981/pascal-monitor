@@ -27,11 +27,12 @@ func TestTreeBytes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), make([]byte, 8192), 0600); err != nil {
 		t.Fatal(err)
 	}
-	logs, total := treeBytes(t.Context(), root, true), treeBytes(t.Context(), root, false)
-	if logs == nil || *logs != 4096 || total == nil || *total != 12288 {
+	var largest int64
+	logs, total := treeBytes(t.Context(), root, &largest), treeBytes(t.Context(), root, nil)
+	if logs == nil || largest != 4096 || *logs != 4096 || total == nil || *total != 12288 {
 		t.Fatal("unexpected allocated blocks")
 	}
-	if treeBytes(t.Context(), filepath.Join(root, "absent"), false) != nil {
+	if treeBytes(t.Context(), filepath.Join(root, "absent"), nil) != nil {
 		t.Fatal("absent directory")
 	}
 }

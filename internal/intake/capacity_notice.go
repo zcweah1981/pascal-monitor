@@ -106,6 +106,12 @@ func (s *capacityState) observe(n *resource, now int64, cooldown int) (string, s
 		title = "容量风险加重"
 	}
 	s.Peak, s.Sent = level, now
+	if mask&(spaceLow|forecast) != 0 && c.Sources != nil {
+		r := c.Sources.Current.Review
+		if r != nil && r.IdleDay != nil && *r.IdleDay >= 1<<30 {
+			reasons = append(reasons, fmt.Sprintf("可优先核对闲置至少 24 小时的非共享构建缓存约 %.1f GiB", float64(*r.IdleDay)/(1<<30)))
+		}
+	}
 	return title, strings.Join(reasons, "，") + "。请核对主机用量来源与趋势。"
 }
 

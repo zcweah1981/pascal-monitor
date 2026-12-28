@@ -21,6 +21,7 @@ type diskOutlook struct {
 	Reason string
 }
 type hostCapacity struct {
+	DiskTrail   []agent.DiskUsage  `json:",omitempty"`
 	Sources     *agent.DiskSources `json:",omitempty"`
 	CPU, Memory *pressureWindow
 	Disk        diskOutlook
@@ -192,21 +193,13 @@ func readCapacity(tx *sql.Tx, space string, c *catalog, now int64) error {
 		}
 		n.Capacity.Disk = forecastDisk(hours, *n.Latest.Disk, p.Disk)
 		var raw []byte
-		err = tx.QueryRow(`SELECT health FROM telemetry WHERE space=? AND host=? AND seen>=?`, space, n.Host, now-90).Scan(&raw)
+		err = tx.QueryRow(`SELECT health FROM telemetry WHERE space=? AND host=? AND seen>=?`, space, n.Host, now-max(90, 2*step)).Scan(&raw)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		var latest struct {
-			Metrics agent.Metrics
-			Sources *agent.DiskSources
-		}
+		var latest telemetryFrame
 		if json.Unmarshal(raw, &latest) == nil {
-			if latest.Sources != nil && latest.Sources.Valid(now) && latest.Sources.Current.At >= since {
-				n.Capacity.Sources = latest.Sources
-				if latest.Sources.Previous != nil && latest.Sources.Previous.At < since {
-					latest.Sources.Previous = nil
-				}
-			}
+			n.Capacity.diskHistory(&latest, since, now)
 			if v := percent(latest.Metrics.Root); v != nil && math.Abs(*v-*n.Latest.Disk) < 0.5 {
 				n.Capacity.Root = latest.Metrics.Root
 			}

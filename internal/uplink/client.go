@@ -35,14 +35,14 @@ type Identity struct {
 }
 
 type Client struct {
-	DiskSupported bool
-	Sources       *agent.DiskSources
-	ResumeAt      int64
-	PortPlans     map[string][]agent.Endpoint
-	id            Identity
-	http          *http.Client
-	health        []queuedSample
-	journal       *journal
+	DiskSupported, ReviewSupported bool
+	Sources                        *agent.DiskSources
+	ResumeAt                       int64
+	PortPlans                      map[string][]agent.Endpoint
+	id                             Identity
+	http                           *http.Client
+	health                         []queuedSample
+	journal                        *journal
 }
 
 var invalid = errors.New("invalid agent configuration")
@@ -158,7 +158,16 @@ func (c *Client) sendHealth(ctx context.Context, raw json.RawMessage, reply any)
 	if c.DiskSupported && c.Sources != nil {
 		var frame map[string]json.RawMessage
 		if json.Unmarshal(raw, &frame) == nil && frame != nil {
-			frame["Sources"], _ = json.Marshal(c.Sources)
+			sources := *c.Sources
+			if !c.ReviewSupported {
+				sources.Current.Review = nil
+				if sources.Previous != nil {
+					p := *sources.Previous
+					p.Review = nil
+					sources.Previous = &p
+				}
+			}
+			frame["Sources"], _ = json.Marshal(sources)
 			if err := c.post(ctx, "health", frame, reply); err != rejected {
 				return err
 			}
@@ -189,11 +198,11 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 	delay := time.Second
 	for {
 		var reply struct {
-			ResumeAt                 int64
-			Watch                    []string
-			PortPlans                map[string][]agent.Endpoint
-			Interval                 int
-			ProcessCost, DiskSources bool
+			ResumeAt                             int64
+			Watch                                []string
+			PortPlans                            map[string][]agent.Endpoint
+			Interval                             int
+			ProcessCost, DiskSources, DiskReview bool
 		}
 		err = c.sendHealth(window, c.health[0].raw, &reply)
 		if err == retry {
@@ -216,6 +225,7 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 				c.ResumeAt = reply.ResumeAt
 				c.PortPlans = reply.PortPlans
 				c.DiskSupported = reply.DiskSources
+				c.ReviewSupported = reply.DiskReview
 			}
 			return reply.Watch, reply.Interval, reply.ProcessCost, err
 		}
