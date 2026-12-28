@@ -32,6 +32,7 @@ type entry struct {
 	Actor, Action, Target string
 }
 type overview struct {
+	Desk                    *discoveryDesk    `json:",omitempty"`
 	Merge                   *mergePreview     `json:",omitempty"`
 	Hosted                  *hostedPreview    `json:",omitempty"`
 	Impact                  *impact           `json:",omitempty"`
@@ -158,6 +159,15 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 // The same transaction checks current membership and performs the scoped action.
 func (db *Store) manage(op, session string, in input) (overview, error) {
 	var o overview
+	if op == "desk-confirm" {
+		before, err := db.manage("desk-load", session, input{Space: in.Space})
+		if err != nil {
+			return o, err
+		}
+		if err = db.recheckDesk(&before, &in); err != nil {
+			return o, err
+		}
+	}
 	tx, err := db.consoleTx(op)
 	if err != nil {
 		return o, err
@@ -193,12 +203,17 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		err = o.read(tx, now)
 		return o, err
 	}
-	if op == "hosted-list" || op == "hosted-preview" || op == "hosted-bind" || op == "hosted-revoke" || op == "hosted-renew" {
+	if op == "desk-add" || op == "desk-refresh" || op == "hosted-list" || op == "hosted-preview" || op == "hosted-bind" || op == "hosted-revoke" || op == "hosted-renew" {
 		if in.Space == "" || o.Role == "viewer" {
 			return o, invalid
 		}
 		if op == "hosted-revoke" {
 			return o, revokeHosted(tx, o, in, now)
+		}
+		if op == "desk-refresh" {
+			if err = db.deskAccess(tx, &o, &in); err != nil {
+				return o, err
+			}
 		}
 		if op == "hosted-renew" {
 			if err = db.renewalTarget(tx, &in); err != nil {
@@ -286,6 +301,12 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 	}
 	if in.Space == "" || o.Role == "viewer" {
 		return o, invalid
+	}
+	if strings.HasPrefix(op, "desk-") {
+		if err = db.deskAction(tx, &o, op, in, now); err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
 	}
 	if op == "lifecycle-preview" || op == "lifecycle-confirm" {
 		if err = o.lifecycleAction(tx, op, in, now); err != nil {

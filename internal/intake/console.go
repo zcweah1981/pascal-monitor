@@ -115,7 +115,7 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 		}
 		var in input
 		limitBytes := int64(4096)
-		if r.PathValue("action") == "preview" {
+		if r.PathValue("action") == "preview" || r.PathValue("action") == "desk-save" || r.PathValue("action") == "desk-preview" {
 			limitBytes = 4 << 20
 		} else if r.PathValue("action") == "web-preview" {
 			limitBytes = 32 << 10

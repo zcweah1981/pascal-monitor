@@ -120,6 +120,7 @@ export function Review({
     warn('')
     const space = data.Space
     try {
+      if (action === 'collect') return await collect(binding, hosted.Digest)
       if (action === 'back') {
         if (review.plan) await request('web-cancel', { space, previewId: review.plan.id })
         preview(null)
@@ -192,27 +193,18 @@ export function Review({
                     {snap.Name} · {snap.Label}
                   </b>
                 ))}
+              {snap && (
+                <div className="taskSummary">
+                  <button className="border" disabled={busy || expired} onClick={() => run('collect')}>
+                    保存到工作台，继续接入
+                  </button>
+                  <small>
+                    只读授权将加密保存在服务端，供你手动更新发现。移除来源会删除该草稿授权。此步不会开启监控。
+                  </small>
+                </div>
+              )}
               {rows.length ? (
                 <>
-                  {snap && (
-                    <div className="row">
-                      <button
-                        className="border"
-                        disabled={busy || expired}
-                        onClick={() =>
-                          collect({
-                            key: JSON.stringify([binding.access.Provider, snap.Project, snap.ID, snap.Env]),
-                            label: label + ' · ' + snap.Name + ' · ' + snap.Label,
-                            domains: names,
-                            at: loaded,
-                          })
-                        }
-                      >
-                        暂存域名，继续连接其他来源
-                      </button>
-                      <small>不保留令牌，最多显示 100 个域名</small>
-                    </div>
-                  )}
                   <small>
                     发现 {rows.length} 个域名，已选 {selection.length} 个。勾选需要检查
                     HTTPS、解析和证书的入口。同一批归入一个项目，最多 32 个。

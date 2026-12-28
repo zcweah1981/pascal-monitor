@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { Cloud, Globe, HardDrives, TreeStructure } from '@phosphor-icons/react'
 import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
@@ -6,7 +6,10 @@ import { infrastructureName } from './discovery.js'
 import { additions } from './findings.js'
 import { Review } from './Review.jsx'
 
-export function Entry({ catalog, data, request, go, add, reload, schedule, stacks, children }) {
+import { Desk } from './Desk.jsx'
+import { savedSources } from './desk.js'
+
+export function Entry({ scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children }) {
   const [mode, show] = useState('')
   const [busy, lock] = useState(false)
   const [input, edit] = useState('')
@@ -15,11 +18,29 @@ export function Entry({ catalog, data, request, go, add, reload, schedule, stack
   const [result, finish] = useState('')
   const [error, warn] = useState('')
   const active = (data.Devices || []).filter((d) => d.State !== 'revoked')
-  const [sources, setSources] = useState([])
-  const pending = sources.filter((s) => Date.now() - s.at < 600000)
+  const [desk, update] = useState(null)
+  const [failure, fail] = useState(false)
+  useEffect(() => {
+    let live = true
+    request('desk-load', { space: data.Space })
+      .then((r) => {
+        if (live) update(r.Desk)
+      })
+      .catch(() => {
+        if (live) fail(true)
+      })
+    return () => {
+      live = false
+    }
+  }, [data.Space, request])
+  const sources = savedSources(desk)
+  const pending = sources.filter((s) => !s.stale)
   const fresh = additions(catalog, pending)
-  function collect(source) {
-    setSources([...pending.filter((s) => s.key !== source.key), source])
+  async function collect(binding, digest) {
+    if (!desk) throw Error('请先刷新工作台。')
+    const r = await request('desk-add', { ...binding, digest, space: data.Space, version: desk.Version })
+    if (r.Hosted.Issue) throw Error('来源验证失败，请核对授权后重试。')
+    update(r.Desk)
     open('')
   }
   const created = catalog.projects.find((p) => p.title === result)
@@ -146,20 +167,6 @@ export function Entry({ catalog, data, request, go, add, reload, schedule, stack
               </button>
             </section>
           </div>
-          {!!pending.length && (
-            <div className="taskSummary">
-              <b>本次发现 · {pending.length} 个来源</b>
-              <small>
-                只暂存域名线索，离开页面或 10 分钟后失效。接入其他来源可交叉核对。持续同步需要单独确认授权。
-              </small>
-              {pending.map((s) => (
-                <div className="between" key={s.key}>
-                  {s.label} · {s.domains.length} 个域名
-                  <button onClick={() => setSources(pending.filter((item) => item.key !== s.key))}>移除线索</button>
-                </div>
-              ))}
-            </div>
-          )}
           {!!fresh.length && (
             <div className="between taskSummary">
               <b>
@@ -173,7 +180,19 @@ export function Entry({ catalog, data, request, go, add, reload, schedule, stack
           )}
         </>
       )}
-      <div hidden={!!mode}>{children}</div>
+      <div hidden={!!mode}>
+        {desk ? (
+          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan }} />
+        ) : (
+          <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
+        )}
+        {active.length > 0 && (
+          <details>
+            <summary>按主机单独核对</summary>
+            {children}
+          </details>
+        )}
+      </div>
       {mode === 'web' &&
         (url ? (
           review({

@@ -24,6 +24,7 @@ type hostedApp struct {
 	Snapshot                     hosting.Snapshot
 }
 type hostedPreview struct {
+	bound    string
 	Digest   string `json:",omitempty"`
 	Choices  []hosting.Choice
 	Snapshot *hosting.Snapshot
@@ -111,8 +112,38 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
+	v := db.fetchHosted(ctx, o.Space, op, in)
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	now := db.now().Unix()
+	var gen int64
+	if e = tx.QueryRow(`SELECT w.generation,m.role FROM spaces w JOIN members m ON m.space=w.id JOIN sessions s ON m.name=s.name WHERE w.id=? AND m.role IN ('owner','admin') AND s.id=? AND s.expires>? AND s.name=?`, o.Space, digest(session), now, o.User).Scan(&gen, &o.Role); e != nil {
+		return e
+	}
+	o.Hosted = v
+	if op == "desk-refresh" || op == "desk-add" && v.Issue == "" {
+		if e = db.deskAction(tx, o, op, in, now); e != nil {
+			return e
+		}
+		return tx.Commit()
+	}
+	if op != "hosted-bind" && op != "hosted-renew" || v.Issue != "" {
+		return nil
+	}
+	if gen != in.Generation {
+		return conflict
+	}
+	if e = db.bindHosted(tx, o, op, in, v, now); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+func (db *Store) fetchHosted(ctx context.Context, space, op string, in input) *hostedPreview {
 	p := db.hostingClient.Open(ctx, *in.Access)
-	p.DatabaseProfiles(db.dir, o.Space)
+	p.DatabaseProfiles(db.dir, space)
 	list, e := p.List()
 	v := &hostedPreview{}
 	if op == "hosted-list" {
@@ -138,23 +169,9 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 		}
 	}
 	v.Issue = hostedIssue(e)
-	tx, e := db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	now := db.now().Unix()
-	var gen int64
-	if e = tx.QueryRow(`SELECT w.generation,m.role FROM spaces w JOIN members m ON m.space=w.id JOIN sessions s ON m.name=s.name WHERE w.id=? AND m.role IN ('owner','admin') AND s.id=? AND s.expires>? AND s.name=?`, o.Space, digest(session), now, o.User).Scan(&gen, &o.Role); e != nil {
-		return e
-	}
-	o.Hosted = v
-	if op != "hosted-bind" && op != "hosted-renew" || v.Issue != "" {
-		return nil
-	}
-	if gen != in.Generation {
-		return conflict
-	}
+	return v
+}
+func (db *Store) bindHosted(tx *sql.Tx, o *overview, op string, in input, v *hostedPreview, now int64) error {
 	if op == "hosted-bind" {
 		if (in.Digest != "" || in.Name == "" || in.PreviewID != "") && in.Digest != v.Digest {
 			return conflict
@@ -207,6 +224,7 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 		return conflict
 	}
 	if op == "hosted-bind" {
+		v.bound = id
 		if e = addPlatform(tx, o.Space, in.Name, id, a.Provider, *v.Snapshot, now); e != nil {
 			return e
 		}
@@ -245,7 +263,7 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	} else if e = o.changed(tx, op, a.Provider+" "+id, now); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return nil
 }
 
 func revokeHosted(tx *sql.Tx, o overview, in input, now int64) error {

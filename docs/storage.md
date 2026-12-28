@@ -28,6 +28,7 @@ pascal-server serve -state /srv/pascal/state -postgres-file /run/secrets/pascal-
 
 ## 数据契约
 
+- v18 在 SQLite 与 PostgreSQL 新增 `discovery_desks`，按工作空间和成员隔离草稿，成员移除时级联清理。来源令牌使用服务端密钥与空间、用户和来源绑定加密。便携备份包含此表，恢复时需配套原有 `channels.key`。v17 旧库首次启动自动升级，不调整已有项目和检查。若必须退回 v17，先停止写入并备份，确认仅发生此次加表迁移后在事务中回调版本至 17，保留独立草稿表供再次升级。旧版不支持读取草稿或迁移该表，回退期间避免跨库恢复。
 - v17 新增 `project_environments` 和 `dismissed_dependencies`。SQLite 与 PostgreSQL 均从 v16 事务升级，按空间外键约束，加入便携备份。原有项目不自动配对，检查计划、历史、托管关联和 Agent 免迁移。创建环境与纠正依赖见[项目与环境](cross-source.md)。
 - 回退先停止 Pascal 写入并保留当前一致备份。仅当两张新表均为空且数据库版本为 17 时，可在事务中移除这两张表并将 SQLite user_version 或 PostgreSQL pascal_meta.version 恢复为 16，校验完整性后启动旧版本。已有新数据时保留 v17 库，优先前向修复。禁止用发布前副本直接覆盖新增监控记录。
 

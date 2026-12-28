@@ -33,6 +33,20 @@
   cursor: pointer;
   padding-block: 12px;
 }
+.entry .desk {
+  margin-block: 24px;
+  padding-block: 16px;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.desk summary {
+  cursor: pointer;
+  padding-block: 12px;
+}
+.desk details + details { border-top: 1px solid var(--line); }
+.desk .between > *, .desk .row > * { min-width: 0; max-width: 100%; }
+.desk .between { padding-block: 6px; }
+.desk .reviewList input[list] { width: min(230px, 100%); }
 .reviewFlow, .reviewPaths, .reviewFlow label {
   display: grid;
   min-width: 0;

@@ -218,6 +218,11 @@ func migrate(db *sql.DB) (err error) {
 		}
 		fallthrough
 	case 17:
+		if _, err = tx.Exec(deskSchema + "PRAGMA user_version=18;"); err != nil {
+			return err
+		}
+		fallthrough
+	case 18:
 	default:
 		return invalid
 	}

@@ -580,15 +580,15 @@ func TestPostgresMigrationAndWriterExclusion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer next.Close()
-	scanCount(t, next, 17, "SELECT version FROM pascal_meta")
-	if _, e = db.Exec("UPDATE pascal_meta SET version=18"); e != nil {
+	scanCount(t, next, 18, "SELECT version FROM pascal_meta")
+	if _, e = db.Exec("UPDATE pascal_meta SET version=19"); e != nil {
 		t.Fatal(e)
 	}
 	if future, e := OpenPostgres(dir, path); e == nil {
 		future.Close()
 		t.Fatal("future schema accepted")
 	}
-	if _, e = db.Exec("UPDATE pascal_meta SET version=17"); e != nil {
+	if _, e = db.Exec("UPDATE pascal_meta SET version=18"); e != nil {
 		t.Fatal(e)
 	}
 	a, e := db.beginWrite(true)

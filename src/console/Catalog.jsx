@@ -310,13 +310,16 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
   useEffect(() => {
     let active = true
     async function load() {
-      const items = [], failed = []
+      const items = [], failed = [], scans = []
       const devices = JSON.parse(sources)
       while (active && devices.length) {
         await Promise.all(devices.splice(0, 4).map(async ([host, revision, state]) => {
           try {
             const { Scan } = await request('discovery', { space: data.Space, host, revision })
-            for (const p of businessCandidates(Scan.graph, catalog))
+            const groups = businessCandidates(Scan.graph, catalog)
+            if (state === 'online' && Date.now()/1000-Scan.received <= 900 && Date.now()-Date.parse(Scan.graph.collectedAt) <= 900000)
+              scans.push({scan:Scan,items:groups})
+            for (const p of groups)
               items.push({ ...p, scan: Scan, online: state === 'online' })
           } catch { failed.push(host) }
         }))
@@ -324,7 +327,7 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
       items.sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title) || a.host.localeCompare(b.host))
       if (active) {
         setResult({ sources, items: classifyBusinesses(items, catalog), failed })
-        report?.(items.filter(p => p.online && Date.now()/1000-p.scan.received <= 900 && Date.now()-Date.parse(p.scan.graph.collectedAt) <= 900000))
+        report?.(scans.sort((a,b)=>a.scan.graph.host.localeCompare(b.scan.graph.host)))
       }
     }
     load()
@@ -745,7 +748,7 @@ export function CatalogPage(props) {
   const [error, warn] = useState(false)
   const [tick, refresh] = useState(0)
   const [onboarding, setOnboarding] = useState(false)
-  const [stacks, report] = useState([])
+  const [scans, report] = useState([])
   useEffect(() => {
     if (scan && data.Role === 'viewer') start(null)
     if ((['projects','discovery'].includes(page) && scan) || page === 'policy' || page === 'notifications') return
@@ -771,7 +774,7 @@ export function CatalogPage(props) {
   if (page === 'notifications') return data.Role === 'viewer' ? null : <Notifications {...props} Table={Table} />
   if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>
   if (!catalog) return <p>正在读取项目…</p>
-  const entry = data.Role !== 'viewer' && <Entry {...props} stacks={stacks} catalog={catalog} schedule={schedule} reload={() => refresh(t => t + 1)}>
+  const entry = data.Role !== 'viewer' && <Entry {...props} scans={scans} stacks={scans.flatMap(s=>s.items)} catalog={catalog} schedule={schedule} reload={() => refresh(t => t + 1)}>
     <DiscoveredProjects {...props} catalog={catalog} report={report} start={start} />
   </Entry>
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))

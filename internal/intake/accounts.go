@@ -39,6 +39,8 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
+	verified    map[string]*hostedPreview
+	Draft       *deskDraft
 	Sites       []webSelection `json:"sites,omitempty"`
 	Expected    int64          `json:"expected,omitempty"`
 	Access      *hostedAccess

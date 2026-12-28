@@ -143,7 +143,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
           ))}
         </div>
         <small>
-          {cross ? (proof === 'manual:cross-host' ? '跨主机依赖' : envName(proof.slice(14))) + ' · 管理员已确认' : proof
+          {cross ? (proof === 'manual:cross-host' ? '跨主机依赖' : envName(proof.slice(14))) + (scan.trial ? ' · 预览关系' : ' · 管理员已确认') : proof
             ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + (proof === 'systemd-socket' || proof.includes('/@unix/') ? ' · systemd 套接字' : ' · 共享网络 ' + proof.split('/')[1])
             : '上游待确认'}
         </small>
@@ -186,11 +186,11 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
           {describe(node, scan)}
         </strong>
         {children}
-        <p>{evidence(node)}</p>
+        <p>{scan.trial && (node.provider || node.evidence === 'public-url') ? '本次预览包含的' + (node.provider || '公网') + '资源' : evidence(node)}</p>
         <div>归属 · {node.projects.join('、') || '待确认'}</div>
         {node.checks ? (
           <div>
-            {node.host ? `来自 ${node.host} · 第 ${node.revision} 版` : `${origin(node)} · 已确认接入`}
+            {scan.trial ? '确认后按检查计划采样' : node.host ? `来自 ${node.host} · 第 ${node.revision} 版` : `${origin(node)} · 已确认接入`}
           </div>
         ) : (
           <div>
