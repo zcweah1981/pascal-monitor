@@ -44,6 +44,7 @@ type delivery struct {
 	Channel, Body, Status string
 }
 type notificationView struct {
+	GapNotify                  bool
 	Available, Enabled, Custom []string
 	Log                        []delivery
 }
@@ -98,6 +99,9 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 	}
 	if op == "notifications" {
 		v := new(notificationView)
+		if e := tx.QueryRow("SELECT enabled FROM gap_states WHERE space=?", o.Space).Scan(&v.GapNotify); e != nil && e != sql.ErrNoRows {
+			return e
+		}
 		o.Notify = v
 		for _, k := range []string{"relay", "webhook", "email", "telegram", "feishu", "wecom"} {
 			cfg, custom, e := db.destination(tx, o.Space, k)

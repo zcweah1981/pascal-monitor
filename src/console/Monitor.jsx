@@ -287,7 +287,7 @@ const tone = (text) =>
 
 import { useTable } from '../prototype/Table.jsx'
 import { incidentScope } from './impact.js'
-import { coverageMap, gapChanges } from './topologyHealth.js'
+import { coverageMap } from './topologyHealth.js'
 import { briefing, coverageLabel } from './briefing.js'
 
 export function Filter({ label, value, options, change }) {
@@ -299,45 +299,26 @@ export function Filter({ label, value, options, change }) {
   )
 }
 
-function GapNotice({data, gaps, go}) {
-  const [notice, setNotice] = useState(null)
-  const scope = JSON.stringify([data.Space,data.User])
-  // Keep only scoped fingerprints on this browser, never host names or URLs.
-  useEffect(() => {
-    let canceled = false
-    async function sync() {
-      const hash = async value => {
-        const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))
-        return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
-      }
-      const storage = 'pm-gaps-'+await hash(scope)
-      const ids = await Promise.all(gaps.map(n=>hash(scope+'|'+n.key)))
-      if (canceled) return
-      const before = localStorage.getItem(storage)
-      const next = gapChanges(before && JSON.parse(before),ids)
-      const save = state => localStorage.setItem(storage,JSON.stringify(state))
-      save(next)
-      const pending = new Set(next.unread)
-      setNotice({
-        items: gaps.filter((n,i)=>pending.has(ids[i])),
-        read: () => {
-          try { save(gapChanges(next,ids,true)) } catch { /* Storage may be disabled. */ }
-          setNotice(null)
-        },
-      })
-    }
-    sync().catch(()=>{if(!canceled) setNotice(null)})
-    return ()=>{canceled=true}
-  },[scope,gaps])
-  if (!notice?.items.length) return null
-  const { items, read } = notice
+function GapNotice({ data, gaps, go, request, brief, reload }) {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const items = gaps.filter(n => brief?.Unread?.includes(n.key))
+  if (!items.length) return null
+  async function read() {
+    setBusy(true)
+    try {
+      await request('gap-read', {space: data.Space, revision: brief.GapRevision})
+      reload()
+    } catch { setFailed(true) } finally { setBusy(false) }
+  }
   return <div className="impactList" role="status">
     <b className="warn">新增监控盲区 · {items.length} 项</b>
-    <small>与本浏览器上次查看简报时对比。已读后仍可在盲区列表核对。</small>
+    <small>连续两次核对未取得有效读数。已读会同步到你的其他设备，盲区列表仍会保留。</small>
     {items.slice(0,3).map(n=><button key={n.key} onClick={()=>go('resources',n.key)}>
       {n.name} · {coverageLabel(n)} <ArrowRight />
     </button>)}
-    <button className="border" onClick={read}>全部标为已读</button>
+    {failed && <small role="alert">同步失败，请重试。</small>}
+    <button className="border" disabled={busy} onClick={read}>全部标为已读</button>
   </div>
 }
 
@@ -494,7 +475,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           {lead ? '查看影响路径' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
-      <GapNotice key={JSON.stringify([data.Space,data.User])} data={data} gaps={gaps} go={go}/>
+      <GapNotice key={JSON.stringify([data.Space,data.User])} brief={catalog.brief} {...{data,gaps,go,request,reload}}/>
       {coverage && monitored > 0 && !coverage.Enabled && !lead && (
         <div className="between item">
           <span>{count ? '已有检测结果。试发通知并核对收件后启用渠道。' : '正在等待有效读数。可先配置通知，或到资源详情核对检测状态。'}</span>
@@ -541,7 +522,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
                     {nodes.length} 个资源 · {nodes.filter((n) => n.checks.length).length} 项监控 · {nodes.filter((n) => coverageLabel(n) === "有检测结果").length} 项有读数
                   </small>
                 </span>
-                <ProjectTrend nodes={nodes} request={request} space={data.Space} />
+                <ProjectTrend nodes={nodes} trends={catalog.brief?.Trends} />
                 <span className={'tag ' + tone(status)}>{status}</span>
               </button>
             )
@@ -575,23 +556,9 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   )
 }
 
-function ProjectTrend({ nodes, space, request }) {
+function ProjectTrend({ nodes, trends }) {
   const n = nodes.find((n) => n.latest?.MS != null) || nodes.find((n) => n.latest?.CPU != null)
-  const [samples, set] = useState([])
-  useEffect(() => {
-    let gone = false
-    if (n)
-      request('history', { space, target: n.key, revision: 1 })
-        .then((o) => {
-          if (!gone) set(o.History || [])
-        })
-        .catch(() => {
-          if (!gone) set([])
-        })
-    return () => {
-      gone = true
-    }
-  }, [n?.key, n?.latest?.At, space])
+  const samples = trends?.[n?.key] || []
   if (!n || !samples.length) return null
   const m = n.latest.MS != null ? 'MS' : 'CPU'
   return (
@@ -651,6 +618,13 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
   return (
     <div className="scanPage">
       <p>站内事件自动记录。为当前空间配置渠道，试发成功后启用告警和恢复通知。</p>
+      {view && <div className="row">
+        <b>新增监控盲区</b>
+        <small>每分钟核对，连续两次缺少读数时合并提醒。{view.Enabled?.length ? '发送至已启用的渠道。' : '尚未启用渠道，当前仅在简报提醒。'}</small>
+        <button className="border" disabled={busy} onClick={() => act('gap-notify', view.GapNotify ? 'off' : 'on')}>
+          {view.GapNotify ? '关闭盲区通知' : '开启盲区通知'}
+        </button>
+      </div>}
       {message && <p role="status">{message}</p>}
       {channel && (
         <Destination

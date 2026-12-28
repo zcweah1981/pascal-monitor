@@ -23,7 +23,7 @@ func TestPlatformMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	scanCount(t, db, 18, "PRAGMA user_version")
+	scanCount(t, db, 19, "PRAGMA user_version")
 	scanCount(t, db, 1, "SELECT count(*) FROM project_resources WHERE resource='@web/platform/bound'")
 	scanCount(t, db, 1, "SELECT count(*) FROM checks WHERE kind='platform'")
 	scanCount(t, db, 1, "SELECT count(*) FROM topology_versions")

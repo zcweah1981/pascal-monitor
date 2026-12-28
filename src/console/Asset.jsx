@@ -390,7 +390,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
             </span>
           </>
         )}
-        {['database', 'container'].includes(n.kind) && <small>“运行中”仅表示容器进程在运行。配置 Docker 健康检查后可查看检查结果。数据库查询、缓存读写和 Worker 任务结果需单独验证。</small>}
+        {['database', 'container'].includes(n.kind) && <small>“运行中”仅表示容器进程在运行。没有 Docker 健康检查时，可另测端口是否可连，或检查健康路径是否返回 2xx。两者均不验证业务结果。</small>}
       </div>
       {n.instance && n.latest?.Instance && n.latest.Instance !== n.instance && (
         <div className="between">

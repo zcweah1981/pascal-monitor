@@ -81,16 +81,6 @@ export function coverageMap(catalog) {
   return map
 }
 
-// First visit establishes a baseline. Resolved gaps lose their acknowledgement.
-export function gapChanges(previous, current, acknowledge=false) {
-  const known = new Set(previous?.known)
-  const unread = new Set(previous?.unread)
-  return {
-    known: current,
-    unread: !previous || acknowledge ? [] : current.filter(k => !known.has(k) || unread.has(k)),
-  }
-}
-
 export function projectEffects(node, catalog, event) {
   const index = new Map(catalog.resources.map(n => [n.key,n]))
   const { impacted, projects } = incidentScope(event || {Key:node.key,Rule:'check'},catalog,index)

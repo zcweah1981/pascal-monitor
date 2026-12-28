@@ -159,6 +159,9 @@ func (o *overview) read(tx *sql.Tx, now int64) error {
 // The same transaction checks current membership and performs the scoped action.
 func (db *Store) manage(op, session string, in input) (overview, error) {
 	var o overview
+	if session == "" {
+		return o, sql.ErrNoRows
+	}
 	if op == "desk-confirm" {
 		before, err := db.manage("desk-load", session, input{Space: in.Space})
 		if err != nil {
@@ -252,6 +255,12 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		err = o.probeHistory(tx, in, now)
 		return o, err
 	}
+	if in.Space != "" && (op == "gap-read" || op == "gap-notify") {
+		if err = gapAction(tx, o, op, in, now); err != nil {
+			return o, err
+		}
+		return o, tx.Commit()
+	}
 	if op == "catalog" && in.Space != "" {
 		o.Catalog, err = readCatalog(tx, o.Space)
 		if err == nil {
@@ -274,6 +283,9 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 			}
 			if err == nil {
 				err = readJobs(tx, o.Space, o.Catalog)
+			}
+			if err == nil && in.Operation == "daily" {
+				err = readSparks(tx, o.Space, o.Catalog, now)
 			}
 			if err == nil && in.Operation == "incident" && in.Target != "" {
 				err = locateIncident(tx, o.Space, o.Catalog, in.Target)

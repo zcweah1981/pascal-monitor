@@ -2,7 +2,7 @@ import { CoverageBar, NodeImpact, CoverageAdvice, CoverageSummary, ProjectEffect
 import { projectHealth, coverageMap } from './topologyHealth.js'
 import { Environments, Deployments } from './Environments.jsx'
 import { bindingProofs, classifyBusinesses, scopeLabel } from './business.js'
-import { JobStatus } from '../Jobs'
+import { JobStatus, ContainerProbes } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { Entry } from './Entry.jsx'
 import { Lifecycle } from './Lifecycle.jsx'
@@ -712,6 +712,8 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               {selected && (
                 <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
+                  {!selected.lifecycle && selected.host && ['container','database'].includes(selected.kind) &&
+                    <ContainerProbes node={selected} {...{ catalog, data, request, reload, go }} />}
                   {!selected.lifecycle && <CoverageAdvice node={selected} info={coverageByKey.get(selected.key)} go={go} review={focusReview} />}
                   {!selected.lifecycle && (['warn','bad'].includes(selected.latest?.State) || catalog.events?.some(e => e.Key === selected.key && !e.Ended)) &&
                     <ProjectEffects node={selected} catalog={catalog} go={go} event={catalog.events?.find(e => e.Key === selected.key && !e.Ended)} />}

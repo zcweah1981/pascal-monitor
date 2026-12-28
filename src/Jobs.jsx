@@ -122,8 +122,21 @@ function ProbeSetup({ plan, demo }) {
   </details>
 }
 
-export function JobEntry({ catalog, data, request, reload, current, demo }) {
-  const [source, choose] = useState('worker')
+export function ContainerProbes({ node, catalog, data, request, reload, go }) {
+  const links = catalog.edges.filter(e => e.from === node.key && ['health_tcp','health_http'].includes(e.evidence))
+  const probes = links.map(e => catalog.resources.find(n => n.key === e.to && n.job?.Source === e.evidence)).filter(Boolean)
+  const available = ['health_tcp','health_http'].filter(k => !probes.some(n => n.job.Source === k))
+  return <>
+    {probes.map(n => <button className="row" key={n.key} onClick={() => go('resources', n.key)}>
+      <b>{sources[n.job.Source]}</b><span className={'signal-' + n.latest?.State}>{n.latest?.Text || '等待首次探测'}</span>
+    </button>)}
+    {available.length > 0 && data.Role !== 'viewer' && node.checks.some(k => ['container','database'].includes(k.kind)) &&
+      <JobEntry key={available.join()} {...{catalog, data, request, reload, node, available}} />}
+  </>
+}
+
+export function JobEntry({ catalog, data, request, reload, current, demo, node, available }) {
+  const [source, choose] = useState(available?.[0] || 'worker')
   const measure = metrics[source]
   const [plan, set] = useState(null)
   const [code, show] = useState('')
@@ -137,7 +150,7 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
       const f = new FormData(e.currentTarget)
       const minutes = Number(f.get('minutes'))
       if (minutes && minutes * 60 < Math.max(900, Number(f.get('interval')))) return warn('成功间隔至少 15 分钟，且不能短于采样期限。')
-      set({ space: data.Space, generation: catalog.generation, name: f.get('project'), title: f.get('task').trim(),
+      set({ space: data.Space, generation: catalog.generation, ...(node ? {target:node.key} : {name:f.get('project')}), title: f.get('task').trim(),
         expected: minutes * 60, operation: f.get('source'), revision: Number(f.get('interval')), cursor: Number(f.get('timeout')) })
       return
     }
@@ -151,10 +164,10 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
     } finally { lock(false) }
   }
   return <details className="hosted">
-    <summary><b>任务与 AI 助手</b> · 健康探针、定时任务、数据库与队列、Hermes Agent、OpenClaw、n8n</summary>
-    {!catalog.projects.length ? <small>请先创建项目。</small> : code ?
+    {node ? <summary><b>添加容器健康探针</b> · 端口或健康路径</summary> : <summary><b>任务与 AI 助手</b> · 健康探针、定时任务、数据库与队列、Hermes Agent、OpenClaw、n8n</summary>}
+    {!node && !catalog.projects.length ? <small>请先创建项目。</small> : code ?
       <div className="hostedBody">
-        <b>{plan.title} · 请保存任务令牌，仅显示一次</b>
+        <b>{plan.title} · {node ? '请保存探针令牌，仅显示一次' : '请保存任务令牌，仅显示一次'}</b>
         <code>{code}</code>
         <span>POST {demo ? '控制台地址' : location.origin}/api/pascal/v1/receipt</span>
         <small>请求头使用 Authorization: Bearer 任务令牌。令牌放入密钥管理器，勿写入网址。</small>
@@ -167,20 +180,20 @@ export function JobEntry({ catalog, data, request, reload, current, demo }) {
       <form onSubmit={submit}>
         <fieldset disabled={busy}>
           {!plan ? <>
-            <label>所属项目<select name="project" defaultValue={current?.id}>{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}</select></label>
-            <label>任务名称<input name="task" required maxLength={48} /></label>
-            <label>来源<select name="source" value={source} onChange={e => choose(e.target.value)}>{Object.entries(sources).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+            {node ? <small>{node.host} · {node.name} · {node.projects.join('、') || '独立资源'}。沿用当前归属。需在容器所在网络运行观察器，只填写已确认的端口和健康路径。</small> : <label>所属项目<select name="project" defaultValue={current?.id}>{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}</select></label>}
+            <label>{node ? '探针名称' : '任务名称'}<input key={node ? source : ''} name="task" defaultValue={node ? node.name.slice(0,30) + (source === 'health_http' ? ' HTTP' : ' TCP') : ''} required maxLength={48} /></label>
+            <label>来源<select name="source" value={source} onChange={e => choose(e.target.value)}>{Object.entries(sources).filter(([k]) => !available || available.includes(k)).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
             <label key={source}>{measure ? '采样超时（秒）' : '等待开始上限（秒）'}<input type="number" name="interval" required min={source.startsWith('health_') ? 30 : 10} max={2592000} defaultValue={measure ? 180 : 3900} /></label>
             {source === 'pg_worker' && <label>最长成功间隔（分钟，0 表示按需）<input name="minutes" type="number" required min={0} max={129600} defaultValue={0} /></label>}
             <label key={'limit-' + source}>{measure || '执行超时（秒）'}<input type="number" name="timeout" required min={measure ? 1 : 5} max={604800} defaultValue={measure ? ({health_http: 500, health_tcp: 500, redis: 500, postgres: 500, pg_worker: 1, pg_sync: 900}[source] ?? 100) : 300} /></label>
             {source.startsWith('health_') ? <small>目标仅在观察器主机配置。{source === 'health_http' ? 'GET 健康路径，仅 2xx 通过，不跟随跳转。' : '仅验证能否建立 TCP 连接。'}无需连接业务数据库。</small> : measure ? <small>通过独立只读采集器上报，达到阈值后按环境策略判断告警。队列仅核对已确认的待处理集合。Worker 统计最近 15 分钟，失败和积压分别判断。</small> : <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>}
             {error && <span role="alert">{error}</span>}
-            <button className="border">预览任务</button>
+            <button className="border">{node ? '预览探针' : '预览任务'}</button>
           </> : <>
-            <b>{catalog.projects.find(p => p.id === plan.name)?.title} · {plan.title} · {sources[plan.operation]}</b>
+            <b>{node ? node.host + ' · ' + node.name : catalog.projects.find(p => p.id === plan.name)?.title} · {plan.title} · {sources[plan.operation]}</b>
             {plan.operation === 'pg_worker' && <small>{plan.expected ? '最长成功间隔 ' + plan.expected / 60 + ' 分钟' : '按需任务 · 空闲不告警'}</small>}
             {measure ? <span>确认后 {plan.revision} 秒未上报将告警。{measure}达到 {plan.cursor} 时按策略检查。</span> : <span>确认后 {plan.revision} 秒内应开始，执行达到 {plan.cursor} 秒未结束将告警。只接收状态，不提交对话和输出。</span>}
-            <div className="row"><button type="button" className="border" onClick={() => set(null)}>返回</button><button className="primary">确认接入任务</button></div>
+            <div className="row"><button type="button" className="border" onClick={() => set(null)}>返回</button><button className="primary">{node ? '确认接入探针' : '确认接入任务'}</button></div>
           </>}
         </fieldset>
       </form>}

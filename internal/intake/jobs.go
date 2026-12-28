@@ -57,18 +57,53 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	if !validProject(in.Title) || in.Revision < 10 || in.Revision > 2592000 || in.Cursor < 1 || in.Cursor > 604800 || !business.Source(in.Operation) && in.Cursor < 5 {
 		return badBody
 	}
-	var title string
-	if err := tx.QueryRow("SELECT title FROM projects WHERE space=? AND id=?", o.Space, in.Name).Scan(&title); err == sql.ErrNoRows {
-		return invalid
-	} else if err != nil {
-		return err
+	if in.Target != "" {
+		if in.Name != "" || (in.Operation != "health_http" && in.Operation != "health_tcp") || in.Revision < 30 {
+			return badBody
+		}
+		var raw []byte
+		err := tx.QueryRow(`SELECT r.node FROM active_resources r JOIN checks c ON c.space=r.space AND c.resource=r.key
+ WHERE r.space=? AND r.key=? AND r.host<>'' AND c.kind IN ('container','database')`, o.Space, in.Target).Scan(&raw)
+		if err == sql.ErrNoRows {
+			return invalid
+		}
+		if err != nil {
+			return err
+		}
+		var node discovery.Candidate
+		if json.Unmarshal(raw, &node) != nil || node.Kind != "container" && node.Kind != "database" {
+			return invalid
+		}
+		var used int
+		err = tx.QueryRow(`SELECT count(*) FROM dependencies d JOIN active_resources r ON r.space=d.space AND r.key=d.target
+ WHERE d.space=? AND d.source=? AND d.evidence=?`, o.Space, in.Target, in.Operation).Scan(&used)
+		if err != nil {
+			return err
+		}
+		if used > 0 {
+			return conflict
+		}
+	} else {
+		var title string
+		if err := tx.QueryRow("SELECT title FROM projects WHERE space=? AND id=?", o.Space, in.Name).Scan(&title); err == sql.ErrNoRows {
+			return invalid
+		} else if err != nil {
+			return err
+		}
 	}
 	key := "@web/job/" + secret()[:24]
 	node, _ := json.Marshal(discovery.Candidate{Key: key, Kind: "job", Name: in.Title, Evidence: "receipt", Confidence: "confirmed", Recommended: true})
 	if _, err := tx.Exec("INSERT INTO resources VALUES(?,?,'',NULL,?)", o.Space, key, node); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("INSERT INTO project_resources VALUES(?,?,?)", o.Space, in.Name, key); err != nil {
+	if in.Target != "" {
+		if _, err := tx.Exec("INSERT INTO project_resources SELECT space,project,? FROM project_resources WHERE space=? AND resource=?", key, o.Space, in.Target); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO dependencies VALUES(?,?,?,?)", o.Space, in.Target, key, in.Operation); err != nil {
+			return err
+		}
+	} else if _, err := tx.Exec("INSERT INTO project_resources VALUES(?,?,?)", o.Space, in.Name, key); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,'job',?,?)", o.Space, key, in.Revision, now); err != nil {

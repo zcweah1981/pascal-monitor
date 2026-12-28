@@ -3,10 +3,12 @@ package intake
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -74,6 +76,7 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 				compressed = buf.Bytes()
 			}
 		}
+		tag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(content))
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -93,8 +96,17 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 				w.WriteHeader(503)
 				return
 			}
-			if compressed != nil {
+			if file != "index.html" {
+				// Only the public bundles may be reused, and only after revalidation.
+				w.Header().Set("Cache-Control", "private, no-cache")
+				w.Header().Set("ETag", tag)
 				w.Header().Set("Vary", "Accept-Encoding")
+				if r.Header.Get("If-None-Match") == tag {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
+			if compressed != nil {
 				if acceptsGzip(r.Header) {
 					w.Header().Set("Content-Encoding", "gzip")
 					body = compressed
@@ -157,6 +169,11 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 			token, err = db.authenticate(op, session, in)
 			if err == nil {
 				setCookie(token, int(sessionLife.Seconds()))
+				if op == "login" {
+					if o, e := db.manage("overview", token, input{}); e == nil {
+						result = o
+					}
+				}
 			}
 		case "logout":
 			_, err = db.Exec("DELETE FROM sessions WHERE id=?", digest(session))

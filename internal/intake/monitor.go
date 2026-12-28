@@ -434,7 +434,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	return db.incident(tx, space, key, "check", p.State != "ok", p.Text, now)
 }
 
-func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
+func readLatest(tx *sql.Tx, space string, c *catalog, now int64) error {
 	index := map[string]*resource{}
 	for _, n := range c.Resources {
 		index[n.Key] = n
@@ -492,6 +492,12 @@ func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
 		return err
 	}
 	if err = readObservers(tx, space, c, index, now); err != nil {
+		return err
+	}
+	return nil
+}
+func readStatus(tx *sql.Tx, space string, c *catalog, now int64) error {
+	if err := readLatest(tx, space, c, now); err != nil {
 		return err
 	}
 	// Daily ranking needs every active member before grouping by impact.

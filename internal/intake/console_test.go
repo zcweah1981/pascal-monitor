@@ -38,6 +38,16 @@ func TestConsoleAssetEncoding(t *testing.T) {
 			if w.Code != 200 || w.Header().Get("Vary") != "Accept-Encoding" || (w.Header().Get("Content-Encoding") == "gzip") != compressed {
 				t.Fatalf("%s %q: %d %v", file, accept, w.Code, w.Header())
 			}
+			tag := w.Header().Get("ETag")
+			if tag == "" || w.Header().Get("Cache-Control") != "private, no-cache" {
+				t.Fatal("missing validator")
+			}
+			req.Header.Set("If-None-Match", tag)
+			cached := httptest.NewRecorder()
+			h.ServeHTTP(cached, req)
+			if cached.Code != 304 || cached.Body.Len() != 0 {
+				t.Fatal("bundle downloaded twice")
+			}
 			body := w.Body.Bytes()
 			if compressed {
 				if len(body) >= len(raw) {

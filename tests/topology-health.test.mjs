@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectHealth, nodeImpact, inventoryHint, coverageMap, gapChanges, projectEffects } from '../src/console/topologyHealth.js'
+import { projectHealth, nodeImpact, inventoryHint, coverageMap, projectEffects } from '../src/console/topologyHealth.js'
 import { deskRows, signature, runLabel } from '../src/console/desk.js'
 
 test('仅登记节点只匹配同项目同类型的唯一公网检查，包括其他主机发现的入口', () => {
@@ -135,15 +135,21 @@ test('项目影响仅统计匹配路径的公网证据，离线与入口异常�
   assert.equal(projectEffects(db,catalog)[0].status,'关联入口异常')
 })
 
-test('盲区提醒只比较资源身份，已读后不重复，恢复再中断重新提醒', () => {
-  const first = gapChanges(null,['a'])
-  assert.deepEqual(first.unread,[])
-  const changed = gapChanges(first,['b'])
-  assert.deepEqual(changed.unread,['b'])
-  assert.deepEqual(gapChanges(changed,['b']).unread,['b'])
-  const read = gapChanges(changed,['b'],true)
-  assert.deepEqual(gapChanges(read,['b']).unread,[])
-  assert.deepEqual(gapChanges(gapChanges(read,[]),['b']).unread,['b'])
+test('端口与健康路径独立判断，探针异常不改写公网入口健康度', () => {
+  const site = resource('entry','site','P'), app = resource('app','container','P')
+  const tcp = resource('tcp','job','P'), http = resource('http','job','P')
+  site.latest = tcp.latest = {At:3,State:'ok'}
+  http.latest = {At:3,State:'bad'}
+  const catalog = {resources:[site,app,tcp,http],edges:[
+    {from:'entry',to:'app',evidence:'route:direct'},
+    {from:'app',to:'tcp',evidence:'health_tcp'},
+    {from:'app',to:'http',evidence:'health_http'}
+  ]}
+  assert.equal(projectEffects(http,catalog)[0].status,'关联入口正常')
+  assert.equal(coverageMap(catalog).get('http').group,'有检测结果')
+  http.latest = null
+  assert.equal(coverageMap(catalog).get('http').group,'监控盲区')
+  assert.equal(coverageMap(catalog).get('tcp').group,'有检测结果')
 })
 
 test('共享代理可对照全部入口，每个无健康检查的容器仅关联匹配其转发证据的入口', () => {

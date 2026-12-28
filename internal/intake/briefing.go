@@ -1,8 +1,14 @@
 package intake
 
-import "database/sql"
+import (
+	"database/sql"
+	"encoding/json"
+)
 
 type dailyBrief struct {
+	GapRevision                                        int64
+	Unread                                             []string                `json:",omitempty"`
+	Trends                                             map[string][]sparkPoint `json:",omitempty"`
 	Opened, Recovered, Ongoing, Expiry, Active, Groups int
 	Recurring                                          []recurrence     `json:",omitempty"`
 	Notifications                                      *channelCoverage `json:",omitempty"`
@@ -49,6 +55,9 @@ func (db *Store) readBrief(tx *sql.Tx, o *overview, now int64) error {
 		return err
 	}
 	o.Catalog.Brief = b
+	if err = readUnread(tx, o, b); err != nil {
+		return err
+	}
 	if o.Role == "viewer" {
 		return nil
 	}
@@ -75,4 +84,59 @@ func (db *Store) readBrief(tx *sql.Tx, o *overview, now int64) error {
 	b.Notifications = n
 	return tx.QueryRow(`SELECT count(*) FILTER (WHERE status='failed'),count(*) FILTER (WHERE status='uncertain')
  FROM deliveries WHERE space=? AND created>=?`, o.Space, since).Scan(&n.Failed, &n.Uncertain)
+}
+
+type sparkPoint struct {
+	At      int64
+	MS      *int     `json:",omitempty"`
+	CPU     *float64 `json:",omitempty"`
+	State   string
+	Seconds int64 `json:",omitempty"`
+}
+
+// One compact series per distinct resource, in the same snapshot as the cards.
+func readSparks(tx *sql.Tx, space string, c *catalog, now int64) error {
+	byProject := map[string]*resource{}
+	for _, n := range c.Resources {
+		if n.Latest == nil || n.Latest.MS == nil && n.Latest.CPU == nil {
+			continue
+		}
+		for _, p := range n.Projects {
+			if old := byProject[p]; old == nil || old.Latest.MS == nil && n.Latest.MS != nil {
+				byProject[p] = n
+			}
+		}
+	}
+	trends := make(map[string][]sparkPoint)
+	c.Brief.Trends = trends
+	for _, p := range c.Projects {
+		n := byProject[p.Title]
+		if n == nil {
+			continue
+		}
+		if _, ok := trends[n.Key]; ok {
+			continue
+		}
+		if len(trends) >= 64 {
+			break
+		}
+		var points []sparkPoint
+		err := scanRows(tx, `SELECT payload FROM (SELECT at,payload FROM samples WHERE space=? AND resource=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 120) recent ORDER BY at`, func(r *sql.Rows) error {
+			var raw []byte
+			if err := r.Scan(&raw); err != nil {
+				return err
+			}
+			var pt sparkPoint
+			if err := json.Unmarshal(raw, &pt); err != nil {
+				return err
+			}
+			points = append(points, pt)
+			return nil
+		}, space, n.Key, now-3600, now)
+		if err != nil {
+			return err
+		}
+		trends[n.Key] = points
+	}
+	return nil
 }

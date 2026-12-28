@@ -58,13 +58,17 @@ func webPoint(q webprobe.Target, r webprobe.Result, at int64) point {
 	return point{At: at, State: state, Text: text, Code: r.Code, MS: r.MS, Days: r.Days, TLSExpires: r.TLSExpires}
 }
 
-func (db *Store) runProbes(ctx context.Context) error {
-	now := db.now().Unix()
-	rows, e := db.Query(`SELECT c.space,c.resource,c.kind,coalesce(p.scheme,'https'),r.node,c.since,coalesce(a.status,0),coalesce(a.expected,'')
+// Keep the correlated lookup on (space, resource, at). SQLite otherwise
+// scans the workspace retention index for every check on every tick.
+const dueProbeSQL = `SELECT c.space,c.resource,c.kind,coalesce(p.scheme,'https'),r.node,c.since,coalesce(a.status,0),coalesce(a.expected,'')
  FROM checks c JOIN resources r ON r.space=c.space AND r.key=c.resource LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
  LEFT JOIN http_assertions a ON a.space=c.space AND a.resource=c.resource
- WHERE c.kind IN ('http','tls','dns') AND c.since<=? AND NOT EXISTS(SELECT 1 FROM samples s WHERE s.space=c.space AND s.resource=c.resource AND s.received>=c.since AND s.at>?-c.seconds)
- ORDER BY coalesce((SELECT max(at) FROM samples s WHERE s.space=c.space AND s.resource=c.resource),0) LIMIT 16`, now, now)
+ WHERE c.kind IN ('http','tls','dns') AND c.since<=? AND NOT EXISTS(SELECT 1 FROM samples s WHERE s.space=c.space AND s.resource=c.resource AND s.received+0>=c.since AND s.at>?-c.seconds)
+ ORDER BY coalesce((SELECT max(at) FROM samples s WHERE s.space=c.space AND s.resource=c.resource),0) LIMIT 16`
+
+func (db *Store) runProbes(ctx context.Context) error {
+	now := db.now().Unix()
+	rows, e := db.Query(dueProbeSQL, now, now)
 	if e != nil {
 		return e
 	}
@@ -151,7 +155,14 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 			}
 		}
 	}()
+	var nextGapScan time.Time
 	for _, work := range []func(){
+		func() {
+			if !db.now().Before(nextGapScan) {
+				db.scanGaps(ctx)
+				nextGapScan = db.now().Add(time.Minute)
+			}
+		},
 		func() {
 			if db.checkOffline(db.now().Unix()) == nil && db.expireJobs() == nil {
 				db.checked.Store(db.now().Unix())

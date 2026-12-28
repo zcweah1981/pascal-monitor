@@ -17,7 +17,7 @@ import (
 // Parent rows precede their references. A backup is data only. Never take
 // SQL, schema names, sequence values or connection settings from a dump.
 var portableTables = strings.Fields(`
- invitations devices scans accounts spaces members discovery_desks sessions joins audit
+ invitations devices scans accounts spaces members gap_states gap_reads discovery_desks sessions joins audit
  projects project_environments resources project_resources dependencies dismissed_dependencies checks ignored imports
  telemetry tasks protocols samples incidents subscriptions deliveries policies
  destinations registrations aggregates scoped_policies incident_actions

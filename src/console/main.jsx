@@ -769,7 +769,15 @@ function App() {
         reset()
         return
       }
-      if (action === 'login') go('daily')
+      if (action === 'login') {
+        go('daily')
+        if (o.User) {
+          if (o.Space) sessionStorage.setItem('pm-space', o.Space)
+          open(null)
+          set(o)
+          return
+        }
+      }
       open(
         o.Pairs ? { pairs: o.Pairs } : o.Code
           ? {
