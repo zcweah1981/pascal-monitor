@@ -69,43 +69,76 @@ func website(raw string) (*scanView, string, error) {
 	return s, u.Scheme, nil
 }
 
-// Use the same preview, scope policies and commit transaction as VPS imports.
+type webSelection struct {
+	Target, Name, Title string
+}
+
+// Each selection refers to an existing ID or an explicitly new business.
+// A batch uses one scheme and one generation so a stale row rejects the entire preview.
 func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
-	s, scheme, err := website(in.Target)
-	if err != nil {
-		return err
+	batch := in.Sites
+	if batch == nil {
+		title := in.Title
+		if in.Name != "" {
+			title = ""
+		} // Legacy single-target clients may send both fields.
+		batch = []webSelection{{in.Target, in.Name, title}}
+	} else if len(batch) == 0 || len(batch) > 32 || in.Target != "" || in.Name != "" || in.Title != "" {
+		return badBody
 	}
 	c, err := readCatalog(tx, o.Space)
 	if err != nil {
 		return err
 	}
-	title := ""
-	for _, p := range c.Projects {
-		if p.ID == in.Name {
-			title = p.Title
-		}
-	}
-	if title == "" {
-		return conflict
-	}
+	s := &scanView{}
+	scheme := ""
 	known := map[string]bool{}
 	var choices []choice
-	for _, n := range s.Graph.Candidates {
-		v := choice{Key: n.Key, Projects: []string{title}, Mode: "monitor"}
-		for _, r := range append(slices.Clone(c.Resources), c.Inactive...) {
-			if r.Key != n.Key {
-				continue
+	seen := map[string]bool{}
+	for _, site := range batch {
+		scan, protocol, e := website(site.Target)
+		if e != nil || scheme != "" && scheme != protocol || site.Name != "" && site.Title != "" {
+			return badBody
+		}
+		scheme = protocol
+		title := site.Title
+		for _, p := range c.Projects {
+			if site.Name != "" && p.ID == site.Name {
+				title = p.Title
 			}
-			known[n.Key] = true
-			v.Projects = append(v.Projects, r.Projects...)
-			if r.Lifecycle != nil {
-				if r.Lifecycle.Status == "removed" && o.Role != "owner" {
-					return invalid
-				}
-				v.Reactivate = true
+			if site.Name == "" && p.Title == title {
+				return conflict
 			}
 		}
-		choices = append(choices, v)
+		if title == "" {
+			return conflict
+		}
+		for _, n := range scan.Graph.Candidates {
+			// Multiple paths on one domain can be reviewed in separate batches.
+			if seen[n.Key] {
+				return badBody
+			}
+			seen[n.Key] = true
+			v := choice{Key: n.Key, Projects: []string{title}, Mode: "monitor"}
+			for _, set := range [][]*resource{c.Resources, c.Inactive} {
+				for _, r := range set {
+					if r.Key != n.Key {
+						continue
+					}
+					known[n.Key] = true
+					v.Projects = append(v.Projects, r.Projects...)
+					if r.Lifecycle != nil {
+						if r.Lifecycle.Status == "removed" && o.Role != "owner" {
+							return invalid
+						}
+						v.Reactivate = true
+					}
+				}
+			}
+			choices = append(choices, v)
+			s.Graph.Candidates = append(s.Graph.Candidates, n)
+		}
+		s.Graph.Edges = append(s.Graph.Edges, scan.Graph.Edges...)
 	}
 	o.Plan, err = prepare(s, known, choices, now)
 	if err != nil {

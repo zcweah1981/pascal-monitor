@@ -82,6 +82,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   const [catalog] = useState(initial)
   const { host } = scan.graph
   const [review] = useState(() => reviewScan(scan, catalog))
+  const [picked, pick] = useState('')
   const [groupTitle, setGroupTitle] = useState('')
   function assignGroup(title) {
     update(rows.map(r => {
@@ -149,6 +150,8 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   }
   const index = new Map(rows.map((r) => [r.key, r.node]))
   const planned = (plan?.rows || []).filter(included)
+  const graph = plan && { ...scan.graph, edges:plan.edges, candidates:planned.map(r=>({...index.get(r.key),projects:r.projects})) }
+  const model = graph && routes(graph, '')
   const titles = [...new Set(planned.flatMap((r) => r.projects))]
   const added = titles.filter((t) => !catalog.projects.some((p) => p.title === t))
   const values = (r) => [
@@ -212,6 +215,10 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
             新启用的检查等待首次采样，已有检查保留读数和告警。预览有效至 {new Date(plan.expires * 1000).toLocaleTimeString()}
             ，快照须在 15 分钟内。
           </small>
+          {!!model.nodes.length && <>
+            <h3>拓扑预览</h3>
+            <Topology scan={{...scan,graph}} model={model} query="" node={model.nodes.find(n=>n.key===picked) || model.nodes[0]} set={pick} />
+          </>}
           <Table
             key={'review' + query}
             items={plan.rows.filter((r) => (!scan.business || included(r)) && matches(details(r), query))}
@@ -293,13 +300,13 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
   )
 }
 
-function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }) {
+function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, report }) {
   const [result, setResult] = useState(null)
   const [category, setCategory] = useState('')
   const [env, setEnv] = useState('')
   const sources = JSON.stringify((data.Devices || [])
     .filter(d => d.Revision && d.State !== 'revoked' && !d.AwaitingScan)
-    .map(d => [d.Host, d.Revision, d.State]))
+    .map(d => [d.Host, d.Revision, d.State, d.Received]))
   useEffect(() => {
     let active = true
     async function load() {
@@ -315,11 +322,14 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan }
         }))
       }
       items.sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title) || a.host.localeCompare(b.host))
-      if (active) setResult({ sources, items: classifyBusinesses(items, catalog), failed })
+      if (active) {
+        setResult({ sources, items: classifyBusinesses(items, catalog), failed })
+        report?.(items.filter(p => p.online && Date.now()/1000-p.scan.received <= 900 && Date.now()-Date.parse(p.scan.graph.collectedAt) <= 900000))
+      }
     }
     load()
     return () => { active = false }
-  }, [data.Space, sources, catalog, request])
+  }, [data.Space, sources, catalog, request, report])
   if (sources === '[]') return null
   if (result?.sources !== sources) return <small>正在汇总设备发现…</small>
   const { items, failed } = result
@@ -377,7 +387,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const id = start?.id || ''
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
   const [key, select] = useState(focus?.key || '')
-  const [view, switchView] = useState(start && focus ? '拓扑图' : page === 'projects' ? '概览' : '明细表')
+  const [view, switchView] = useState(page === 'projects' ? '拓扑图' : '明细表')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
   const [coverage, setCoverage] = useState('')
@@ -463,7 +473,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     }
     return (
       <section className="scanPage">
-        {data.Role !== 'viewer' && <button className="border" onClick={() => go('discovery')}>创建项目与接入资源</button>}
+        {data.Role !== 'viewer' && <button className="border" onClick={() => go('discovery')}>发现项目与资源</button>}
         <Table
           key={query}
           items={projects.filter((p) => !p.parent && matches([...projectRow(p), ...projects.filter(t => t.parent === p.id).map(t => t.title)], query))}
@@ -734,6 +744,8 @@ export function CatalogPage(props) {
   const [scan, start] = useState(null)
   const [error, warn] = useState(false)
   const [tick, refresh] = useState(0)
+  const [onboarding, setOnboarding] = useState(false)
+  const [stacks, report] = useState([])
   useEffect(() => {
     if (scan && data.Role === 'viewer') start(null)
     if ((['projects','discovery'].includes(page) && scan) || page === 'policy' || page === 'notifications') return
@@ -743,6 +755,7 @@ export function CatalogPage(props) {
     request('catalog', { space: data.Space, ...scope })
       .then((r) => {
         if (!canceled) {
+          if (page === 'daily' && !r.Catalog.resources.length && !catalog) setOnboarding(true)
           set(r.Catalog)
           warn(false)
         }
@@ -758,12 +771,14 @@ export function CatalogPage(props) {
   if (page === 'notifications') return data.Role === 'viewer' ? null : <Notifications {...props} Table={Table} />
   if (error) return <p role="alert">读取项目失败，请刷新后重试。</p>
   if (!catalog) return <p>正在读取项目…</p>
-  const entry = data.Role !== 'viewer' && <Entry {...props} catalog={catalog} schedule={schedule} reload={() => refresh(t => t + 1)} />
+  const entry = data.Role !== 'viewer' && <Entry {...props} stacks={stacks} catalog={catalog} schedule={schedule} reload={() => refresh(t => t + 1)}>
+    <DiscoveredProjects {...props} catalog={catalog} report={report} start={start} />
+  </Entry>
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))
     return <>{entry}{(data.Devices?.some(d => d.State !== 'revoked' || d.Host === props.initial) || !entry) ? <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} /> : null}</>
-  if (page === 'daily' && entry && !catalog.resources.length) return <div className="dailyMonitor">{entry}</div>
+  if (page === 'daily' && entry && !scan && (onboarding || !catalog.resources.length)) return <div className="dailyMonitor">{entry}</div>
   if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
-  if (['daily', 'events'].includes(page))
+  if (!scan && ['daily', 'events'].includes(page))
     return <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />
   return scan ? (
     <Initialize

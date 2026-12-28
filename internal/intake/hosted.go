@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/zcweah1981/pascal-monitor/internal/hosting"
+	"slices"
 	"time"
 )
 
@@ -23,6 +24,7 @@ type hostedApp struct {
 	Snapshot                     hosting.Snapshot
 }
 type hostedPreview struct {
+	Digest   string `json:",omitempty"`
 	Choices  []hosting.Choice
 	Snapshot *hosting.Snapshot
 	Issue    string
@@ -122,6 +124,11 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 				snap, e = p.Snapshot(c)
 				if e == nil {
 					v.Snapshot = &snap
+					// Deployment state can move while reviewing. A different domain set or environment requires a fresh review.
+					domains := slices.Clone(snap.Domains)
+					slices.Sort(domains)
+					evidence, _ := json.Marshal([]any{in.Access.Provider, in.Access.Scope, snap.Choice, domains})
+					v.Digest = hex.EncodeToString(digest(string(evidence)))
 				}
 				break
 			}
@@ -138,7 +145,7 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	defer tx.Rollback()
 	now := db.now().Unix()
 	var gen int64
-	if e = tx.QueryRow(`SELECT generation FROM spaces WHERE id=? AND EXISTS(SELECT 1 FROM sessions s JOIN members m ON m.name=s.name WHERE m.space=? AND m.role IN ('owner','admin') AND s.id=? AND s.expires>? AND s.name=?)`, o.Space, o.Space, digest(session), now, o.User).Scan(&gen); e != nil {
+	if e = tx.QueryRow(`SELECT w.generation,m.role FROM spaces w JOIN members m ON m.space=w.id JOIN sessions s ON m.name=s.name WHERE w.id=? AND m.role IN ('owner','admin') AND s.id=? AND s.expires>? AND s.name=?`, o.Space, digest(session), now, o.User).Scan(&gen, &o.Role); e != nil {
 		return e
 	}
 	o.Hosted = v
@@ -147,6 +154,24 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 	}
 	if gen != in.Generation {
 		return conflict
+	}
+	if op == "hosted-bind" {
+		if (in.Digest != "" || in.Name == "" || in.PreviewID != "") && in.Digest != v.Digest {
+			return conflict
+		}
+		if in.Name == "" {
+			if !businessTitle(in.Title) || v.Snapshot.Env == "dns" {
+				return badBody
+			}
+			in.Name = secret()[:24]
+			result, err := tx.Exec("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(space,title) DO NOTHING", o.Space, in.Name, in.Title)
+			if err != nil {
+				return err
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				return conflict
+			}
+		}
 	}
 	a := in.Access
 	id := secret()[:24]
@@ -197,7 +222,27 @@ func (db *Store) connectHosted(o *overview, op, session string, in input) error 
 			return e
 		}
 	}
-	if e = o.changed(tx, op, a.Provider+" "+id, now); e != nil {
+	if op == "hosted-bind" && in.PreviewID != "" {
+		// Commit the platform and reviewed HTTPS endpoints together. Never infer a runtime call from DNS.
+		if e = o.catalogAction(tx, "web-confirm", input{PreviewID: in.PreviewID}, now); e != nil {
+			return e
+		}
+		if o.Plan.replayed || o.Plan.Scheme != "https" {
+			return conflict
+		}
+		var title string
+		if e = tx.QueryRow("SELECT title FROM projects WHERE space=? AND id=?", o.Space, in.Name).Scan(&title); e != nil {
+			return e
+		}
+		for i, n := range o.Plan.Web {
+			if !slices.Contains(v.Snapshot.Domains, n.Name) || !slices.Contains(o.Plan.Rows[i].Projects, title) {
+				return conflict
+			}
+		}
+		if e = audit(tx, now, o.User, o.Space, op, a.Provider+" "+id); e != nil {
+			return e
+		}
+	} else if e = o.changed(tx, op, a.Provider+" "+id, now); e != nil {
 		return e
 	}
 	return tx.Commit()

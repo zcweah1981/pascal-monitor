@@ -62,21 +62,16 @@ func TestPairReconnectAndRevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	done := make(chan error, 1)
-	go func() {
-		done <- c.Run(ctx, func() discovery.Snapshot {
-			return discovery.Snapshot{Host: "host", Version: 1, Docker: "unchecked", Proxy: "unchecked", CollectedAt: time.Now()}
-		}, &log)
-	}()
-	for ctx.Err() == nil {
-		s, err := db.Status("docs", "host", 0)
-		if err == nil && s.Revision == 1 && s.State == "online" {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	// The database commit can precede receipt of the HTTP response. Wait for
+	// the client acknowledgement before cancelling its request.
+	err = c.RunReady(ctx, func() discovery.Snapshot {
+		return discovery.Snapshot{Host: "host", Version: 1, Docker: "unchecked", Proxy: "unchecked", CollectedAt: time.Now()}
+	}, &log, cancel)
+	status, statusErr := db.Status("docs", "host", 0)
+	if statusErr != nil || status.Revision != 1 || status.State != "online" {
+		t.Fatal("snapshot missing after reconnect")
 	}
-	cancel()
-	if err = <-done; err != nil || beats.Load() != 2 || !strings.Contains(log.String(), "reconnected") {
+	if err != nil || beats.Load() != 2 || !strings.Contains(log.String(), "reconnected") {
 		t.Fatal("retry failed")
 	}
 	if strings.Contains(log.String(), code) || strings.Contains(log.String(), c.id.Token) {

@@ -13,7 +13,8 @@ const platforms = {
   railway: ['Railway', 'Project ID（可选）', '使用 Viewer 身份的账号或工作空间 API Token。读取服务、环境、部署和域名。请勿填写单环境 Project Token。', 'https://railway.com/account/tokens'],
   pages: ['Cloudflare Pages', 'Account ID', '创建自定义令牌，限定账号，选择 Cloudflare Pages · Read。', cf],
   workers: ['Cloudflare Workers', 'Account ID', '限定账号，选择 Workers Scripts · Read，读取当前流量部署与自定义域名。', cf],
-  dns: ['Cloudflare DNS', 'Zone ID', '限定站点，选择 Zone · Read 和 DNS · Read。只关联 A、AAAA 和 CNAME 主机名。', cf],
+  digitalocean: ['DigitalOcean DNS', '区域域名', '填写托管区域的根域名，使用仅有 domain:read 权限的令牌。读取前 200 条记录。', 'https://cloud.digitalocean.com/account/api/tokens'],
+  dns: ['Cloudflare DNS', 'Zone ID', '限定站点，选择 Zone · Read 和 DNS · Read。读取前 100 条记录，仅使用 A、AAAA 和 CNAME 主机名。', cf],
 }
 const issues = {
   denied: '授权失效或权限不足，请核对令牌范围',
@@ -121,9 +122,9 @@ function RenewAccess({ app, space, generation, request, reload }) {
   </details>
 }
 
-export function Hosted({ catalog, data, request, reload, go, attach, project, demo = false }) {
-  const [step, show] = useState(0)
-  const [provider, pick] = useState('vercel')
+export function Hosted({ catalog, data, request, reload, go, attach, project, demo = false, connect }) {
+  const [step, show] = useState(connect?.provider ? 1 : 0)
+  const [provider, pick] = useState(connect?.provider || 'vercel')
   const [table, setTable] = useState('')
   const [scope, setScope] = useState('')
   const [token, setToken] = useState('')
@@ -147,7 +148,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     try {
       const args = app ? { name: app.Project, target: app.ID } : {
         access: { Provider: provider === 'railway_project' ? 'railway' : provider, Scope: provider === 'railway_project' ? 'project:' + scope.trim() : provider === 'supabase_public' ? scope.trim().replace(/^https:\/\/([a-z]{20})\.supabase\.co\/?$/, '$1') + (table.trim() ? '/' + table.trim() : '') : scope.trim(), Token: token.trim() },
-        name: current?.id, target: selected?.ID, operation: selected?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
+        name: connect ? undefined : current?.id, target: selected?.ID, operation: selected?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
       }
       const { Hosted: result } = await request(op, { space: data.Space, ...args })
       if (result?.Issue) return warn(issues[result.Issue])
@@ -155,7 +156,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         if (!result.Choices?.length) return warn(provider === 'database' ? '当前空间暂无已授权数据库，请检查服务端配置与文件权限。' : '授权范围内没有可选应用，请检查账号或项目。')
         list(result.Choices); choose(result.Choices[0]); show(2)
       } else if (op === 'hosted-preview') {
-        remember(catalog.generation); view(result.Snapshot); show(3)
+        remember(catalog.generation); view(connect ? { hosted: result, binding: { access: args.access, target:args.target, operation:args.operation } } : result.Snapshot); show(3)
       } else {
         reset(0); confirm(''); reload()
       }
@@ -163,20 +164,21 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       warn(e.status === 409 ? '关联重复、目录已变化或达到上限，请刷新后核对。' : e.status === 400 ? '请检查令牌和标识格式。' : '操作失败，请检查连接和工作空间权限。')
     } finally { lock(false) }
   }
+  if (connect?.provider && step === 3) return connect.review({ ...preview, label:name, evidence:preview.hosted.Snapshot.Health && <Evidence snap={preview.hosted.Snapshot} resources={[]} />, back:()=>{ view(null);show(2) } })
   if (project && !apps.length) return null
   return <section className="hosted">
-    {!project && <div className="between">
+    {!project && !connect?.provider && <div className="between">
       <div><b><Cloud /> 托管应用与数据库</b><small>Vercel、Railway、Cloudflare、Supabase 与数据库</small></div>
-      {!step && editable && <button className="border" onClick={() => reset(1)}>连接平台</button>}
+      {!step && editable && <button className="border" onClick={() => connect ? connect.open() : reset(1)}>连接平台</button>}
     </div>}
     {!!step && <fieldset disabled={busy}>
       <div className="between">
-        <b>{step} / 3 · {['','只读授权','选择项目与环境','确认关联'][step]}</b>
-        <button onClick={() => reset(0)}>取消</button>
+        <b>{step} / 3 · {['','只读授权',connect?.provider === 'dns' ? '核对区域' : '选择项目与环境','确认关联'][step]}</b>
+        <button onClick={() => connect ? connect.close() : reset(0)}>取消</button>
       </div>
       {step === 1 && <>
-        <label>托管平台<select value={provider} onChange={e => {pick(e.target.value); reset(1)}}>
-          {Object.entries(platforms).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
+        <label>来源平台<select value={provider} onChange={e => {pick(e.target.value); reset(1)}}>
+          {Object.entries(platforms).filter(([k]) => !connect || ['dns','digitalocean'].includes(k) === (connect.provider === 'dns')).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
         </select></label>
         {provider === 'database' ? <p><ShieldCheck /> {guide}</p> : <>
         <small><ShieldCheck /> API 令牌 · Pascal 仅读取数据。OAuth 一键授权暂未开放。</small>
@@ -194,17 +196,17 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <div className="row"><button className="primary" disabled={!demo && provider !== 'database' && (!token.trim() || (provider === 'supabase_public' && (!/^https:\/\/[a-z]{20}\.supabase\.co\/?$/.test(scope.trim()) || (table.trim() && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(table.trim())))) || (!scope.trim() && !['vercel','railway','supabase'].includes(provider)))} onClick={() => act('hosted-list')}>{busy ? '验证中…' : provider === 'supabase_public' ? '选择项目' : '验证授权'}</button></div>
       </>}
       {step === 2 && <>
-        <label>平台项目 / 服务<select value={selected.ID} onChange={e => choose(choices.find(x => x.ID === e.target.value))}>
+        <label>{connect?.provider === 'dns' ? 'DNS 区域' : '平台项目 / 服务'}<select value={selected.ID} onChange={e => choose(choices.find(x => x.ID === e.target.value))}>
           {[...new Map(choices.map(c => [c.ID,c])).values()].map(c => <option key={c.ID} value={c.ID}>{c.Name}</option>)}
         </select></label>
         <label>环境<select value={selected.Env} onChange={e => choose(choices.find(x => x.ID === selected.ID && x.Env === e.target.value))}>
           {choices.filter(c => c.ID === selected.ID).map(c => <option key={c.Env} value={c.Env}>{c.Label}</option>)}
         </select></label>
-        <label>关联到 Pascal 项目<select value={current?.id || ''} onChange={e => select(e.target.value)}>
+        {!connect && <><label>关联到 Pascal 项目<select value={current?.id || ''} onChange={e => select(e.target.value)}>
           {catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}
         </select></label>
-        {!current && <small>请先在接入中心创建项目。</small>}
-        <div className="row"><button onClick={() => reset(1)}>上一步</button><button className="primary" disabled={!current} onClick={() => act('hosted-preview')}>预览关联</button></div>
+        {!current && <small>请先在接入中心创建项目。</small>}</>}
+        <div className="row"><button onClick={() => reset(1)}>上一步</button><button className="primary" disabled={!connect && !current} onClick={() => act('hosted-preview')}>{connect ? '读取发现结果' : '预览关联'}</button></div>
       </>}
       {step === 3 && <>
         <small>{name} → {current?.title}</small>
@@ -215,7 +217,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       </>}
     </fieldset>}
     {error && <p className="red" role="alert">{error}</p>}
-    {apps.map(app => {
+    {!connect?.provider && apps.map(app => {
       const owner = catalog.projects.find(p => p.id === app.Project)
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')

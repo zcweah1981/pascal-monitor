@@ -29,11 +29,11 @@ export function classifyBusinesses(items, catalog) {
   const byName = new Map(), bySite = new Map(), bindings = new Map()
   const projects = new Map((catalog.projects || []).map(p => [p.id, p.title]))
   for (const a of catalog.hosted || []) {
-    if (!['railway', 'vercel'].includes(a.Provider) || a.Issue || !projects.has(a.Project)) continue
+    if (!['railway', 'vercel', 'pages', 'workers', 'dns', 'digitalocean'].includes(a.Provider) || a.Issue || !projects.has(a.Project)) continue
     for (const domain of a.Snapshot.Domains || []) {
       const key = domain.toLowerCase()
       if (!bindings.has(key)) bindings.set(key, new Set())
-      bindings.get(key).add(a.Provider + ' · ' + projects.get(a.Project) + ' · ' + a.Snapshot.Label)
+      bindings.get(key).add(['dns','digitalocean'].includes(a.Provider) ? 'DNS · 同域名记录' : a.Provider + ' · ' + projects.get(a.Project) + ' · ' + a.Snapshot.Label)
     }
   }
   for (const p of catalog.projects || []) {
@@ -91,7 +91,7 @@ export function bindingProofs(nodes, hosted, projectID) {
   const proofs = []
   const local = new Map(nodes.map(n => [n.key, n]))
   const apps = []
-  const sites = nodes.filter(n => n.kind === 'site' && !n.host)
+  const sites = nodes.filter(n => n.kind === 'site')
   for (const a of hosted || []) {
     const n = local.get('@web/platform/' + a.ID)
     const s = a.Snapshot
@@ -99,7 +99,7 @@ export function bindingProofs(nodes, hosted, projectID) {
     const domains = a.Provider === 'supabase_public' ? [s.ID + '.supabase.co'] : s.Domains || []
     for (const site of sites) {
       if (domains.some(d => d.toLowerCase() === site.name.split('/')[0].toLowerCase())) {
-        proofs.push({ left: site, right: n, type: a.Provider === 'supabase_public' ? '公开接口域名' : '绑定域名' })
+        proofs.push({ left: site, right: n, type: ['dns','digitalocean'].includes(a.Provider) ? 'DNS 同名记录' : a.Provider === 'supabase_public' ? '公开接口域名' : '绑定域名' })
       }
     }
     for (const other of apps) {
@@ -123,7 +123,7 @@ export function dependencyHints(list, catalog, project) {
   const bindings = bindingProofs(list, catalog.hosted, project.id)
   const connected = new Set(catalog.edges.map(e => e.from))
   const dismissed = new Set((catalog.dismissed || []).map(pair => JSON.stringify(pair)))
-  const hints = bindings.filter(({ left, right }) => left.kind === 'site' && !connected.has(left.key) &&
+  const hints = bindings.filter(({ left, right, type }) => type !== 'DNS 同名记录' && left.kind === 'site' && !left.host && !connected.has(left.key) &&
     (!project.stage || !right.environment || right.environment === (project.stage === 'testing' ? 'preview' : 'production')))
   const seen = new Set(), ambiguous = new Set()
   for (const {left} of hints) {

@@ -150,9 +150,35 @@ function missingReason(node, graph) {
 // scan. Manual projects, ignored keys and check selection are independent.
 export const infrastructureName = title => ['supabase', '主机监控'].includes(title.trim().toLowerCase())
 
+// A previously imported public check may have kept its @web key. Only reuse the
+// decision when the same host's complete route is still present in the catalog.
+function linkedPublic(graph, catalog) {
+  const aliases = new Set()
+  const publicNodes = new Map(catalog.resources.filter(n => !n.host && n.checks?.length)
+    .map(n => [n.key, n]))
+  if (!publicNodes.size) return aliases
+  const edges = new Set((catalog.edges || []).map(e => JSON.stringify([e.from, e.to, e.evidence])))
+  const linked = (e, from, to) => edges.has(JSON.stringify([from, to, e.evidence]))
+  for (const site of graph.candidates.filter(n => n.kind === 'site')) {
+    const key = '@web/site/https/' + site.name
+    if (!publicNodes.has(key)) continue
+    const routes = graph.edges.filter(e => e.from === site.key)
+    if (!routes.length || !routes.every(e => linked(e, key, e.to))) continue
+    aliases.add(site.key)
+    for (const e of graph.edges.filter(e => e.to === site.key)) {
+      const node = graph.candidates.find(n => n.key === e.from)
+      if (!node) continue
+      const source = '@web/' + node.kind + '/' + node.name
+      if (publicNodes.has(source) && linked(e,source,key)) aliases.add(node.key)
+    }
+  }
+  return aliases
+}
+
 // A shared proxy and the machine's union of memberships are not business identities.
 export function businessCandidates(graph, catalog) {
   const held = new Set([...catalog.resources, ...(catalog.inactive || [])].map(n => n.key).concat(catalog.ignored || []))
+  for (const key of linkedPublic(graph,catalog)) held.add(key)
   const groups = new Map()
   for (const n of graph.candidates) {
     if (n.excluded || held.has(n.key) || n.projects.length !== 1) continue
@@ -191,6 +217,7 @@ export function reviewScan({ graph, business, needsOwner }, catalog) {
   }
   const before = links(catalog.edges)
   const after = links(graph.edges)
+  const aliases = linkedPublic(graph,catalog)
   const suggestions = businessCandidates(graph, catalog)
   const restricted = new Set(suggestions.filter(p => p.needsOwner).map(p => p.title))
   const applications = new Set(suggestions.map(p => p.title))
@@ -208,6 +235,7 @@ export function reviewScan({ graph, business, needsOwner }, catalog) {
       return { ...row, lifecycle: held.lifecycle, mode: 'defer', change: describe(held) }
     }
     if (!prior) {
+      if (aliases.has(key)) return { ...row, mode:'defer', change:'已复用公网检查' }
       if (ignored.has(key)) return { ...row, mode: 'ignore', change: '已跳过' }
       if (!initial) return { ...row, mode: 'defer', change: '新增待确认' }
       if (kind !== 'host' && node.evidence !== 'proxy-routes' && projects.some(p => restricted.has(p) || (kind === 'database' && !applications.has(p)))) {
@@ -233,7 +261,7 @@ export function reviewScan({ graph, business, needsOwner }, catalog) {
     for (const row of rows) {
       const { node, prior } = row
       const related = node.kind === 'host' || node.projects.includes(business)
-      if (!related || row.lifecycle || ignored.has(row.key) || node.excluded || row.change === '证据不完整') {
+      if (!related || aliases.has(row.key) || row.lifecycle || ignored.has(row.key) || node.excluded || row.change === '证据不完整') {
         row.mode = 'defer'
         continue
       }

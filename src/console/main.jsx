@@ -35,7 +35,6 @@ import {
 } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import light from '../prototype/pascal-light.svg?inline'
-import dark from '../prototype/pascal-dark.svg?inline'
 import '../prototype/monitor.css'
 import '../prototype/shell.css'
 import './console.css'
@@ -675,7 +674,7 @@ function App() {
   const [error, warn] = useState('')
   const [busy, lock] = useState(false)
   const epoch = useRef(0)
-  const mark = night ? dark : light
+  const mark = light
   const [target, focusHost] = useState('')
   function discover(host) {
     go('discovery')
@@ -850,12 +849,13 @@ function App() {
       onKeyDown={e => { if (e.key === 'Escape') unfold('') }}>
       <nav aria-label="主菜单">
         {link('daily')}
-        {group('projects', manage ? ['projects', 'policy'] : ['projects'])}
+        {group('projects', ['projects'])}
         {group('resources', ['resources', 'devices', 'probes'])}
         {link('events')}
         {link('discovery')}
       </nav>
       <div className="sideActions">
+        {manage && link('policy')}
         {manage && link('notifications')}
         {theme}
       </div>
@@ -956,7 +956,7 @@ function App() {
                       notifications: '管理告警和恢复通知，查看最近 100 条投递记录',
                       projects: '查看已确认的项目、共享资源和拓扑关系',
                       resources: '查看已入库资源、历史与监控范围',
-                      discovery: '接入公网网址，或在 VPS 上自动发现资源并确认监控范围',
+                      discovery: '从服务器、DNS、云平台或公开网址发现资源',
                       devices: '每 15 秒刷新，连续 90 秒未收到心跳记为离线',
                       probes: '独立网络探测与控制台检查对照',
                       members: '所有者管理空间和角色，管理员管理设备及只读成员',

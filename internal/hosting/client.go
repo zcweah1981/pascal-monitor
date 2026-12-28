@@ -47,6 +47,9 @@ func (a Access) railwayProject() bool {
 }
 
 func (a Access) Valid() bool {
+	if a.Provider == "digitalocean" {
+		return (webprobe.Target{Kind: "dns", Scheme: "https", Domain: a.Scope}).Valid() && len(a.Token) <= 2048 && token.MatchString(a.Token)
+	}
 	if a.railwayProject() {
 		return id.MatchString(strings.TrimPrefix(a.Scope, "project:")) && len(a.Token) <= 2048 && token.MatchString(a.Token)
 	}
@@ -70,6 +73,8 @@ func (p *api) read(path string, query any, out any) error {
 	method, base := "GET", "https://api.cloudflare.com/client/v4"
 	var body io.Reader
 	switch p.Provider {
+	case "digitalocean":
+		base = "https://api.digitalocean.com/v2"
 	case "supabase":
 		base = "https://api.supabase.com"
 	case "vercel":
@@ -117,7 +122,7 @@ func (p *api) read(path string, query any, out any) error {
 	if e != nil || len(b) > 4<<20 {
 		return Unavailable
 	}
-	if p.Provider != "vercel" && p.Provider != "supabase" {
+	if p.Provider != "vercel" && p.Provider != "supabase" && p.Provider != "digitalocean" {
 		var envelope struct {
 			Success bool
 			Errors  []struct {
@@ -227,6 +232,15 @@ func (p *api) List() ([]Choice, error) {
 		for _, r := range rows {
 			add(r.ID, r.ID, "production", "当前流量")
 		}
+	case "digitalocean":
+		var zone struct{ Domain struct{ Name string } }
+		if e := p.read("/domains/"+p.Scope, nil, &zone); e != nil {
+			return nil, e
+		}
+		if zone.Domain.Name != p.Scope {
+			return nil, Missing
+		}
+		add("zone", p.Scope, "dns", "DNS 记录")
 	case "dns":
 		var zone struct{ ID, Name string }
 		if e := p.read("/zones/"+p.Scope, nil, &zone); e != nil {
@@ -541,6 +555,27 @@ func (p *api) Snapshot(c Choice) (Snapshot, error) {
 				s.add(d.Hostname)
 			}
 		}
+	case "digitalocean":
+		if c.ID != "zone" || c.Env != "dns" || c.Project != p.Scope {
+			return s, Missing
+		}
+		var rr struct {
+			Records []struct{ Type, Name string } `json:"domain_records"`
+		}
+		if e := p.read("/domains/"+p.Scope+"/records?per_page=200", nil, &rr); e != nil {
+			return s, e
+		}
+		for _, d := range rr.Records {
+			if !slices.Contains([]string{"A", "AAAA", "CNAME"}, d.Type) {
+				continue
+			}
+			if d.Name == "@" {
+				s.add(p.Scope)
+			} else {
+				s.add(d.Name + "." + p.Scope)
+			}
+		}
+		s.State = "DNS"
 	case "dns":
 		if c.ID != p.Scope {
 			return s, Missing
