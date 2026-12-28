@@ -140,7 +140,7 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 		}
 		s.Graph.Edges = append(s.Graph.Edges, scan.Graph.Edges...)
 	}
-	o.Plan, err = prepare(s, known, choices, now)
+	o.Plan, err = prepare(s, known, nil, choices, now)
 	if err != nil {
 		return err
 	}

@@ -36,6 +36,7 @@ export function coverageMap(catalog) {
     links.get(e.from).push(e)
   }
   const routes = new Map()
+  const entries = new Map()
   for (const site of nodes.values()) {
     if (site.kind !== 'site') continue
     for (const edge of links.get(site.key) || []) {
@@ -44,6 +45,10 @@ export function coverageMap(catalog) {
       const next = (links.get(via.key) || []).filter(e => e.evidence === edge.evidence)
       const app = next.length === 1 ? nodes.get(next[0].to) : via
       if (!app || app.host !== site.host || next.length > 1 || app.evidence === 'proxy-routes') continue
+      for (const key of new Set([via.key, app.key])) {
+        if (!entries.has(key)) entries.set(key, new Set())
+        entries.get(key).add(site)
+      }
       const domain = domains.get(site.key)
       const route = [domain?.host === site.host && domain, site, app].filter(Boolean)
       for (const n of route) {
@@ -71,9 +76,19 @@ export function coverageMap(catalog) {
         hint.text = '没有已确认的项目依赖。工具可保持仅登记，同机或同组不能证明被项目使用。'
       }
     }
-    map.set(n.key,{label,group,hint,route})
+    map.set(n.key,{label,group,hint,route,entries:[...(entries.get(n.key) || [])]})
   }
   return map
+}
+
+// First visit establishes a baseline. Resolved gaps lose their acknowledgement.
+export function gapChanges(previous, current, acknowledge=false) {
+  const known = new Set(previous?.known)
+  const unread = new Set(previous?.unread)
+  return {
+    known: current,
+    unread: !previous || acknowledge ? [] : current.filter(k => !known.has(k) || unread.has(k)),
+  }
 }
 
 export function projectEffects(node, catalog, event) {

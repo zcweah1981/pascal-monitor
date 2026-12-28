@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestRedirectPathOnly(t *testing.T) {
+	for _, loc := range []string{"/login?next=/", "//elsewhere.example/login", "/admin", "/login#fragment", "https://elsewhere.example/login"} {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				t.Error("followed redirect")
+			}
+			w.Header().Set("Location", loc)
+			w.WriteHeader(302)
+		}))
+		client := srv.Client()
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		q := Target{"http", "https", srv.Listener.Addr().String()}
+		result := checkResponse(context.Background(), q, client, "/", Assertion{302, "path:/login"})
+		srv.Close()
+		state, _ := result.Describe(q)
+		if (state == "ok") != (loc == "/login?next=/") || result.TLSExpires == 0 || result.Days == nil {
+			t.Fatal(loc, result)
+		}
+	}
+	for _, a := range []Assertion{{302, ""}, {302, "path://target"}, {307, "path:/login?token=x"}, {302, "path:"}} {
+		if a.Valid() {
+			t.Fatal(a)
+		}
+	}
+}
+
 func TestOnlySupportedPublicTargets(t *testing.T) {
 	for _, domain := range []string{"localhost", "app.local", "api.internal", "169.254.169.254", "10.0.0.1", "127.1", "010.0.1.1", "foo.example:8080", "a.example/path", "u@host.example", "foo.example#route", "local.onion"} {
 		q := Target{Domain: domain, Kind: "http", Scheme: "https"}

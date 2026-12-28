@@ -287,7 +287,7 @@ const tone = (text) =>
 
 import { useTable } from '../prototype/Table.jsx'
 import { incidentScope } from './impact.js'
-import { coverageMap } from './topologyHealth.js'
+import { coverageMap, gapChanges } from './topologyHealth.js'
 import { briefing, coverageLabel } from './briefing.js'
 
 export function Filter({ label, value, options, change }) {
@@ -297,6 +297,48 @@ export function Filter({ label, value, options, change }) {
       {Object.entries(options).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
     </select>
   )
+}
+
+function GapNotice({data, gaps, go}) {
+  const [notice, setNotice] = useState(null)
+  const scope = JSON.stringify([data.Space,data.User])
+  // Keep only scoped fingerprints on this browser, never host names or URLs.
+  useEffect(() => {
+    let canceled = false
+    async function sync() {
+      const hash = async value => {
+        const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))
+        return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
+      }
+      const storage = 'pm-gaps-'+await hash(scope)
+      const ids = await Promise.all(gaps.map(n=>hash(scope+'|'+n.key)))
+      if (canceled) return
+      const before = localStorage.getItem(storage)
+      const next = gapChanges(before && JSON.parse(before),ids)
+      const save = state => localStorage.setItem(storage,JSON.stringify(state))
+      save(next)
+      const pending = new Set(next.unread)
+      setNotice({
+        items: gaps.filter((n,i)=>pending.has(ids[i])),
+        read: () => {
+          try { save(gapChanges(next,ids,true)) } catch { /* Storage may be disabled. */ }
+          setNotice(null)
+        },
+      })
+    }
+    sync().catch(()=>{if(!canceled) setNotice(null)})
+    return ()=>{canceled=true}
+  },[scope,gaps])
+  if (!notice?.items.length) return null
+  const { items, read } = notice
+  return <div className="impactList" role="status">
+    <b className="warn">新增监控盲区 · {items.length} 项</b>
+    <small>与本浏览器上次查看简报时对比。已读后仍可在盲区列表核对。</small>
+    {items.slice(0,3).map(n=><button key={n.key} onClick={()=>go('resources',n.key)}>
+      {n.name} · {coverageLabel(n)} <ArrowRight />
+    </button>)}
+    <button className="border" onClick={read}>全部标为已读</button>
+  </div>
 }
 
 export function Monitor({ initial, catalog, data, query, request, page, go, Table, reload }) {
@@ -416,7 +458,9 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const lead = pending[0]?.event
   const target = index.get(lead?.Key)
   const count = monitored - unknown
-  const blind = [...coverageMap(catalog).values()].filter(v=>v.group==='监控盲区').length
+  const map = coverageMap(catalog)
+  const gaps = resources.filter(n=>map.get(n.key)?.group==='监控盲区')
+  const blind = gaps.length
   const coverageText = [count+' 项有近期读数', daily.waiting && daily.waiting+' 项按需等待',
     unknown > daily.waiting && (unknown-daily.waiting)+' 项缺少有效读数'].filter(Boolean).join('，')
   const external = probeOverview(catalog.probes)
@@ -450,6 +494,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           {lead ? '查看影响路径' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
+      <GapNotice key={JSON.stringify([data.Space,data.User])} data={data} gaps={gaps} go={go}/>
       {coverage && monitored > 0 && !coverage.Enabled && !lead && (
         <div className="between item">
           <span>{count ? '已有检测结果。试发通知并核对收件后启用渠道。' : '正在等待有效读数。可先配置通知，或到资源详情核对检测状态。'}</span>
@@ -466,8 +511,8 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           <button onClick={() => go('resources', r.Key)}>{index.get(r.Key)?.name} · {r.Message} · {r.Count} 次 <ArrowRight /></button>
         </div>)}
       </details>}
-      {projects.length > 0 && <div className="between row">
-        <button onClick={() => go('projects')}>已设监控 · {covered}/{projects.length} {projects.some(p => p.stage) ? '个环境' : '个项目'} · {monitored}/{resources.length} 项资源 <ArrowRight /></button>
+      {resources.length > 0 && <div className="between row">
+        <button onClick={() => go(projects.length ? 'projects' : 'resources')}>已设监控 · {!!projects.length && <>{covered}/{projects.length} {projects.some(p => p.stage) ? '个环境' : '个项目'} · </>}{monitored}/{resources.length} 项资源 <ArrowRight /></button>
         {blind > 0 && <button className="warn" onClick={() => go('resources','@coverage/gaps')}>查看监控盲区 · {blind} 项 <ArrowRight /></button>}
         {coverage && <button onClick={() => go('notifications')}>
           {coverage.Enabled ? '已启用 ' + coverage.Enabled + ' 个通知渠道' : '未启用可用渠道 · 配置通知'}

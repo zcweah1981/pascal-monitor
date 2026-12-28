@@ -229,7 +229,7 @@ func validProject(title string) bool {
 	return validTitle(title) && strings.TrimSpace(title) == title && title != "?" && title != "*" && strings.IndexFunc(title, unicode.IsControl) < 0
 }
 
-func prepare(scan *scanView, known map[string]bool, choices []choice, now int64) (*importPlan, error) {
+func prepare(scan *scanView, known, independent map[string]bool, choices []choice, now int64) (*importPlan, error) {
 	if len(choices) != len(scan.Graph.Candidates) {
 		return nil, badBody
 	}
@@ -262,7 +262,14 @@ func prepare(scan *scanView, known map[string]bool, choices []choice, now int64)
 			row.Projects = []string{}
 			selected[v.Key] = true
 		case "monitor", "record":
-			if len(v.Projects) == 0 && nodes[v.Key].Kind != "host" || len(v.Projects) > 1024 {
+			if len(v.Projects) == 0 && nodes[v.Key].Kind != "host" {
+				n := nodes[v.Key]
+				if !independent[v.Key] || n.Excluded != "" || v.Reactivate ||
+					(n.Kind != "container" && n.Kind != "domain" && n.Kind != "site" && n.Kind != "certificate" && n.Kind != "database") {
+					return nil, badBody
+				}
+			}
+			if len(v.Projects) > 1024 {
 				return nil, badBody
 			}
 			slices.Sort(v.Projects)
@@ -443,18 +450,23 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 				return err
 			}
 			known := make(map[string]bool)
-			err = scanRows(tx, "SELECT key FROM resources WHERE space=? AND host=?", func(r *sql.Rows) error {
+			independent := make(map[string]bool)
+			err = scanRows(tx, `SELECT r.key,NOT EXISTS(SELECT 1 FROM project_resources m WHERE m.space=r.space AND m.resource=r.key)
+AND NOT EXISTS(SELECT 1 FROM resource_lifecycle l WHERE l.space=r.space AND l.resource=r.key)
+FROM resources r WHERE r.space=? AND r.host=?`, func(r *sql.Rows) error {
 				var key string
-				if err := r.Scan(&key); err != nil {
+				var free bool
+				if err := r.Scan(&key, &free); err != nil {
 					return err
 				}
 				known[key] = true
+				independent[key] = free
 				return nil
 			}, o.Space, in.Host)
 			if err != nil {
 				return err
 			}
-			o.Plan, err = prepare(scan, known, in.Choices, now)
+			o.Plan, err = prepare(scan, known, independent, in.Choices, now)
 			if err != nil {
 				return err
 			}

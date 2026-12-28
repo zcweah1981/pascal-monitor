@@ -74,7 +74,7 @@ function readings(n, device) {
         ['检测结果', v.Text || '待验证'],
         ['HTTP 状态码', v.Code || '暂无响应'],
         ['响应时间', unit(v.MS, ' ms')],
-        ...(n.protocol === 'https' ? [['证书剩余', unit(v.Days, ' 天')]] : []),
+        ...(n.protocol === 'https' ? [['证书剩余', unit(v.Days, ' 天')], ['证书到期（UTC）', v.TLSExpires ? new Date(v.TLSExpires * 1000).toISOString().slice(0,16).replace('T',' ') : '未知']] : []),
       ]
     case 'certificate':
       return [
@@ -259,8 +259,12 @@ function ProbeReadings({ node, request, space }) {
 export function WebsiteRule({ node, data, generation, request, reload }) {
   const current = node.assertion
   const [status, setStatus] = useState(current?.Status || '')
-  const [content, setContent] = useState(current?.Contains || '')
-  const redirect = [301, 307, 308].includes(Number(status))
+  const entry = [301,302,307,308].includes(current?.Status) && current.Contains.startsWith('path:')
+  const [content, setContent] = useState(entry ? current.Contains.slice(5) : current?.Contains || '')
+  const [only, setOnly] = useState(entry)
+  const redirect = [301, 302, 307, 308].includes(Number(status))
+  const pathOnly = redirect && (Number(status) === 302 || only)
+  const expected = pathOnly ? 'path:' + content : content
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
   const readOnly = data.Role === 'viewer'
@@ -271,7 +275,7 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
     try {
       await request('assertion', {
         space: data.Space, target: node.key, generation,
-        assertion: { Status: Number(status), Contains: content },
+        assertion: { Status: Number(status), Contains: expected },
       })
       reload()
     } catch (err) {
@@ -282,20 +286,22 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
   }
   return (
     <details>
-      <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && ([301, 307, 308].includes(current.Status) ? ' · 核对目标' : ' · 匹配内容')}</summary>
+      <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && (entry ? ' · 仅核对入口' : [301, 307, 308].includes(current.Status) ? ' · 核对目标' : ' · 匹配内容')}</summary>
       <form className="taskSummary" onSubmit={save}>
         <label>期望状态码
           <input type="number" min="200" max="599" placeholder="默认 2xx 或 304" value={status}
             disabled={readOnly || busy} onChange={e => setStatus(e.target.value)} />
         </label>
-        <label>{redirect ? '预期 HTTPS 目标' : '响应包含'}
-          <input maxLength={128} required={redirect} placeholder={redirect ? 'https://example.com/' : '可选，例如 healthy'} value={content}
+        {redirect && <label><input type="checkbox" disabled={readOnly || busy || Number(status) === 302}
+          checked={pathOnly} onChange={e=>setOnly(e.target.checked)} /> 仅核对同站跳转，不跟随</label>}
+        <label>{pathOnly ? '预期同站路径' : redirect ? '预期 HTTPS 目标' : '响应包含'}
+          <input maxLength={pathOnly ? 123 : 128} required={redirect} placeholder={pathOnly ? '/login' : redirect ? 'https://example.com/' : '可选，例如 healthy'} value={content}
             disabled={readOnly || busy} onChange={e => setContent(e.target.value)} />
         </label>
-        <small>{redirect ? '逐跳校验公网目标和最终 2xx。同站可填 /login，若还有一次 307，填写 https://example.com/ 307 /login。' : '检查前 64 KiB，区分大小写。指定 301、307 或 308 可验证跳转。'}匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
+        <small>{pathOnly ? '只检查 HTTPS 入口状态、证书和返回的相对路径，忽略查询参数，不访问登录页。' : redirect ? '逐跳校验公网目标和最终 2xx。同站可填 /login，若还有一次 307，填写 https://example.com/ 307 /login。' : '检查前 64 KiB，区分大小写。指定 301、302、307 或 308 可验证跳转。'}匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
         {!readOnly && <>
           <small>保存后对所有关联项目生效，重新累计连续次数。清空两项可恢复默认。</small>
-          <button className="primary" disabled={busy || (Number(status) === (current?.Status || 0) && content === (current?.Contains || ''))}>保存断言</button>
+          <button className="primary" disabled={busy || (Number(status) === (current?.Status || 0) && expected === (current?.Contains || ''))}>保存断言</button>
         </>}
         {error && <span role="alert">{error}</span>}
       </form>

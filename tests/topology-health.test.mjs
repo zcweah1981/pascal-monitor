@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectHealth, nodeImpact, inventoryHint, coverageMap, projectEffects } from '../src/console/topologyHealth.js'
+import { projectHealth, nodeImpact, inventoryHint, coverageMap, gapChanges, projectEffects } from '../src/console/topologyHealth.js'
 import { deskRows, signature, runLabel } from '../src/console/desk.js'
 
 test('仅登记节点只匹配同项目同类型的唯一公网检查，包括其他主机发现的入口', () => {
@@ -133,4 +133,29 @@ test('项目影响仅统计匹配路径的公网证据，离线与入口异常�
   assert(!nodeImpact(host,catalog).projects.includes('Q'))
   site.latest.State='bad'
   assert.equal(projectEffects(db,catalog)[0].status,'关联入口异常')
+})
+
+test('盲区提醒只比较资源身份，已读后不重复，恢复再中断重新提醒', () => {
+  const first = gapChanges(null,['a'])
+  assert.deepEqual(first.unread,[])
+  const changed = gapChanges(first,['b'])
+  assert.deepEqual(changed.unread,['b'])
+  assert.deepEqual(gapChanges(changed,['b']).unread,['b'])
+  const read = gapChanges(changed,['b'],true)
+  assert.deepEqual(gapChanges(read,['b']).unread,[])
+  assert.deepEqual(gapChanges(gapChanges(read,[]),['b']).unread,['b'])
+})
+
+test('共享代理可对照全部入口，每个无健康检查的容器仅关联匹配其转发证据的入口', () => {
+  const proxy = {...resource('proxy','container','shared'),evidence:'proxy-routes'}
+  const resources = [proxy]
+  const edges = []
+  for (const label of ['a','b']) {
+    resources.push(resource(label,'site',label),resource('worker'+label,'container',label))
+    edges.push({from:label,to:'proxy',evidence:'route:'+label},{from:'proxy',to:'worker'+label,evidence:'route:'+label})
+  }
+  const map = coverageMap({resources,edges})
+  assert.deepEqual(map.get('proxy').entries.map(n=>n.name),['a','b'])
+  assert.deepEqual(map.get('workera').entries.map(n=>n.name),['a'])
+  assert.deepEqual(map.get('workerb').entries.map(n=>n.name),['b'])
 })

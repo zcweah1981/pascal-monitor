@@ -19,6 +19,8 @@ import { Filter, Monitor, Notifications, Trend, summary } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', infrastructure: '独立基础设施', ignore: '跳过', defer: '稍后确认' }
 const included = (r) => r.mode === 'monitor' || r.mode === 'record' || r.mode === 'infrastructure'
+const independent = r => r.prior && !r.prior.projects.length && !r.projects.length && !r.node.excluded &&
+  ['container','database','site','domain','certificate'].includes(r.node.kind)
 const canRegister = r => !r.prior && !r.lifecycle && r.node.kind !== 'host' && !r.node.excluded
 const matches = (values, q) => values.join(' ').toLowerCase().includes(q.trim().toLowerCase())
 function schedule(checks) {
@@ -110,7 +112,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
     (r.lifecycle.Status !== 'removed' || data.Role === 'owner') && device?.State === 'online' &&
     scan.received > r.lifecycle.At && Math.floor(Date.parse(scan.graph.collectedAt) / 1000) > r.lifecycle.At
   )
-  const missing = active.filter((r) => (!r.projects.length && r.node.kind !== 'host' && r.mode !== 'infrastructure') || r.projects.some((p) => infrastructureName(p) || Array.from(p).length > 48))
+  const missing = active.filter((r) => (!r.projects.length && r.node.kind !== 'host' && r.mode !== 'infrastructure' && !independent(r)) || r.projects.some((p) => infrastructureName(p) || Array.from(p).length > 48))
   const names = [
     ...new Set([
       ...catalog.projects.map((p) => p.title),
@@ -161,7 +163,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
     r.node.name,
     kinds[r.node.kind],
     review.initial ? describe(r.node, scan) : r.change + ' · ' + describe(r.node, scan),
-    r.projects.join('、') || (r.node.kind === 'host' ? '独立主机' : r.mode === 'infrastructure' ? '独立基础设施' : '待指定'),
+    r.projects.join('、') || (r.node.kind === 'host' ? '独立主机' : independent(r) ? '独立资源' : r.mode === 'infrastructure' ? '独立基础设施' : '待指定'),
     modes[r.mode],
   ]
   const details = (r) => [
@@ -173,7 +175,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
         : modes[r.mode]
       : (r.shared ? '复用公网检查' : r.reactivate ? '重新纳管' : r.reused ? '更新' : '新增') + ' · ' + modes[r.mode],
     r.projects?.join('、') || (included(r) ? index.get(r.key).kind === 'host' ? '独立主机' : '独立基础设施' : '—'),
-    schedule(r.checks),
+    schedule(r.checks) + (r.checks.some(c => c.kind === 'http') ? ' · 含证书校验' : ''),
   ]
   return (
     <section className="scanPage">
@@ -201,6 +203,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
         <p>已归档和已移除的资源默认保留原状态。设备在线且有更新的快照时才能重新选择。已移除项仅所有者可操作。</p>
       )}
       {scan.focusKey && <p>点击资源名称核对项目归属。确认后只更新该资源，其他资源保留原配置。</p>}
+      {active.some(independent) && <p>独立资源可直接监控，无需创建项目。网站默认通过 HTTPS 检查响应和证书，容器优先使用 Docker 健康检查，缺少时只判断运行状态、重启和负载。</p>}
       {review.absent.length > 0 && <p className="warn">本轮未采集到的 {review.absent.length} 项已登记资源保持原配置与历史。</p>}
       {changed && !error && <p className="warn">设备或快照已变化，请重新核对最新发现。</p>}
       {waiting && <p className="warn">正在复扫，结果返回后才能提交。</p>}

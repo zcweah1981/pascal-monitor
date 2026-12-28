@@ -201,7 +201,7 @@ func TestMonitorLifecycle(t *testing.T) {
 	send("running", 15e9+1)
 	in.Target = web
 	points := run("history").History
-	if len(points) != 2 || points[0].DockerState != "running" || points[0].CPU != nil || points[1].CPU == nil || *points[1].CPU != 50 {
+	if len(points) != 2 || points[0].DockerState != "running" || points[0].Text != "容器运行中 · 仅存活检测" || points[0].CPU != nil || points[1].CPU == nil || *points[1].CPU != 50 {
 		t.Fatal("cpu delta")
 	}
 	instance = secret()

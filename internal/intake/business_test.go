@@ -79,6 +79,49 @@ func TestStandaloneInfrastructure(t *testing.T) {
 	scanCount(t, db, 1, "SELECT count(*) FROM project_resources")
 }
 
+func TestIndependentChecks(t *testing.T) {
+	db := fleetStore(t)
+	token, s := scanDevice(t, db, "a", "west")
+	draft := scanDraft(t, db, token, s, 0)
+	var item *choice
+	for i := range draft.Choices {
+		r := &draft.Choices[i]
+		r.Mode = "defer"
+		if r.Key == "west/compose/shop/web/1" {
+			item = r
+			r.Mode = "monitor"
+			r.Projects = nil
+		}
+	}
+	if _, e := db.manage("preview", "admin", draft); e == nil {
+		t.Fatal("unregistered node")
+	}
+	item.Mode = "infrastructure"
+	confirmScan(t, db, draft)
+	draft.Generation++
+	item.Mode = "monitor"
+	if _, e := db.manage("preview", "viewer", draft); e == nil {
+		t.Fatal("viewer")
+	}
+	confirmScan(t, db, draft)
+	scanCount(t, db, 1, "SELECT count(*) FROM checks WHERE kind='container'")
+	scanCount(t, db, 0, "SELECT count(*) FROM projects")
+	draft.Generation++
+	item.Mode = "record"
+	confirmScan(t, db, draft)
+	scanCount(t, db, 0, "SELECT count(*) FROM checks")
+	draft.Generation++
+	item.Mode = "monitor"
+	item.Projects = []string{"Store"}
+	confirmScan(t, db, draft)
+	draft.Generation++
+	item.Projects = nil
+	if _, e := db.manage("preview", "admin", draft); e == nil {
+		t.Fatal("removed ownership")
+	}
+	scanCount(t, db, 1, "SELECT count(*) FROM project_resources")
+}
+
 func TestLocalServiceDependency(t *testing.T) {
 	db := fleetStore(t)
 	_, e := db.Exec(`INSERT INTO devices VALUES('a','west',NULL,1,1);

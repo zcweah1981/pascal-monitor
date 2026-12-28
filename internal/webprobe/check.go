@@ -26,9 +26,17 @@ type Assertion struct {
 	Contains string
 }
 
-func (a Assertion) redirect() bool { return a.Status == 301 || a.Status == 307 || a.Status == 308 }
+func (a Assertion) redirect() bool {
+	return a.Status == 301 || a.Status == 302 || a.Status == 307 || a.Status == 308
+}
 func (a Assertion) Valid() bool {
 	if a.redirect() {
+		if path, ok := strings.CutPrefix(a.Contains, "path:"); ok {
+			return path != "" && len(a.Contains) <= 128 && ValidPath(path)
+		}
+		if a.Status == 302 {
+			return false
+		}
 		first, next, chain := strings.Cut(a.Contains, " 307 ")
 		if len(a.Contains) > 128 || first == "" || chain && (next == "" || !ValidPath(next)) {
 			return false
@@ -106,6 +114,8 @@ func (r Result) Describe(q Target) (string, string) {
 		return "bad", fmt.Sprintf("HTTP %d · 跳转目标或状态码不符", r.Code)
 	case "final":
 		return "bad", fmt.Sprintf("HTTP %d · 目标未返回 2xx", r.Code)
+	case "entry":
+		return "ok", fmt.Sprintf("HTTP %d · 同站跳转符合预期 · %d ms", r.Code, *r.MS)
 	case "redirect":
 		return "ok", fmt.Sprintf("HTTP %d · 目标返回 2xx · %d ms", r.Code, *r.MS)
 	case "matched":
@@ -210,9 +220,26 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	defer resp.Body.Close()
 	ms := int(time.Since(start).Milliseconds())
 	p.MS = &ms
+	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		expiry := resp.TLS.PeerCertificates[0].NotAfter
+		days := int(time.Until(expiry).Hours() / 24)
+		p.Days = &days
+		p.TLSExpires = expiry.Unix()
+	}
 	if q.Kind == "http" && a.redirect() {
 		p.Code, p.Outcome = resp.StatusCode, "location"
 		locations := resp.Header.Values("Location")
+		// Protected entries can verify an exact relative path without following
+		// redirects or retaining query parameters.
+		if expected, ok := strings.CutPrefix(a.Contains, "path:"); ok {
+			if q.Scheme == "https" && a.Valid() && len(locations) == 1 && p.Code == a.Status {
+				actual, _, _ := strings.Cut(locations[0], "?")
+				if actual == expected {
+					p.Outcome = "entry"
+				}
+			}
+			return p
+		}
 		first, next, chain := strings.Cut(a.Contains, " 307 ")
 		if !a.Valid() || p.Code != a.Status || len(locations) != 1 || locations[0] != first {
 			return p
@@ -242,13 +269,6 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	}
 	p.Code = resp.StatusCode
 	p.Outcome = "http"
-	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
-		days := int(time.Until(resp.TLS.PeerCertificates[0].NotAfter).Hours() / 24)
-		p.Days = &days
-		if q.Kind == "tls" {
-			p.TLSExpires = resp.TLS.PeerCertificates[0].NotAfter.Unix()
-		}
-	}
 	if q.Kind == "http" && a != (Assertion{}) {
 		p.Outcome = "matched"
 		if a.Status != 0 && p.Code != a.Status || a.Status == 0 && (p.Code < 200 || p.Code >= 400) {

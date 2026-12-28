@@ -183,7 +183,7 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 				p.Text = "systemd · 失败"
 				p.State = "bad"
 			case "running", "healthy", "unhealthy", "starting":
-				p.Text = "运行中"
+				p.Text = "容器运行中 · 仅存活检测"
 				switch v.State {
 				case "healthy":
 					p.Text = "容器健康检查通过"

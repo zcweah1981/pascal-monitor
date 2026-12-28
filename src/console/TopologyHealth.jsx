@@ -42,7 +42,17 @@ export function ProjectEffects({ node, catalog, event, go }) {
 
 export function CoverageAdvice({ node, info, go, review }) {
   if (!info) return null
-  const {hint,route,group,label} = info
+  const {hint,route,group,label,entries} = info
+  if (!hint && (entries?.length || route) && group==='有检测结果') {
+    const peers = entries?.length ? entries : route.filter(n=>n.key!==node.key)
+    return <div className="impactList">
+      <b>{entries?.length ? '关联入口 · '+entries.length : '同一入口的其他环节'}</b>
+      {peers.map(n=><button key={n.key} onClick={()=>go('resources',n.key)}>
+        {kinds[n.kind]} · {n.name} · {describe(n)} →
+      </button>)}
+      <small>{node.latest?.DockerState==='running' ? '未取得 Docker 健康检查结果。请对照入口读数，容器运行不代表网站可用。' : '分别核对各环节的最近读数，公网响应不能证明源站正常。'}</small>
+    </div>
+  }
   if (!hint) return group === '监控盲区' || group === '按需等待'
     ? <small>{label} · {label === '按需等待' ? explanations[label] :
       label === '授权受限' ? '请在安装与集成核对只读权限。' :
