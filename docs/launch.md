@@ -76,6 +76,27 @@ npm run check:discovery
 
 ## 4. M2 Community 首发
 
+### 内部候选 d1d1ea6（2026-12-28）
+
+本次增加本地备份核对命令和发行前验签工具，未更改控制台样式、Agent 接口或 v17 存储结构。SIGN 使用 amd64 服务端，上一版本摘要前缀为 `2641a159d89ef3c0`。从发布备份恢复时按[离线切换与对账](storage.md#切换前后的离线增量核对)核对独立副本。当前两个候选包尚未签名，仅供内部验证。
+
+| Linux | 服务端 SHA-256 前缀 | 压缩包 SHA-256 |
+| --- | --- | --- |
+| amd64 | `7c576ae64cdacbbf` | `d74c1615366197d2706da33ec0f3f2c5f4d3c6261756c1cf88cb351af4025d68` |
+| arm64 | `d4b4c97beb62f388` | `4c05f9d30e35ac8babe9869e864044ae0b1862041427ab6fbcfda80d6bd29357` |
+
+**可追溯性**　两包按提交重建后摘要一致。[包检查](../tests/community-package.py)逐个验证七个条目、所有者、权限、普通文件类型、内部清单、ELF 和两份嵌入的 Agent。Compose 仅暴露回环端口，检查非特权用户、只读文件系统、能力、禁止提权及状态和 TLS 挂载。此检查只覆盖构建模板。备份、令牌、环境文件、测试密钥和私有数据库均不属于发行物。
+
+**依赖记录**　构建清单记录 Go 1.26.12，三个程序合并去重为 16 个链接模块，本地均有许可文件和对应 go.sum 摘要，go mod verify 通过。npm 锁定清单 119 项均有许可证字段，包括 107 项 MIT、5 项 ISC、3 项 Apache-2.0、2 项 BSD-3-Clause、各 1 项 0BSD 与 CC-BY-4.0。含可选包和构建工具，实际分发范围、署名材料、已知漏洞复查与本项目授权仍需在公开发行前核对。
+
+**验签约定**　先从独立可信渠道准备 OpenSSH allowed_signers 文件，签名身份为 `pascal-community`，命名空间为 `pascal-monitor`。校验工具也应来自已核实的版本。由发行负责人保管正式私钥，在隔离的发布环境对 SHA256SUMS 签名。签名文件为 SHA256SUMS.sig。清单使用 LF 换行，两行依次列出 amd64 与 arm64，每行是小写 SHA-256、两个空格和 `pascal-community-linux-架构-摘要前16位.tar.gz`。用户将清单、签名和两包放入私有下载目录，解压之前执行以下命令。
+
+```sh
+bash scripts/verify-community.sh /trusted/pascal-allowed-signers /private/release
+```
+
+验签失败、缺件或内容不符时停止安装，保留上一版。[临时签名演练](../tests/community-signature.sh)仅使用一次性密钥，验证成功以及缺签、改清单、缺包、软链接、包损坏和已签清单漏项的拒绝路径。临时密钥已清除，未建立发行信任根，不构成公开发行。
+
 ### 内部候选 c61038c（2026-12-28）
 
 沿用下方同摘要的服务端和两版架构的 Agent，更新 Community 安装脚本和手册。两个包均复建并校验七个文件、服务端与两个内嵌 Agent 的 ELF 架构及摘要。SIGN 私有目录保留两包及 SHA256SUMS，未签名、未公开分发。使用本版[操作手册](community.md)及[跨版本验收说明](community-cutover.md)。
