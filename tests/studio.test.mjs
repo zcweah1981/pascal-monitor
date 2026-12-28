@@ -14,7 +14,18 @@ import {
   website,
 } from '../src/prototype/workspace.js'
 
-import { applicableRules, layoutGraph, policyFor, probeRows, reading, relation } from '../src/prototype/studio/model.js'
+import {
+  eventComparison,
+  snapshot,
+  projectEvents,
+  tabs,
+  applicableRules,
+  layoutGraph,
+  policyFor,
+  probeRows,
+  reading,
+  relation,
+} from '../src/prototype/studio/model.js'
 
 test('按资源类型只计一次，项目与平台都是关联条件', () => {
   const s = space('示例')
@@ -139,4 +150,64 @@ test('缺失读数不补零，地区故障、探针离线与公网目标独立',
   assert.equal(reading(site, 'cpu'), undefined)
   assert.equal(reading({ state: 'ok', cpu: 0 }, 'cpu'), 0)
   assert.equal(reading({ state: 'pending', cpu: 25 }, 'cpu'), undefined)
+})
+
+test('工作台按环境筛选历史，旧快照不会跟随当前读数和拓扑变化', () => {
+  const s = space('演练')
+  assert.deepEqual(Object.values(tabs), ['拓扑图', '资源明细', '性能趋势', '事件记录'])
+  const [incident] = projectEvents(s, 'agency', '生产')
+  assert.equal(incident.id, 'slow')
+  assert.deepEqual(
+    projectEvents(s, 'agency', '测试').map((e) => e.id),
+    ['preflight'],
+  )
+  const findings = eventComparison(incident, groupNodes(s, 'agency', '生产'))
+  assert.equal(findings.find((f) => f.text.includes('agency-api')).at, '09:14')
+  assert.ok(findings.some((f) => f.text === 'Redis 仍为 3 ms'))
+  assert.deepEqual(eventComparison(incident, groupNodes(s, 'agency', '测试')), [])
+  const past = incident.frames.find((f) => f.at === incident.at)
+  s.nodes.find((n) => n.id === 'agencyweb').projects = []
+  s.edges = []
+  assert.equal(snapshot(past, 'agency', '测试').nodes.length, 0)
+  const { nodes, edges } = snapshot(past, 'agency', '生产')
+  assert.ok(edges.some(([a, b]) => a === 'agencyweb' && b === 'gateway'))
+  assert.equal(
+    reading(
+      nodes.find((n) => n.id === 'agencyweb'),
+      'ms',
+    ),
+    undefined,
+  )
+  assert.equal(
+    reading(
+      nodes.find((n) => n.id === 'gateway'),
+      'cpu',
+    ),
+    94,
+  )
+  assert.equal(
+    reading(
+      nodes.find((n) => n.id === 'cache'),
+      'ms',
+    ),
+    3,
+  )
+  assert.equal(snapshot(incident.frames.at(-1), 'agency', '生产').nodes.find((n) => n.id === 'agencyweb').state, 'ok')
+})
+test('共享节点故障按项目切分存档，复测恢复不能覆盖故障读数', () => {
+  const s = space('演练')
+  const shared = s.nodes.find((n) => n.id === 'east')
+  check(s, shared, false)
+  const e = s.events[0]
+  check(s, shared, true)
+  assert.equal(e.frames.length, 2)
+  for (const p of ['agency', 'thread']) {
+    const f = snapshot(e.frames[0], p, '生产')
+    assert.equal(f.nodes.find((n) => n.id === 'east').state, 'offline')
+    assert.doesNotMatch(f.nodes.find((n) => n.id === 'east').detail, /CPU 26%/)
+    assert.equal(snapshot(e.frames[1], p, '生产').nodes.find((n) => n.id === 'east').state, 'ok')
+    assert.ok(f.nodes.every((n) => n.projects.includes(p)))
+    assert.ok(f.edges.every((edge) => edge.every((id) => f.nodes.some((n) => n.id === id))))
+    assert.ok(!projectEvents(s, p, '测试').includes(e))
+  }
 })

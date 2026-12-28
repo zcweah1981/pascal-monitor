@@ -34,6 +34,7 @@ import { Events, Notifications, Policy, Admin, Login } from './Manage'
 import { restoreExamples, probeRows } from './model'
 import './studio.css'
 import './monitoring.css'
+import './workbench.css'
 
 const pages = {
   brief: ['今日简报', Newspaper, Dashboard],
@@ -53,7 +54,9 @@ const pages = {
   login: ['登录', UserCircle, Login],
 }
 const initial = new URLSearchParams(location.search)
-const key = 'pascal-studio-v1' + (initial.has('empty') ? '-new' : initial.has('review') ? '-review' : '')
+const key =
+  'pascal-studio-v1' +
+  (initial.has('empty') ? '-new' : initial.has('workbench') ? '-workbench' : initial.has('review') ? '-review' : '')
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(key))
@@ -66,7 +69,8 @@ function load() {
 }
 function route() {
   const q = new URLSearchParams(location.hash.slice(1) || location.search)
-  const view = q.get('view') || 'brief'
+  const path = q.get('view') || 'brief'
+  const view = path === 'overview' ? 'map' : path === 'time' ? 'incidents' : path
   return {
     view: Object.hasOwn(pages, view) || Object.hasOwn(tabs, view) ? view : 'brief',
     id: q.get('id') || q.get('project'),
@@ -74,6 +78,7 @@ function route() {
     cat: q.get('cat') === '服务器' ? '服务器与设备' : Object.hasOwn(groups, q.get('cat')) ? q.get('cat') : '全部资源',
     mode: q.get('mode'),
     focus: q.get('focus'),
+    point: q.get('point'),
   }
 }
 const branchFor = (v) =>
@@ -418,7 +423,7 @@ export function Studio() {
                 {entry(night ? '切换浅色' : '切换深色', night ? Sun : Moon, toggleTheme)}
               </div>
             </aside>
-            <main className="room" key={[s.id, v, r.id, r.env, r.cat, r.mode, r.focus].join('/')}>
+            <main className="room" key={[s.id, v, r.id, r.env, r.cat, r.mode, r.focus, r.point].join('/')}>
               {!edit && ['install', 'notices', 'audit'].includes(v) ? (
                 <p>只读成员无法进行此操作。请联系工作空间管理员。</p>
               ) : (

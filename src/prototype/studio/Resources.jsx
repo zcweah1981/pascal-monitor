@@ -304,7 +304,7 @@ export function Asset() {
               key={p.id}
               title={p.name}
               sub={visible(n) ? '在拓扑图定位' : '历史归属'}
-              onClick={() => go(visible(n) ? 'map' : 'overview', p.id, { env: n.env, focus: n.id })}
+              onClick={() => go(visible(n) ? 'map' : 'list', p.id, { env: n.env, focus: n.id })}
             />
           ))}
           {links.map((a) => (

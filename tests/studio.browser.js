@@ -39,11 +39,10 @@ async (base) => {
       for (const view of [
         'brief',
         'projects',
-        'overview',
         'map',
         'list',
         'perf',
-        'time',
+        'incidents',
         'assets',
         'asset',
         'install',

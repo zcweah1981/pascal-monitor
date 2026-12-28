@@ -18,11 +18,14 @@ export function Events() {
   if (ev && n)
     return (
       <>
-        <button className="crumb" onClick={() => go('events')}>
+        <button
+          className="crumb"
+          onClick={() => (r.mode === 'project' ? go('incidents', r.focus, { env: r.env }) : go('events'))}
+        >
           <ArrowLeft />
-          全部事件
+          {r.mode === 'project' ? '返回项目事件' : '全部事件'}
         </button>
-        <Header title={ev.title} sub={ev.scope + ' · ' + n.env + '环境 · ' + ev.at + ' 开始'}>
+        <Header title={ev.title} sub={ev.scope + ' · ' + ev.env + '环境 · ' + ev.at + ' 开始'}>
           {edit && !ev.ended && (
             <>
               <button className="outline" onClick={() => update('已调整通知', (e) => (e.muted = !e.muted))}>
@@ -66,9 +69,16 @@ export function Events() {
             <h3>可能影响</h3>
             <p>{ev.scope} · 以当时记录为准</p>
             <p>当时关联 · {ev.names.join('、') || '未记录'}。关联资源不一定发生故障。</p>
-            {n.projects.map((id) => (
-              <button key={id} className="link" onClick={() => go('map', id, { env: n.env, focus: n.id })}>
-                查看 {s.projects.find((p) => p.id === id)?.name} 拓扑图 <ArrowRight />
+            {(ev.scopeIds || n.projects).map((id) => (
+              <button
+                key={id}
+                className="link"
+                onClick={() =>
+                  go('map', id, { env: ev.env, focus: n.id, ...(ev.frames?.length ? { mode: ev.id } : {}) })
+                }
+              >
+                查看 {s.projects.find((p) => p.id === id)?.name} {ev.frames?.length ? '故障时拓扑' : '实时拓扑'}{' '}
+                <ArrowRight />
               </button>
             ))}
             <h3>下一步</h3>

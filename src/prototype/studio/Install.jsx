@@ -59,9 +59,11 @@ export function Install() {
   function pick(id) {
     setId(id)
     stage('生产')
+    associate('')
   }
   function preview() {
     warn('')
+    associate('')
     let choices = []
     if (host) {
       const existing = s.nodes.find((a) => a.type === '服务器' && a.id === r.focus && (visible(a) || a.pairing))
@@ -82,12 +84,17 @@ export function Install() {
               types[c.cat] || c.cat,
               [],
               c.reading,
-              { host: c.id === 'vps' ? undefined : machine, discovery: c.key, proof: c.proof },
+              {
+                env: old?.env || (c.group === 3 ? '测试' : env),
+                host: c.id === 'vps' ? undefined : machine,
+                discovery: c.key,
+                proof: c.proof,
+              },
             ),
             selected: c.id === 'vps' || (c.recommended && (!old || visible(old))),
             locked: old?.state === 'removed' && !owner,
             restore: old && !visible(old),
-            group: c.group,
+            group: c.group === 3 ? 1 : c.group,
             old: !!old,
           }
         })
@@ -138,6 +145,7 @@ export function Install() {
   }
   function submit() {
     change('已确认接入 · ' + methods[mode][1], (d) => {
+      if (!host && !p.envs.includes(env)) d.projects.find((a) => a.id === pid).envs.push(env)
       const addEdge = (a, b) => {
         if (a && b && a !== b && !d.edges.some((e) => e[0] === a && e[1] === b)) d.edges.push([a, b])
       }
@@ -156,6 +164,8 @@ export function Install() {
             pr = project(uid(), names[g])
             d.projects.push(pr)
           }
+          for (const n of chosen.filter((item) => !item.group || item.group === g))
+            if (!pr.envs.includes(n.env)) pr.envs.push(n.env)
           return [g, pr.id]
         })
         const projectsFor = (n) => mapped.filter(([g]) => !n.group || n.group === g).map(([, id]) => id)
@@ -205,16 +215,14 @@ export function Install() {
     next(3)
   }
   const others = s.nodes.filter((n) => visible(n) && n.projects.includes(pid) && n.env === env)
-  const selectedProject = (
+  const selectedProject = p && (
     <>
       <Field label="所属项目">
         <Select label="所属项目" options={s.projects} value={pid || ''} onChange={pick} />
       </Field>
-      {p?.envs.length > 1 && (
-        <Field label="环境">
-          <Select label="环境" options={p.envs} value={env} onChange={stage} />
-        </Field>
-      )}
+      <Field label="环境" hint="生产服务正式用户，测试用于验证。确认后会在当前项目内建立缺少的环境。">
+        <Select label="环境" options={[...new Set([...p.envs, '测试'])]} value={env} onChange={stage} />
+      </Field>
     </>
   )
   const samples = chosen.map((n) => node(n.id)).filter(Boolean)
@@ -430,7 +438,7 @@ export function Install() {
           <h2>{step === 1 ? '确认发现结果' : '预览监控项'}</h2>
           <p>
             {step === 1
-              ? '扫描完成。共享主机只登记一次，取消勾选可排除资源。'
+              ? '请逐项确认项目和环境。自动识别仅供参考，取消勾选可排除资源。跨环境关系不在同一张拓扑里展示。'
               : (host ? label : p.name + ' · ' + env + '环境') + ' · 确认前不会添加监控。'}
           </p>
           {limited === '容器权限不足' && <p className="warn">容器权限不足，仅显示可见资源。已有记录会保留。</p>}
@@ -447,15 +455,26 @@ export function Install() {
                 )}{' '}
                 {n.name}
                 <small>
-                  {n.type} · {n.old ? '复用已有记录' : n.proof || '新增检查'}
+                  {n.type} · {n.env}环境 · {n.old ? '复用已有记录' : n.proof || '新增检查'}
                 </small>
               </label>
+              {step === 1 && !n.old && (
+                <Select
+                  label={n.name + ' 环境'}
+                  value={n.env}
+                  options={[...new Set(['生产', '测试', env])]}
+                  onChange={(v) => set(rows.map((a) => (a === n ? { ...a, env: v } : a)))}
+                />
+              )}
               {step === 1 && n.group !== 0 && !n.old ? (
                 <Select
                   label={n.name + ' 归属'}
                   value={n.group}
                   options={[
-                    ...names.map((name, id) => ({ name, id })).slice(1),
+                    ...names
+                      .map((name, id) => ({ name, id }))
+                      .slice(1)
+                      .filter((x) => x.id !== 3),
                     ...s.projects.filter((p) => !names.includes(p.name)),
                   ]}
                   onChange={(g) =>

@@ -3,6 +3,8 @@ import {
   ArrowRight,
   ArrowsClockwise,
   CaretRight,
+  ClockCounterClockwise,
+  GearSix,
   CheckCircle,
   Cube,
   Triangle,
@@ -23,13 +25,13 @@ import {
   Select,
   Field,
   Modal,
-  Empty,
   useStudio,
   icons,
   Confirm,
 } from './UI'
 import { tabs, levels, groupNodes, health, active, visible, describe, project, uid, isIssue, merge } from '../workspace'
-import { layoutGraph, metric, relation, roles, reading } from './model'
+import { Timeline, Incidents, Trends } from './Workbench'
+import { layoutGraph, projectEvents, snapshot, metric, relation, roles, reading } from './model'
 import { Inventory } from './Resources'
 import { Plot } from '../Charts'
 import { use } from 'echarts/core'
@@ -136,12 +138,23 @@ export function Dashboard() {
                     : projects.length + ' 个项目当前正常'
                 }
                 action={event ? '查看事件' : lead ? '查看项目' : '全部项目'}
-                click={() => (event ? go('events', event.id) : lead ? go('map', lead.p.id) : go('projects'))}
+                click={() =>
+                  event
+                    ? go('events', event.id)
+                    : lead
+                      ? go('map', lead.p.id, { env: issue?.env || lead.p.envs[0] })
+                      : go('projects')
+                }
               >
                 {issue?.state === 'late' && node('web')?.state === 'ok'
                   ? lead.p.name + '的网站可以访问，但后台任务已 12 分钟没有上报。'
                   : lead
-                    ? lead.p.name + ' · ' + (issue?.name || '监控范围') + ' · ' + (levels[lead.status] || '未接入资源')
+                    ? lead.p.name +
+                      (issue ? ' · ' + issue.env + '环境' : '') +
+                      ' · ' +
+                      (issue?.name || '监控范围') +
+                      ' · ' +
+                      (levels[lead.status] || '未接入资源')
                     : '近期检查均已通过，没有需要处理的异常。'}
               </Hint>
               <div className="sectionTitle">
@@ -186,7 +199,11 @@ export function Dashboard() {
                   x.nodes.filter(active).length + ' / ' + x.nodes.length
                 ),
                 <span className="spread">
-                  <Status value={x.status} />
+                  <Status value={x.status}>
+                    {daily && x.p.envs.length > 1 && x.nodes.some(isIssue)
+                      ? x.nodes.find(isIssue).env + ' · ' + levels[x.status]
+                      : null}
+                  </Status>
                   <CaretRight />
                 </span>,
               ]}
@@ -224,14 +241,14 @@ export function Dashboard() {
     </>
   )
 }
-function Topology({ p, nodes, manage, show }) {
+function Topology({ p, nodes, manage, show, graph, frame, events, open, live, index, seek, details, event }) {
   const { s, r, go, edit, asset, night, change } = useStudio()
   const [picked, pick] = useState(r.focus)
   const [from, setFrom] = useState(nodes[0]?.id),
     [to, setTo] = useState(nodes[1]?.id)
   const byId = (id) => nodes.find((n) => n.id === id)
-  const edges = s.edges.filter(([a, b]) => byId(a) && byId(b))
-  const chosen = byId(picked) || nodes.find(isIssue) || nodes[0]
+  const edges = graph.edges.filter(([a, b]) => byId(a) && byId(b))
+  const chosen = byId(picked) || byId(event?.node) || nodes.find(isIssue) || nodes[0]
   const focus = useRef()
   useLayoutEffect(() => {
     const el = focus.current,
@@ -245,9 +262,9 @@ function Topology({ p, nodes, manage, show }) {
   if (!chosen)
     return (
       <Hint
-        title="还没有可显示的节点"
-        action={edit ? '添加监控' : null}
-        click={() => go('install', p.id, { env: r.env })}
+        title={frame ? '此时没有可回看的节点' : '还没有可显示的节点'}
+        action={frame ? '返回实时' : edit ? '添加监控' : null}
+        click={frame ? live : () => go('install', p.id, { env: r.env })}
       >
         确认资源后，可从这里查看各环节的检查结果。
       </Hint>
@@ -256,11 +273,16 @@ function Topology({ p, nodes, manage, show }) {
   const near = edges.filter((edge) => edge.includes(chosen.id)).flat()
   const issue = nodes.find(isIssue)
   const entry = nodes.find((n) => n.type === '网站') || nodes.find((n) => n.type === '接口')
-  const probes = s.probes.filter((probe) => byId(probe.target))
+  const probes = frame ? [] : s.probes.filter((probe) => byId(probe.target))
+  const historyEvents = events.filter((e) => e.frames?.length)
   const summary =
     [
-      entry && '公网入口' + (entry.state === 'ok' ? '可访问' : ' · ' + levels[entry.state]),
-      issue && issue.name + ' · ' + levels[issue.state],
+      entry &&
+        '公网入口' +
+          (entry.state === 'ok'
+            ? '可访问'
+            : ' · ' + (entry.state === 'down' && frame ? entry.detail : levels[entry.state])),
+      issue && issue !== entry && issue.name + ' · ' + levels[issue.state],
       !issue && nodes.filter((n) => n.state !== 'ok').length > 0 ? '部分检查未就绪' : null,
     ]
       .filter(Boolean)
@@ -314,71 +336,122 @@ function Topology({ p, nodes, manage, show }) {
   const close = () => show(false)
   return (
     <>
-      <div className="sectionTitle compact">
-        <Status value={health(nodes)}>{summary}</Status>
-        <small>
+      <div className="statusStrip">
+        <b className="boardMode">{frame ? '历史' : '实时'}</b>
+        <Status value={health(nodes)}>
+          {frame ? frame.at + ' · ' : ''}
+          {summary}
+        </Status>
+        <span>
           {nodes.filter((a) => a.state === 'ok').length} / {nodes.length} 项正常
-        </small>
+        </span>
+        {reading(entry, 'ms') != null && (
+          <span>
+            响应 <b>{reading(entry, 'ms')} ms</b>
+          </span>
+        )}
+        {frame ? (
+          <button className="outline" onClick={live}>
+            返回实时
+          </button>
+        ) : (
+          <button className="link" onClick={() => go('incidents', p.id, { env: r.env })}>
+            {events.filter((e) => !e.ended).length} 条未恢复 <CaretRight />
+          </button>
+        )}
       </div>
-      <div className="topo">
-        <div className="canvasScroll">
-          <div className="canvas" style={{ height, minWidth: cols * 186, '--node-width': 79 / cols + '%' }}>
-            <Plot className="wires" make={connections} />
-            {nodes.map((n, i) => {
-              const I = n.name === 'Vercel' ? Triangle : n.name === 'Supabase' ? Lightning : icons[n.type] || Cube
-              return (
-                <button
-                  className={'graphItem ' + (chosen === n ? 'selected ' : '') + n.state}
-                  aria-pressed={chosen === n}
-                  data-neighbor={near.includes(n.id)}
-                  ref={chosen === n ? focus : null}
-                  key={n.id}
-                  title={n.name}
-                  style={{ left: layout[i][0] + '%', top: layout[i][1] + '%' }}
-                  onClick={() => selectNode(n.id)}
-                >
-                  <I />
-                  <span>
-                    <small>{n.type}</small>
-                    <b>{n.name}</b>
-                    <small>
-                      {n.state !== 'ok'
-                        ? levels[n.state]
-                        : reading(n, 'days') != null
-                          ? '剩余 ' + reading(n, 'days') + ' 天'
-                          : reading(n, 'cpu') != null
-                            ? 'CPU ' + reading(n, 'cpu') + '%'
-                            : reading(n, 'ms') != null
-                              ? (n.detail.match(/^HTTP (\d{3})/)?.[1] ? n.detail.slice(5, 8) + ' · ' : '') +
-                                reading(n, 'ms') +
-                                ' ms'
-                              : n.detail}
-                    </small>
-                  </span>
-                  {n.state === 'ok' && <CheckCircle weight="fill" />}
-                </button>
-              )
-            })}
+      <div className="topo boardMap">
+        <div className="scopeGraph">
+          <div className="canvasScroll">
+            <div
+              className="canvas"
+              style={{
+                height: frame && height <= 370 ? 315 : height,
+                minWidth: cols * 186,
+                '--node-width': 79 / cols + '%',
+              }}
+            >
+              <Plot className="wires" make={connections} />
+              {nodes.map((n, i) => {
+                const I = n.name === 'Vercel' ? Triangle : n.name === 'Supabase' ? Lightning : icons[n.type] || Cube
+                return (
+                  <button
+                    className={'graphItem ' + (chosen === n ? 'selected ' : '') + n.state}
+                    aria-pressed={chosen === n}
+                    data-neighbor={near.includes(n.id)}
+                    ref={chosen === n ? focus : null}
+                    key={n.id}
+                    title={n.name}
+                    style={{ left: layout[i][0] + '%', top: layout[i][1] + '%' }}
+                    onClick={() => selectNode(n.id)}
+                  >
+                    <I />
+                    <span>
+                      <small>{n.type}</small>
+                      <b>{n.name}</b>
+                      <small>
+                        {n.state !== 'ok'
+                          ? levels[n.state]
+                          : ['证书', '域名'].includes(n.type) && reading(n, 'days') != null
+                            ? '剩余 ' + reading(n, 'days') + ' 天'
+                            : reading(n, 'cpu') != null
+                              ? 'CPU ' + reading(n, 'cpu') + '%'
+                              : reading(n, 'ms') != null
+                                ? (n.detail.match(/^HTTP (\d{3})/)?.[1] ? n.detail.slice(5, 8) + ' · ' : '') +
+                                  reading(n, 'ms') +
+                                  ' ms'
+                                : n.detail}
+                      </small>
+                    </span>
+                    {n.state === 'ok' && <CheckCircle weight="fill" />}
+                  </button>
+                )
+              })}
+            </div>
+            <small className="legend">
+              <ArrowRight /> 实线为依赖，虚线为承载或关联
+            </small>
           </div>
-          <small className="legend">
-            <ArrowRight /> 实线为依赖，虚线为承载或关联
-          </small>
+          {event ? (
+            <Timeline {...{ events, event, index, seek, open, details }} />
+          ) : (
+            <div className="recentStrip">
+              <ClockCounterClockwise />
+              <b>故障时间轴</b>
+              {historyEvents.length ? (
+                <>
+                  <span>
+                    {historyEvents[0].at} · {historyEvents[0].title}
+                  </span>
+                  <Status value={historyEvents[0].ended ? 'ok' : 'late'}>{historyEvents[0].phase}</Status>
+                  <button className="link" onClick={() => open(historyEvents[0])}>
+                    回看拓扑 <ArrowRight />
+                  </button>
+                </>
+              ) : (
+                <small>{events.length ? '历史事件未保存拓扑' : '当前环境暂无故障记录'}</small>
+              )}
+            </div>
+          )}
         </div>
         <aside className="inspector" aria-live="polite">
           <small>
+            {frame ? frame.at + ' · 历史记录 · ' : ''}
             {chosen.type} · {chosen.env}环境
           </small>
           <h2>{chosen.name}</h2>
           <p>{roles[chosen.type]}</p>
           <Status value={chosen.state}>{chosen.state === 'late' ? '上报中断' : levels[chosen.state]}</Status>
-          <p>{chosen.state === 'ok' || chosen.state === 'late' ? chosen.detail : describe(chosen)[0]}</p>
+          <p>{frame || chosen.state === 'ok' || chosen.state === 'late' ? chosen.detail : describe(chosen)[0]}</p>
           <small>
             {chosen.provider || chosen.source || (chosen.host || chosen.type === '服务器' ? 'Agent' : '控制台')} ·{' '}
-            {chosen.state === 'ok'
-              ? '最近检查 09:42'
-              : chosen.run?.heartbeat
-                ? '最近心跳 ' + chosen.run.heartbeat
-                : '暂无有效读数'}
+            {frame
+              ? '存档于 ' + frame.at
+              : chosen.state === 'ok'
+                ? '最近检查 09:42'
+                : chosen.run?.heartbeat
+                  ? '最近心跳 ' + chosen.run.heartbeat
+                  : '暂无有效读数'}
           </small>
           <hr />
           {edges
@@ -419,11 +492,23 @@ function Topology({ p, nodes, manage, show }) {
               ，关联不代表已发生故障。
             </p>
           )}
-          <h3>下一步</h3>
-          <p>{describe(chosen)[1]}</p>
-          <button className="primary" onClick={() => asset(chosen)}>
-            查看{chosen.type}详情 <ArrowRight />
-          </button>
+          {frame ? (
+            <>
+              <h3>当时的记录</h3>
+              <p>{frame.label} · 仅显示此刻已保存的节点和关系。</p>
+              <button className="primary" onClick={() => details(event)}>
+                查看事件详情 <ArrowRight />
+              </button>
+            </>
+          ) : (
+            <>
+              <h3>下一步</h3>
+              <p>{describe(chosen)[1]}</p>
+              <button className="primary" onClick={() => asset(chosen)}>
+                查看{chosen.type}详情 <ArrowRight />
+              </button>
+            </>
+          )}
         </aside>
       </div>
       {probes.map((probe) => (
@@ -442,7 +527,7 @@ function Topology({ p, nodes, manage, show }) {
                 : probe.ms + ' ms'}
         </Line>
       ))}
-      {manage && (
+      {manage && !frame && (
         <Modal title="管理依赖" close={close}>
           <p>箭头由使用方指向依赖项。变更会影响共享这两个节点的项目。</p>
           {edges.map(([a, b]) => (
@@ -473,80 +558,6 @@ function Topology({ p, nodes, manage, show }) {
   )
 }
 
-function Performance({ nodes }) {
-  const valid = nodes.filter((n) => metric(n) != null)
-  const [id, pick] = useState(''),
-    [hours, range] = useState('24')
-  const n = valid.find((x) => x.id === id) || valid[0]
-  if (!n) return <Empty>还没有可绘制的性能读数。请检查采集状态。</Empty>
-  const cpu = ['服务器', '容器'].includes(n.type)
-  const v = metric(n)
-  return (
-    <>
-      <div className="sectionTitle">
-        <Select label="查看指标" options={valid} value={n.id} onChange={pick} />
-        <Select
-          label="时间范围"
-          options={['1', '24', '168'].map((id) => ({ id, name: '近 ' + id + ' 小时' }))}
-          value={hours}
-          onChange={range}
-        />
-      </div>
-      <h3>{cpu ? 'CPU 使用率 (%)' : '响应时间 (ms)'}</h3>
-      <Trend large hours={+hours} value={v} unit={cpu ? '%' : ' ms'} />
-      <p>最近读数 · {n.detail}。移动到曲线上查看对应时刻的值。</p>
-    </>
-  )
-}
-function Replay({ events }) {
-  const [i, set] = useState(0),
-    [point, slide] = useState(0)
-  const e = events[i]
-  if (!e) return <Empty>这个环境尚未发生事件。</Empty>
-  return (
-    <>
-      <div className="sectionTitle">
-        <h2>历史回放</h2>
-        <Select
-          label="选择事件"
-          value={String(i)}
-          options={events.map((o, j) => ({ id: String(j), name: o.at + ' · ' + o.title }))}
-          onChange={(v) => {
-            set(+v)
-            slide(0)
-          }}
-        />
-      </div>
-      <p>拖动时间轴，查看当时的检查结果。资源按发生时的记录展示。</p>
-      <div className="scopeBar">
-        {['发现异常', '影响范围', ...(e.ended ? ['恢复确认'] : [])].map((stage, j) => (
-          <button
-            key={stage}
-            className={point === j ? 'outline' : 'link'}
-            aria-pressed={point === j}
-            onClick={() => slide(j)}
-          >
-            {stage}
-          </button>
-        ))}
-      </div>
-      <input
-        aria-label="回放时间"
-        type="range"
-        min="0"
-        max={e.ended ? 2 : 1}
-        value={point}
-        onChange={(ev) => slide(+ev.target.value)}
-      />
-      <Line
-        title={point === 0 ? e.at + ' · ' + e.title : point === 1 ? '影响范围核对' : e.ended + ' · 已恢复'}
-        sub={point === 0 ? e.proof : point === 1 ? e.scope : '已通过复测'}
-      />
-      <Line title="当时的关联资源" sub={e.names.join('、') || '未记录'} />
-      {e.ended ? <Line title={e.ended + ' · 已恢复'} sub="复测通过，告警已结束。" /> : <p>尚未收到恢复结果。</p>}
-    </>
-  )
-}
 export function Project() {
   const { s, r, go, change, edit } = useStudio()
   const [manage, show] = useState(false)
@@ -554,107 +565,133 @@ export function Project() {
   const [dialog, open] = useState(''),
     [name, input] = useState(''),
     [to, target] = useState('')
+  const [step, setStep] = useState(r.point == null ? null : Number(r.point))
   if (!p) return <Hint title="还没有项目" action="返回简报" click={() => go('brief')} />
   const env = p.envs.includes(r.env) ? r.env : p.envs[0],
     nodes = groupNodes(s, p.id, env)
-  const events = s.events.filter((e) =>
-    e.scopeIds ? e.scopeIds.includes(p.id) && e.env === env : nodes.some((n) => n.id === e.node),
-  )
+  const events = projectEvents(s, p.id, env)
+  const event = r.view === 'map' && events.find((e) => e.id === r.mode && e.frames?.length)
+  const index = event
+    ? Math.min(
+        event.frames.length - 1,
+        Math.max(0, Number.isInteger(step) ? step : event.frames.findIndex((f) => f.at === event.at)),
+      )
+    : 0
+  const frame = event?.frames?.[index]
+  const graph = frame ? snapshot(frame, p.id, env) : { nodes, edges: s.edges }
+  const seek = (i) => {
+    setStep(i)
+    const q = new URLSearchParams(location.hash.slice(1) || location.search)
+    q.set('point', String(i))
+    window.history.replaceState(window.history.state, '', '#' + q)
+  }
+  const history = (e, i) =>
+    go('map', p.id, { env, mode: e.id, focus: e.node, ...(Number.isInteger(i) ? { point: i } : {}) })
+  const details = (e) => go('events', e.id, { mode: 'project', focus: p.id, env })
+  const live = () => go('map', p.id, { env, ...(event ? { focus: event.node } : {}) })
   const close = () => open(''),
-    other = s.projects.filter((a) => p !== a)
-  const view = (key, environment = env) =>
-    go(key, p.id, { env: environment, ...(environment === env && r.focus ? { focus: r.focus } : {}) })
-  const issue = nodes.find(isIssue)
+    other = s.projects.filter((a) => a.id !== p.id)
+  const view = (key, environment = env) => {
+    if (key === r.view && environment === env) return
+    go(key, p.id, {
+      env: environment,
+      ...(environment === env && r.focus ? { focus: r.focus } : {}),
+      ...(environment === env && frame && key === 'perf' ? { mode: event.id, point: index } : {}),
+    })
+  }
   return (
     <>
       <button className="crumb" onClick={() => go('projects')}>
         <ArrowLeft />
-        项目　·　{r.view === 'map' ? '依赖与影响' : tabs[r.view]}
+        全部项目
       </button>
-      <div className="projectTitleLine">
+      <div className="projectTitleLine boardTitle">
         <h1>{p.name}</h1>
-        <Select
-          label="切换环境"
-          value={env}
-          options={p.envs.map((id) => ({ id, name: id + '环境' }))}
-          onChange={(v) => view(r.view, v)}
-        />
-        {edit && r.view === 'map' && (
-          <button className="outline" disabled={!nodes.length} onClick={() => show(true)}>
-            管理依赖
-          </button>
+        {p.envs.length > 3 ? (
+          <Select
+            label="切换环境"
+            value={env}
+            options={p.envs.map((id) => ({ id, name: id + '环境' }))}
+            onChange={(v) => view(r.view, v)}
+          />
+        ) : (
+          <div className="envSwitch" role="group" aria-label="切换环境">
+            {p.envs.map((a) => (
+              <button
+                key={a}
+                aria-pressed={a === env}
+                title={a === '生产' ? '正式用户正在使用的服务' : a === '测试' ? '上线前验证与预览使用的服务' : a}
+                onClick={() => a !== env && view(r.view, a)}
+              >
+                {a}环境
+              </button>
+            ))}
+          </div>
         )}
-        {edit && r.view === 'overview' && (
-          <button className="outline" onClick={() => open('项目设置')}>
-            项目设置
-          </button>
+        {edit && !frame && (
+          <div className="actions">
+            {r.view === 'map' && nodes.length > 0 && (
+              <button className="outline manageLinks" onClick={() => show(true)}>
+                管理依赖
+              </button>
+            )}
+            <button className="outline square" title="项目设置" aria-label="项目设置" onClick={() => open('项目设置')}>
+              <GearSix />
+            </button>
+          </div>
         )}
       </div>
       <Tabs options={tabs} value={r.view} change={(v) => view(v)} />
-      {r.view === 'overview' && (
+      {r.view === 'map' && (
+        <Topology
+          {...{
+            nodes: graph.nodes,
+            graph,
+            p,
+            manage,
+            show,
+            event,
+            index,
+            frame,
+            seek,
+            live,
+            details,
+            events,
+            open: history,
+          }}
+        />
+      )}
+      {r.view === 'list' && (
         <>
-          <Hint
-            title={
-              issue
-                ? issue.name + ' · ' + levels[issue.state]
-                : health(nodes) === 'ok'
-                  ? '当前检查正常'
-                  : levels[health(nodes)] || '还没有监控资源'
-            }
-            action={nodes.length ? '查看拓扑图' : edit ? '添加监控' : ''}
-            click={() => (nodes.length ? view('map') : go('install', p.id, { env }))}
-          >
-            {issue
-              ? describe(issue)[0]
-              : nodes.length
-                ? nodes.filter(active).length + ' 项已启用检查，共 ' + nodes.length + ' 项资源。'
-                : '请先接入一个网址、服务器或托管平台。'}
-          </Hint>
-          <div className="columns">
-            <section>
-              <div className="sectionTitle">
-                <h2>服务状态</h2>
-                <button className="link" onClick={() => view('list')}>
-                  全部明细
-                  <ArrowRight />
-                </button>
-              </div>
-              {nodes.slice(0, 6).map((n) => (
-                <Line key={n.id} title={n.name} sub={n.type} onClick={() => go('map', p.id, { env, focus: n.id })}>
-                  <Status value={n.state} />
-                </Line>
-              ))}
-            </section>
-            <section>
-              <h2>最近事件</h2>
-              {events.slice(0, 4).map((e) => (
-                <Line key={e.id} title={e.title} sub={e.at + ' · ' + e.phase} onClick={() => go('events', e.id)} />
-              ))}
-              {!events.length && <p>暂无事件</p>}
-              {edit && (
-                <div className="actions">
-                  <button className="outline" onClick={() => go('install', p.id, { env })}>
-                    添加监控
-                  </button>
-                  <button onClick={() => go('policy', p.id, { env })}>环境策略</button>
-                </div>
-              )}
-            </section>
+          <div className="spread boardHeading">
+            <b>
+              {env}环境 · {nodes.length} 项资源
+            </b>
+            {edit && (
+              <button className="outline" onClick={() => go('install', p.id, { env })}>
+                <Plus />
+                添加监控
+              </button>
+            )}
           </div>
+          <Inventory nodes={nodes} embedded />
         </>
       )}
-      {r.view === 'map' && <Topology {...{ nodes, p, manage, show }} />}
-      {r.view === 'list' && <Inventory nodes={nodes} embedded />}
-      {r.view === 'perf' && <Performance nodes={nodes} />}
-      {r.view === 'time' && <Replay events={events} />}
+      {r.view === 'perf' && (
+        <Trends {...{ nodes, events, env, open: history, locate: (n) => go('map', p.id, { env, focus: n.id }) }} />
+      )}
+      {r.view === 'incidents' && <Incidents {...{ events, env, open: history, details }} />}
       {dialog === '项目设置' && (
         <Modal title={dialog} close={close}>
+          <p>{env}环境 · 切换环境会一起切换拓扑、资源、趋势和事件。生产用于对外服务，测试用于预览或验证。</p>
+          <Line title="添加监控" sub={'接入到' + env + '环境'} onClick={() => go('install', p.id, { env })} />
+          <Line title="环境策略" sub="在全局监控策略中查看或覆盖默认规则" onClick={() => go('policy', p.id, { env })} />
           {['重命名', '添加环境', ...(other.length ? ['合并项目'] : [])].map((t) => (
             <Line
               key={t}
               title={t}
               onClick={() => {
-                input(t === '重命名' ? p.name : '')
+                input(t === '重命名' ? p.name : t === '添加环境' && !p.envs.includes('测试') ? '测试' : '')
                 target(other[0]?.id)
                 open(t)
               }}
@@ -680,13 +717,17 @@ export function Project() {
       )}
       {['重命名', '添加环境'].includes(dialog) && (
         <Modal title={dialog} close={close}>
-          <Field label={dialog === '重命名' ? '项目名称' : '环境名称'}>
+          <Field
+            label={dialog === '重命名' ? '项目名称' : '环境名称'}
+            hint={dialog === '添加环境' ? '例如「测试」，名称中不含斜杠。新环境独立接入资源，初始沿用全局策略。' : null}
+          >
             <input autoFocus value={name} onChange={(e) => input(e.target.value)} />
           </Field>
           <button
             className="primary"
             disabled={
               !name.trim() ||
+              (dialog === '添加环境' && name.includes('/')) ||
               (dialog === '重命名' ? s.projects.some((x) => x.name === name.trim()) : p.envs.includes(name.trim()))
             }
             onClick={() => {
@@ -696,7 +737,7 @@ export function Project() {
                 else obj.envs.push(name.trim())
               })
               close()
-              if (dialog === '添加环境') view('overview', name.trim())
+              if (dialog === '添加环境') view('map', name.trim())
             }}
           >
             保存

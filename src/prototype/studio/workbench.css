@@ -1,0 +1,394 @@
+.studio .boardTitle .actions {
+  margin-left: auto;
+}
+.studio .boardTitle button {
+  margin: 0;
+}
+.studio .envSwitch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 10px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.studio .envSwitch button {
+  height: 32px;
+  padding: 0 12px;
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 500;
+}
+.studio .envSwitch button[aria-pressed='true'],
+.studio .milestones button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 650;
+}
+.studio .statusStrip,
+.studio .recentStrip,
+.studio .railControls,
+.studio .compareBar,
+.studio .milestones {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.studio .statusStrip {
+  gap: 12px 22px;
+  min-height: 38px;
+}
+.studio .statusStrip > span:not(.signal),
+.studio .recentStrip > span:not(.signal) {
+  font-size: 14px;
+  color: var(--sub);
+}
+.studio .statusStrip button,
+.studio .recentStrip button {
+  margin-left: auto;
+}
+.studio .boardMap {
+  margin-top: 12px;
+  align-items: start;
+}
+.studio .scopeGraph {
+  min-width: 0;
+}
+.studio .recentStrip {
+  border-block: 1px solid var(--line);
+  margin-top: 18px;
+  padding: 10px 0;
+  gap: 8px 12px;
+  font-size: 14px;
+}
+.studio .recentStrip > svg,
+.studio .replayPanel b > svg {
+  color: var(--accent);
+}
+.studio .boardMap .graphItem:is(.down, .offline) {
+  border-color: var(--bad);
+}
+.studio .boardMap .graphItem:is(.down, .offline) small:last-child {
+  color: var(--bad);
+}
+.studio .replayPanel {
+  padding-top: 15px;
+  margin-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.studio .replayPanel b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.studio .replayPanel select {
+  max-width: min(100%, 340px);
+}
+.studio .railControls {
+  gap: 4px;
+  margin: 8px 0;
+}
+.studio .railControls button {
+  padding: 6px;
+  height: 32px;
+  min-width: 30px;
+}
+.studio .railControls strong {
+  font-size: 14px;
+  color: var(--accent);
+  min-width: 155px;
+}
+.studio :is(.railControls, .compareBar) input[type='range'] {
+  flex: 1;
+  min-width: 100px;
+  margin: 0 8px;
+  height: 28px;
+  cursor: pointer;
+}
+.studio .milestones {
+  gap: 3px;
+  justify-content: space-between;
+}
+.studio .milestones button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px;
+  font-size: 14px;
+  color: var(--sub);
+  font-weight: 500;
+}
+.studio .milestones button span {
+  font-weight: 650;
+}
+.studio .boardHeading {
+  margin: 12px 0;
+}
+.studio .boardHeading h2 {
+  margin-bottom: 5px;
+}
+.studio .compareChoices {
+  margin: 0;
+  padding: 0 0 12px;
+  border: 0;
+}
+.studio .compareChoices summary {
+  color: var(--accent);
+  font-size: 14px;
+}
+.studio .compareChoices label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.studio .compareBar {
+  background: var(--tint);
+  color: var(--accent);
+  padding: 6px 14px;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.studio .syncRow,
+.studio .axisLabels {
+  display: grid;
+  grid-template-columns: minmax(110px, 18%) minmax(0, 1fr) 140px;
+  gap: 16px;
+  align-items: center;
+}
+.studio .syncRow {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+}
+.studio .syncChart {
+  height: 84px;
+  cursor: crosshair;
+  background: linear-gradient(transparent 49%, var(--edge) 50%, transparent 51%);
+}
+.studio .seriesLabel,
+.studio .seriesValue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 5px;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.studio .seriesLabel {
+  white-space: normal;
+}
+.studio .seriesLabel:hover b {
+  color: var(--accent);
+}
+.studio .seriesValue {
+  align-items: flex-end;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.studio .seriesValue button {
+  font-size: 13px;
+  padding: 0;
+}
+.studio .axisLabels {
+  margin: 8px 0 16px;
+  font-size: 14px;
+}
+.studio .axisLabels small:nth-child(2) {
+  justify-self: center;
+}
+.studio .axisLabels small:last-child {
+  justify-self: end;
+}
+.studio .observation {
+  margin: 12px 0;
+  padding: 4px 16px;
+  border-left: 3px solid var(--accent);
+}
+.studio .observation p {
+  margin: 5px 0;
+  color: var(--sub);
+}
+@container studio (max-width:970px) {
+  .studio .boardMap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio .boardMap .scopeGraph {
+    display: contents;
+  }
+  .studio .boardMap .recentStrip {
+    grid-row: 3;
+  }
+  .studio .boardMap .replayPanel {
+    grid-row: 2;
+  }
+}
+@container studio (max-width:700px) {
+  .studio .boardTitle {
+    gap: 6px;
+  }
+  .studio .boardTitle h1 {
+    font-size: 22px;
+  }
+  .studio .boardTitle .envSwitch {
+    order: 3;
+    flex-basis: 100%;
+    width: 100%;
+  }
+  .studio .envSwitch button {
+    flex: 1;
+    padding: 0 4px;
+  }
+  .studio .boardTitle .actions {
+    gap: 6px;
+  }
+  .studio .boardTitle button.outline {
+    font-size: 13px;
+    height: 32px;
+    padding: 4px 6px;
+  }
+  .studio .boardTitle + .tabStrip {
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .studio .boardTitle + .tabStrip button {
+    padding: 9px 0;
+  }
+  .studio .statusStrip {
+    gap: 6px 10px;
+  }
+  .studio .statusStrip > .signal {
+    flex-basis: 100%;
+    white-space: normal;
+  }
+  .studio .statusStrip > span:not(.signal),
+  .studio .statusStrip button {
+    font-size: 13px;
+  }
+  .studio .milestones {
+    flex-wrap: nowrap;
+    overflow: auto;
+    justify-content: flex-start;
+  }
+  .studio .milestones button {
+    flex: none;
+  }
+  .studio .recentStrip,
+  .studio .replayPanel {
+    margin: 0;
+  }
+  .studio .compareBar {
+    gap: 6px;
+    padding: 5px 8px;
+    font-size: 14px;
+  }
+  .studio .syncRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .studio .seriesValue {
+    gap: 2px;
+    font-size: 15px;
+  }
+  .studio .syncChart {
+    grid-row: 2;
+    grid-column: 1/-1;
+    height: 66px;
+  }
+  .studio .axisLabels {
+    display: flex;
+    justify-content: space-between;
+    gap: 0;
+  }
+  .studio .axisLabels small {
+    font-size: 12px;
+  }
+}
+
+.studio .boardMode {
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 14px;
+}
+.studio .boardMap .inspector .line {
+  padding-block: 8px;
+}
+.studio .boardMap .inspector h3 {
+  margin: 10px 0 0;
+}
+.studio .boardMap .inspector p {
+  margin-bottom: 9px;
+}
+.studio .syncRow .seriesLabel {
+  min-width: 0;
+}
+@container studio (max-width:700px) {
+  .studio .statusStrip .boardMode + .signal {
+    flex: 1;
+    min-width: 70%;
+  }
+  .studio .compareBar input[type='range'] {
+    order: 3;
+    flex-basis: 100%;
+    margin: 0;
+  }
+  .studio .compareBar {
+    justify-content: space-between;
+  }
+  .studio .compareBar .link {
+    font-size: 13px;
+    padding-inline: 4px;
+  }
+  .studio .boardTitle h1 {
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+  .studio .recentStrip span:not(.signal) {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .studio .boardMap .canvasScroll {
+    max-height: 330px;
+  }
+}
+
+.studio .findings {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  font-size: 14px;
+}
+.studio .findings .link {
+  padding: 2px 0;
+  text-align: left;
+}
+.studio .findings small {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.studio .statusStrip .signal {
+  white-space: normal;
+  text-wrap: balance;
+}
+.studio .seriesValue b {
+  font-variant-numeric: tabular-nums;
+}
+@container studio (max-width:700px) {
+  .studio .findings {
+    gap: 4px 12px;
+  }
+  .studio .findings b {
+    width: 100%;
+  }
+  .studio .findings .link {
+    font-size: 13px;
+  }
+}

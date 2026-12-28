@@ -28,6 +28,8 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 ## 交互原型
 
+新版项目工作台可直接打开 [AgencyScope 生产拓扑](http://127.0.0.1:5206/?workbench&light&view=map&id=agency)、[故障回看](http://127.0.0.1:5206/?workbench&night&view=map&id=agency&mode=slow&focus=agencyweb)、[性能趋势](http://127.0.0.1:5206/?workbench&view=perf&id=agency)和[测试环境事件](http://127.0.0.1:5206/?workbench&view=incidents&id=agency&env=测试)。`?workbench` 使用独立本地样例。已有演示空间不会被重置，未存档的旧事件无法回放。
+
 使用 Node.js 22 或 24 与 npm，在仓库根目录执行。首次检出运行 `npm ci`，已有本项目服务时直接打开页面。
 
 ```powershell
@@ -84,6 +86,7 @@ try {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check open http://127.0.0.1:5206/ --browser=chrome
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/studio.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/studio-profiles.browser.js --raw
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/workbench.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
 } finally {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check close

@@ -13,7 +13,7 @@ export const levels = {
   offline: '已离线',
   unknown: '状态未知',
 }
-export const tabs = { map: '拓扑图', overview: '概览', list: '明细表', perf: '性能', time: '回放' }
+export const tabs = { map: '拓扑图', list: '资源明细', perf: '性能趋势', incidents: '事件记录' }
 export const groups = {
   全部资源: [],
   域名: ['域名'],
@@ -152,7 +152,34 @@ export function space(name, empty = false) {
       proof: '入口连续两次超时，随后三次检查通过。',
       names: ['网站', '证书', '控制台', 'SIGN'],
     },
+    {
+      id: 'slow',
+      node: 'agencyweb',
+      title: 'API 响应超时',
+      at: '09:16',
+      ended: '09:22',
+      phase: '已恢复',
+      scopeIds: ['agency'],
+      env: '生产',
+      scope: 'AgencyScope',
+      proof: '09:14 容器 CPU 升至 96%，09:16 接口请求超时。Redis 仍能响应。时间接近不能证明因果。',
+      names: ['AgencyScope API', 'agency-api', '华东节点', 'Redis'],
+    },
+    {
+      id: 'preflight',
+      node: 'preview',
+      title: '预览站返回 503',
+      at: '09:04',
+      ended: '09:08',
+      phase: '已恢复',
+      scopeIds: ['agency'],
+      env: '测试',
+      scope: 'AgencyScope',
+      proof: '预览站返回 503，测试节点仍在上报。09:08 复测通过。',
+      names: ['预览站', '测试节点'],
+    },
   ]
+  for (const e of events) e.frames = demoFrames({ nodes, edges }, e)
   return {
     id: uid(),
     name,
@@ -231,6 +258,108 @@ export function website(input, pid, env) {
     ...(u.protocol === 'https:' ? [resource(uid(), u.hostname, '证书', pid, '还有 64 天到期')] : []),
   ].map((n) => ({ ...n, env }))
 }
+// Preserve the observed graph at the time of the event, including nodes later archived or moved.
+export function capture(s, event, at, label) {
+  const nodes = s.nodes.filter(
+    (n) => visible(n) && n.env === event.env && n.projects.some((id) => event.scopeIds.includes(id)),
+  )
+  const ids = new Set(nodes.map((n) => n.id))
+  return {
+    at,
+    label,
+    nodes: nodes.map(
+      ({ id, type, name, state, detail, env, projects, host, provider, source, cpu, memory, ms, days, run }) => ({
+        id,
+        type,
+        name,
+        state,
+        detail: state === 'ok' || state === 'late' ? detail : describe({ state, type })[0],
+        env,
+        projects: projects.filter((id) => event.scopeIds.includes(id)),
+        host,
+        provider,
+        source,
+        cpu,
+        memory,
+        ms,
+        days,
+        run: run && { ...run },
+      }),
+    ),
+    edges: s.edges.filter(([a, b]) => ids.has(a) && ids.has(b)).map((e) => [...e]),
+  }
+}
+export function projectEvents(s, pid, env) {
+  return s.events.filter(
+    (e) => e.env === env && (e.scopeIds?.includes(pid) ?? groupNodes(s, pid, env).some((n) => n.id === e.node)),
+  )
+}
+// Use only the saved observations in this event, not today's measurements.
+export function eventComparison(event, nodes) {
+  const at = event.frames.find((f) => f.at === event.at)
+  if (!at) return []
+  const findings = []
+  for (const n of nodes) {
+    const cpu = ['服务器', '容器'].includes(n.type)
+    const points = event.frames
+      .filter((f) => f.at <= event.at)
+      .map((f) => ({ at: f.at, value: metric(f.nodes.find((a) => a.id === n.id) || {}) }))
+      .filter((p) => p.value != null)
+    if (points.length < 2) continue
+    const peak = points.reduce((a, b) => (b.value > a.value ? b : a))
+    const start = points[0].value
+    const current = points.at(-1)
+    if (peak.value > start && (cpu ? peak.value - start >= 20 : peak.value >= 2 * start && peak.value - start >= 50))
+      findings.push({
+        at: peak.at,
+        text: n.name + (cpu ? ' CPU ' : ' 响应 ') + start + ' → ' + peak.value + (cpu ? '%' : ' ms'),
+      })
+    else if (!cpu && current.at === event.at && current.value === start)
+      findings.push({ at: current.at, text: n.name + ' 仍为 ' + current.value + ' ms' })
+  }
+  return findings.sort((a, b) => a.at.localeCompare(b.at))
+}
+export function snapshot(frame, pid, env) {
+  const nodes = groupNodes(frame, pid, env)
+  return { nodes, edges: frame.edges.filter((edge) => edge.every((id) => nodes.some((n) => n.id === id))) }
+}
+function demoFrames(s, e) {
+  const frame = (at, label, changes = {}) => {
+    const f = capture(s, e, at, label)
+    for (const n of f.nodes) Object.assign(n, changes[n.id])
+    return f
+  }
+  if (e.id === 'slow')
+    return [
+      ['09:10', '故障前', 110, 13, 24, 3],
+      ['09:14', '容器负载升高', 850, 96, 81, 4],
+      ['09:16', '接口超时', null, 94, 83, 3],
+      ['09:19', '响应恢复中', 720, 56, 49, 4],
+      ['09:22', '复测通过', 128, 17, 29, 3],
+    ].map(([t, label, ms, cpu, host, cache]) =>
+      frame(t, label, {
+        agencyweb: {
+          ms,
+          state: ms == null ? 'down' : 'ok',
+          detail: ms == null ? '请求超时，未收到响应' : 'HTTP 200 · ' + ms + ' ms',
+        },
+        gateway: { cpu, detail: 'CPU ' + cpu + '%' },
+        east: { cpu: host, detail: 'CPU ' + host + '%' },
+        cache: { ms: cache, detail: '连接正常 · ' + cache + ' ms' },
+      }),
+    )
+  if (e.id === 'notice')
+    return [
+      frame('09:30', '收到心跳', { job: { state: 'pending', detail: '已收到心跳，尚无执行结果' } }),
+      frame(e.at, '错过截止时间'),
+    ]
+  return [
+    frame(e.at, e.id === 'history' ? '访问超时' : '预览站异常', {
+      [e.node]: { state: 'down', detail: e.id === 'history' ? '未收到响应' : 'HTTP 503' },
+    }),
+    frame(e.ended, '复测通过'),
+  ]
+}
 export function deliver(s, subject) {
   s.deliveries.unshift(
     ...s.channels
@@ -264,6 +393,7 @@ export function check(s, n, ok = true) {
   if (e && ok) {
     e.ended = '09:43'
     e.phase = '已恢复'
+    if (e.frames) e.frames.push(capture(s, e, e.ended, '复测通过'))
     if (!e.muted) deliver(s, '已恢复 · ' + e.title)
   }
   if (!ok && !e) {
@@ -288,6 +418,8 @@ export function check(s, n, ok = true) {
         .filter((x) => visible(x) && x.projects.some((id) => n.projects.includes(id)) && x.env === n.env)
         .map((x) => x.name),
     })
+    const event = s.events[0]
+    event.frames = [capture(s, event, event.at, '检查异常')]
     if (!muted) deliver(s, title)
   }
 }
@@ -303,6 +435,9 @@ export function archive(s, a, remove = false) {
 export function merge(s, from, to) {
   for (const n of s.nodes) n.projects = [...new Set(n.projects.map((id) => (id === from ? to : id)))]
   for (const e of s.events) if (e.scopeIds) e.scopeIds = [...new Set(e.scopeIds.map((id) => (id === from ? to : id)))]
+  for (const e of s.events)
+    for (const f of e.frames || [])
+      for (const n of f.nodes) n.projects = [...new Set(n.projects.map((id) => (id === from ? to : id)))]
   for (const env of s.projects.find((p) => p.id === from).envs) if (s.overrides) delete s.overrides[from + '/' + env]
   const target = s.projects.find((p) => p.id === to)
   target.envs = [...new Set([...target.envs, ...s.projects.find((p) => p.id === from).envs])]
