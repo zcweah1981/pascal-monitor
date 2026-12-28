@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import { scopeLabel } from './business.js'
+import { capacityRisks } from './capacity.js'
 import { checkAdvice, explainIssue, pressurePeers } from './checkAdvice.js'
 import { coverageLabel } from './briefing.js'
 import { describe, kinds } from './discovery.js'
@@ -45,13 +47,15 @@ export function IssueAdvice({ node, catalog, event, go }) {
 export function ProjectEffects({ node, catalog, event, go, collapsed=false }) {
   if (!node) return null
   const effects = projectEffects(node,catalog,event)
+  const priority = status => status.includes('异常') ? 0 : status.includes('风险') ? 1 : 2
+  effects.sort((a,b)=>priority(a.status)-priority(b.status))
   if (!effects.length) return collapsed ? null : <small>尚无已确认的项目归属或依赖路径。</small>
   const list = <div className="impactList">
     <small>{event?.Ended ? '以下为当前关系与读数，非事发快照。' : '按项目查看依赖路径。入口异常优先显示，不能据此判定整个项目中断。'}</small>
     {effects.map(({title,status,key,chain,count}) => {
       const project = catalog.projects.find(p => p.title === title)
       return project && <button key={project.id} onClick={() => go('projects',key ? '@impact/'+project.id+'/'+key : project.id)}>
-        <span>{title} · {status}{count>1 && '（共 '+count+' 个入口）'} →
+        <span>{scopeLabel(project)} · <span className={priority(status)<2?'warn':''}>{status}</span>{count>1 && '（共 '+count+' 个入口）'} →
           {chain && <small> · {chain}</small>}
         </span>
       </button>
@@ -155,12 +159,14 @@ export function CoverageBar({ health, count, locate }) {
 
 export function NodeImpact({ node, catalog, event, go, locate, detail, review, info }) {
   const { paths, causes } = nodeImpact(node, catalog, event)
+  const risks = capacityRisks(node)
   return (
     <>
       <small>
         {coverageLabel(node)}
         {node.latest?.At ? ' · 最近检查 ' + new Date(node.latest.At * 1000).toLocaleString('zh-CN') : ''}
       </small>
+      {!!risks.length && <small className="warn">容量预警 · {risks.join('、')}，在明细查看趋势和建议。</small>}
       <CoverageAdvice {...{catalog,event}} node={node} info={info} go={go} review={review} />
       {event && (
         <button className="border" onClick={() => go('events', event.ID)}>

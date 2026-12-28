@@ -288,6 +288,9 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 			if err == nil {
 				err = readJobs(tx, o.Space, o.Catalog)
 			}
+			if err == nil {
+				err = readCapacity(tx, o.Space, o.Catalog, now)
+			}
 			if err == nil && in.Operation == "daily" {
 				err = readSparks(tx, o.Space, o.Catalog, now)
 			}

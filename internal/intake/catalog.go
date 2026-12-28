@@ -50,6 +50,8 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
+	Capacity     *hostCapacity    `json:"capacity,omitempty"`
+	Growth       *workloadGrowth  `json:"growth,omitempty"`
 	Ports        []agent.Endpoint `json:"ports,omitempty"`
 	Provider     string           `json:"provider,omitempty"`
 	Environment  string           `json:"environment,omitempty"`

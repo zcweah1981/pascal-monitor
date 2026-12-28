@@ -1,3 +1,5 @@
+import { CapacityDetail } from './Capacity.jsx'
+import { capacityRisks } from './capacity.js'
 import { planScope } from './checkAdvice.js'
 import { CoverageBar, NodeImpact, CoverageAdvice, CoverageSummary, ProjectEffects } from './TopologyHealth.jsx'
 import { projectHealth, coverageMap } from './topologyHealth.js'
@@ -714,11 +716,12 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               {selected && (
                 <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
+                  {!selected.lifecycle && <CapacityDetail node={selected} {...{catalog,go}} />}
                   {!selected.lifecycle && selected.host && ['container','database'].includes(selected.kind) &&
                     <ContainerProbes node={selected} {...{ catalog, data, request, reload, go }} />}
                   {!selected.lifecycle && <CoverageAdvice catalog={catalog} event={activeEvent} node={selected} info={coverageByKey.get(selected.key)} go={go} review={focusReview} />}
                   {!selected.lifecycle && <ProjectEffects node={selected} catalog={catalog} go={go} event={activeEvent}
-                    collapsed={!activeEvent && !['warn','bad'].includes(selected.latest?.State) && !coverageByKey.get(selected.key)?.depth?.attention} />}
+                    collapsed={!activeEvent && !capacityRisks(selected).length && !['warn','bad'].includes(selected.latest?.State) && !coverageByKey.get(selected.key)?.depth?.attention} />}
                   {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
                     changed={(next) => {
                       resetFilters()

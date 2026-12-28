@@ -294,6 +294,7 @@ const tone = (text) =>
 import { useTable } from '../prototype/Table.jsx'
 import { incidentScope } from './impact.js'
 import { coverageMap } from './topologyHealth.js'
+import { CapacityNotice } from './Capacity.jsx'
 import { briefing, coverageLabel } from './briefing.js'
 
 export function Filter({ label, value, options, change }) {
@@ -481,6 +482,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           {lead ? '查看影响路径' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
+      <CapacityNotice {...{catalog,go}} />
       <GapNotice key={JSON.stringify([data.Space,data.User])} brief={catalog.brief} {...{data,gaps,go,request,reload}}/>
       {coverage && monitored > 0 && !coverage.Enabled && !lead && (
         <div className="between item">
