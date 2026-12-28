@@ -466,6 +466,10 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const coverage = edit && catalog.brief?.Notifications
   const lead = pending[0]?.event
   const target = index.get(lead?.Key)
+  const site = projects.length === 1 && resources.find(n => n.kind === 'site' && n.evidence === 'public-url')
+  const singleSite = site && resources.every(n => n.projects.includes(projects[0].title) &&
+    (n === site || (['certificate','domain'].includes(n.kind) && n.name === site.name.split('/')[0])))
+  const setup = coverage && monitored > 0 && !coverage.Enabled && (!lead || singleSite)
   const count = monitored - unknown
   const map = coverageMap(catalog)
   const gaps = resources.filter(n=>map.get(n.key)?.group==='监控盲区')
@@ -500,11 +504,28 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         </div>
         <button
           className="primary"
-          onClick={() => (lead ? go('events', lead.ID) : go(projects.length ? 'projects' : 'discovery'))}
+          onClick={() => (lead ? go('events', lead.ID) : singleSite ? go('projects',projects[0].id) : go(projects.length ? 'projects' : 'discovery'))}
         >
-          {lead ? '查看影响路径' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
+          {lead ? '查看影响路径' : singleSite ? '查看项目拓扑' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
+      {singleSite && <div className="taskSummary" role="group" aria-label="网址监控结果">
+        <div className="between row">
+          <b>{site.name}</b>
+          {lead && <button onClick={() => go('projects',projects[0].id)}>查看项目拓扑 <ArrowRight /></button>}
+        </div>
+        {[site,...resources.filter(n => n !== site)].map(n => {
+          const status = summary([n])
+          const text = n.latest?.Text
+          return <button key={n.key} className="between item" onClick={() => go('resources',n.key)}>
+            <span>{n.kind === 'domain' ? '域名与 DNS' : n.kind === 'certificate' ? 'SSL 证书' : '网站响应'}
+              {n.checks.length > 0 && text && <small>{n.kind === 'site' && /^\d{3} ·/.test(text) ? 'HTTP ' : ''}{text}
+                {n.latest.At > 0 && ' · ' + when(n.latest.At)}</small>}
+            </span>
+            <span className={'tag ' + tone(status)}>{status}</span>
+          </button>
+        })}
+      </div>}
       {daily.tlsFailures > 1 && <div className="taskSummary">
         <b className="warn">近 5 分钟有 {daily.tlsFailures} 个不同域名的入口未通过 TLS 校验</b>
         <span>先从其他网络核对访问结果，再检查监控端的时钟、网络和根证书。多个入口可能共用检测环境。</span>
@@ -512,9 +533,9 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       </div>}
       <CapacityNotice {...{catalog,go}} />
       <GapNotice key={JSON.stringify([data.Space,data.User])} brief={catalog.brief} {...{data,gaps,go,request,reload}}/>
-      {coverage && monitored > 0 && !coverage.Enabled && !lead && (
+      {setup && (
         <div className="between item">
-          <span>{count ? '已有检测结果。试发通知并核对收件后启用渠道。' : '正在等待有效读数。可先配置通知，或到资源详情核对检测状态。'}</span>
+          <span>{singleSite ? '未启用通知渠道。监控会继续，发生故障或恢复时不会向你发送消息。' : count ? '已有检测结果。试发通知并核对收件后启用渠道。' : '正在等待有效读数。可先配置通知，或到资源详情核对检测状态。'}</span>
           <button className="border" onClick={() => go('notifications')}>设置并试发通知</button>
         </div>
       )}
@@ -531,13 +552,13 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       {resources.length > 0 && <div className="between row">
         <button onClick={() => go(projects.length ? 'projects' : 'resources')}>已设监控 · {!!projects.length && <>{covered}/{projects.length} {projects.some(p => p.stage) ? '个环境' : '个项目'} · </>}{monitored}/{resources.length} 项资源 <ArrowRight /></button>
         {blind > 0 && <button className="warn" onClick={() => go('resources','@coverage/gaps')}>查看监控盲区 · {blind} 项 <ArrowRight /></button>}
-        {coverage && <button onClick={() => go('notifications')}>
+        {coverage && (!singleSite || !setup || coverage.Unavailable || coverage.Failed || coverage.Uncertain) ? <button onClick={() => go('notifications')}>
           {coverage.Enabled ? '已启用 ' + coverage.Enabled + ' 个通知渠道' : '未启用可用渠道 · 配置通知'}
           {coverage.Unavailable > 0 && ' · 配置异常 ' + coverage.Unavailable + ' 个'}
           {(coverage.Failed > 0 || coverage.Uncertain > 0) &&
             ' · 近 24 小时失败 ' + coverage.Failed + ' 条，待核对 ' + coverage.Uncertain + ' 条'}
           <ArrowRight />
-        </button>}
+        </button> : null}
       </div>}
       {external && (
         <button className="item between" onClick={() => go('probes')}>
