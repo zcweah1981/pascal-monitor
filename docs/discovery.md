@@ -1,5 +1,11 @@
 # 发现快照与本地归类
 
+## v5 单次任务
+
+授权 systemd 发现后，Linux Agent 只查询服务 ID 与类型。只有本次已获准的本地服务中存在明确的 Type=oneshot，才发送 v5 的 `oneShot` 名称子集。不能读取类型时沿用 v4，不推测服务已停止。拒绝重复、越界以及旧协议混入新字段。归一化排序后比对，不因返回顺序变化增加版本。服务端兼容 v1 至 v4，混合版本需先升级服务端，回退时先核对旧端是否接受已存快照。
+
+单次任务的正常退出不等于故障。新入库禁止用常驻进程规则监控此类节点，使用任务回执核对执行结果。旧版 Agent 可在个人工作台手动标记，标记不会改变已启用的检查。
+
 [运行示例](../README.md#发现预览) · [输入样本](../internal/discovery/testdata/orion.json) · [协议](../internal/discovery/snapshot.go) · [归类](../internal/discovery/classify.go) · [测试](../internal/discovery/discovery_test.go)
 
 ## v4 本机服务

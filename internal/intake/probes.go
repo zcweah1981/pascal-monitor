@@ -159,6 +159,7 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 		},
 		func() { db.runProbes(ctx) },
 		func() { db.pollHosted(ctx) },
+		func() { db.pollDiscovery(ctx) },
 		func() { db.registerDomains(ctx) },
 		func() { db.deliver(ctx) },
 	} {

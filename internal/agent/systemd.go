@@ -14,12 +14,15 @@ import (
 
 // Only fixed read-only queries. Never pass a configured path or unit as an argument.
 func systemList(ctx context.Context, sockets bool) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
 	args := []string{"list-units", "--type=service", "--plain", "--all", "--no-legend", "--no-pager"}
 	if sockets {
 		args = []string{"list-sockets", "--all", "--no-legend", "--no-pager"}
 	}
+	return readSystemctl(ctx, args...)
+}
+func readSystemctl(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", args...)
 	cmd.Env = []string{"LC_ALL=C", "SYSTEMD_COLORS=0"}
 	stdout, e := cmd.StdoutPipe()
@@ -48,6 +51,38 @@ func localServices(rows string, allowed func(string) bool) []string {
 	}
 	slices.Sort(units)
 	return slices.Compact(units)
+}
+
+// Only export a subset of authorized local unit IDs, never unit properties.
+func singleRunUnits(units []string) []string {
+	if len(units) == 0 {
+		return nil
+	}
+	rows, e := readSystemctl(context.Background(), "show", "--no-pager", "--property=Id,Type", "*.service")
+	if e != nil {
+		return nil
+	}
+	return parseSingleRun(rows, units)
+}
+func parseSingleRun(rows string, units []string) []string {
+	var found []string
+	for _, block := range strings.Split(rows, "\n\n") {
+		id := ""
+		one := false
+		for _, line := range strings.Split(block, "\n") {
+			if v, ok := strings.CutPrefix(line, "Id="); ok {
+				id = v
+			}
+			if line == "Type=oneshot" {
+				one = true
+			}
+		}
+		if one && slices.Contains(units, id) {
+			found = append(found, id)
+		}
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
 }
 func nativeInventory() (string, []string, map[string]string) {
 	rows, err := systemList(context.Background(), false)
@@ -149,7 +184,11 @@ func unitReadings(ctx context.Context, s discovery.Snapshot, watch []string) map
 		switch f[2] {
 		case "active":
 			out[key] = Reading{State: "active"}
-		case "failed", "inactive":
+		case "inactive":
+			if !slices.Contains(s.OneShot, f[0]) {
+				out[key] = Reading{State: f[2]}
+			}
+		case "failed":
 			out[key] = Reading{State: f[2]}
 		}
 	}

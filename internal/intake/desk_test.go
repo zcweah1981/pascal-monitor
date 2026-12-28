@@ -2,11 +2,13 @@ package intake
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiscoveryDesk(t *testing.T) {
@@ -46,6 +48,18 @@ func TestDiscoveryDesk(t *testing.T) {
 	in = input{Space: "a", Version: d.Version, Source: id}
 	d = run("desk-refresh", in).Desk
 	in.Version = d.Version
+	in.Operation = "start"
+	in.Version = run("desk-follow", in).Desk.Version
+	db.now = func() time.Time { return time.Unix(fleetNow+302, 0) }
+	client.status = 403
+	db.pollDiscovery(context.Background())
+	fail := run("desk-load", in).Desk
+	if fail.Sources[0].Issue != "denied" || fail.Sources[0].Follow || fail.Version <= in.Version {
+		t.Fatal("background denial")
+	}
+	client.status = 200
+	in.Version = fail.Version
+	in.Version = run("desk-refresh", in).Desk.Version
 	in.Draft = &deskDraft{Picks: []deskPick{
 		{Key: "https://pine.example", Projects: []string{"Pine"}},
 		{Key: "cloud:" + id, Projects: []string{"Pine"}},
@@ -140,6 +154,39 @@ func TestDiscoveryDeskAccounts(t *testing.T) {
 	for _, s := range d.Sources {
 		in.Source = s.ID
 		run("desk-refresh")
+	}
+	in.Operation = "start"
+	run("desk-follow")
+	db.now = func() time.Time { return time.Unix(fleetNow+301, 0) }
+	db.pollDiscovery(context.Background())
+	sync := run("desk-load").Desk
+	if sync.Sources[1].Checked != fleetNow+301 || sync.Sources[0].Checked != fleetNow {
+		t.Fatal("scope")
+	}
+	in.Operation = "stop"
+	run("desk-follow")
+	in.Operation = "defer"
+	in.Draft = &deskDraft{Picks: []deskPick{{Key: "https://unknown.example"}}}
+	if _, e := db.manage("desk-review", "admin", in); e == nil {
+		t.Fatal("unverified")
+	}
+	in.Draft.Picks[0].Key = "https://first.example"
+	run("desk-review")
+	if run("desk-load").Desk.Decisions["https://first.example"].Mode != "defer" {
+		t.Fatal("preference")
+	}
+	in.Operation = "task"
+	if _, e := db.manage("desk-review", "admin", in); e == nil {
+		t.Fatal("type")
+	}
+	in.Operation = "reset"
+	src := in.Source
+	in.Source = "https://first.example"
+	run("desk-review")
+	in.Source = src
+	in.Resources = []string{strings.Repeat("a", 64)}
+	if len(run("desk-seen").Desk.Seen) != 1 {
+		t.Fatal("baseline")
 	}
 	in.Draft = &deskDraft{Picks: []deskPick{{Key: "https://first.example", Projects: []string{"A"}}, {Key: "https://second.example", Projects: []string{"B"}}}}
 	in.PreviewID = run("desk-preview").Desk.PreviewID

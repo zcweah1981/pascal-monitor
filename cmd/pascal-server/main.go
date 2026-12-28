@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/zcweah1981/pascal-monitor/internal/intake"
@@ -142,10 +144,24 @@ func run(args []string) error {
 		}
 		defer stop()
 		fmt.Fprintln(os.Stderr, "listening", listener.Addr())
-		if *local {
-			return server.Serve(listener)
+		ctx, release := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer release()
+		done := make(chan error, 1)
+		go func() {
+			if *local {
+				done <- server.Serve(listener)
+			} else {
+				done <- server.ServeTLS(listener, *cert, *key)
+			}
+		}()
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return server.Shutdown(drain)
 		}
-		return server.ServeTLS(listener, *cert, *key)
 	}
 	return invalid
 }

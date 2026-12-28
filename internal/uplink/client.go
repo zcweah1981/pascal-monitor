@@ -34,8 +34,9 @@ type Identity struct {
 }
 
 type Client struct {
-	id   Identity
-	http *http.Client
+	id     Identity
+	http   *http.Client
+	health []queuedSample
 }
 
 var invalid = errors.New("invalid agent configuration")
@@ -59,7 +60,7 @@ func client(id Identity) (*Client, error) {
 		}
 	}
 	tr := &http.Transport{TLSClientConfig: config, IdleConnTimeout: 65 * time.Second, MaxResponseHeaderBytes: 32 << 10}
-	return &Client{id, &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Client{id: id, http: &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func private(path string, dir bool) bool {
@@ -146,13 +147,52 @@ func FromCredential(b []byte) (*Client, error) {
 func (c *Client) Host() string { return c.id.Host }
 
 func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, error) {
-	var reply struct {
-		Watch       []string
-		Interval    int
-		ProcessCost bool
+	raw, err := json.Marshal(data)
+	if err != nil || len(raw) >= 2<<20 {
+		return nil, 0, false, rejected
 	}
-	err := c.post(ctx, "health", data, &reply)
-	return reply.Watch, reply.Interval, reply.ProcessCost, err
+	// Only the resident sampling loop uses this queue. Retain the original At
+	// and instance IDs across a brief cutover, never replay a maintenance request.
+	now := time.Now()
+	for len(c.health) > 0 && (len(c.health) >= 6 || now.Sub(c.health[0].queued) > 70*time.Second) {
+		c.health[0] = queuedSample{}
+		c.health = c.health[1:]
+	}
+	c.health = append(c.health, queuedSample{now, raw})
+	window, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	delay := time.Second
+	for {
+		var reply struct {
+			Watch       []string
+			Interval    int
+			ProcessCost bool
+		}
+		err = c.post(window, "health", c.health[0].raw, &reply)
+		if err == retry {
+			select {
+			case <-window.Done():
+				return nil, 0, false, retry
+			case <-time.After(delay):
+				delay = min(3*time.Second, delay*2)
+				continue
+			}
+		}
+		if err == denied || err == invalid {
+			c.health = nil
+			return nil, 0, false, err
+		}
+		c.health[0] = queuedSample{}
+		c.health = c.health[1:]
+		if len(c.health) == 0 {
+			return reply.Watch, reply.Interval, reply.ProcessCost, err
+		}
+	}
+}
+
+type queuedSample struct {
+	queued time.Time
+	raw    json.RawMessage
 }
 
 func (c *Client) Tasks(ctx context.Context, data, response any) error {

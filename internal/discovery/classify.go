@@ -137,7 +137,11 @@ func Classify(s Snapshot) (Preview, error) {
 	}
 	for _, unit := range s.Units {
 		title := strings.TrimSuffix(unit, ".service")
-		p.Candidates = append(p.Candidates, Candidate{Key: s.Host + "/systemd/" + unit, Kind: "systemd", Name: unit, Projects: []string{title}, Evidence: "systemd-local", Confidence: "low"})
+		evidence := "systemd-local"
+		if slices.Contains(s.OneShot, unit) {
+			evidence = "systemd-oneshot"
+		}
+		p.Candidates = append(p.Candidates, Candidate{Key: s.Host + "/systemd/" + unit, Kind: "systemd", Name: unit, Projects: []string{title}, Evidence: evidence, Confidence: "low"})
 		host.Projects = append(host.Projects, title)
 	}
 	proxyTargets := map[string][]string{}

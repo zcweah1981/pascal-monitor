@@ -1,6 +1,6 @@
 import { classifyBusinesses } from './business.js'
 import { additions, matchEndpoints } from './findings.js'
-import { infrastructureName } from './discovery.js'
+import { infrastructureName, linkedPublic } from './discovery.js'
 
 export function savedSources(desk, now = Date.now()) {
   return (desk?.Sources || []).map((s) => ({
@@ -13,7 +13,7 @@ export function savedSources(desk, now = Date.now()) {
 }
 const testName = /(^|[._ -])(dev|development|test|qa|testing|stage|staging|preview|sandbox|uat)([._ -]|$)/i
 const distinct = (names) => [...new Set(names.filter(Boolean))]
-export function deskRows(catalog, scans, sources) {
+export function deskRows(catalog, scans, sources, desk = {}) {
   const held = new Set(
     [...catalog.resources, ...(catalog.inactive || [])].map((n) => n.key).concat(catalog.ignored || []),
   )
@@ -87,6 +87,7 @@ export function deskRows(catalog, scans, sources) {
   )
   for (const { scan } of scans) {
     const { host, candidates } = scan.graph
+    for (const key of linkedPublic(scan.graph, catalog)) held.add(key)
     for (const n of candidates) {
       if (n.excluded || held.has(n.key)) continue
       let titles = distinct(n.projects.map((t) => byStack.get(host + '/' + t)))
@@ -121,5 +122,88 @@ export function deskRows(catalog, scans, sources) {
       stale,
     })
   }
+  const titlesByHost = new Map()
+  for (const n of catalog.resources)
+    if (n.host) titlesByHost.set(n.host, distinct([...(titlesByHost.get(n.host) || []), ...n.projects]))
+  for (const n of rows) {
+    const pref = desk.Decisions?.[n.key]
+    const owners = (pref?.Projects || []).map((id) => catalog.projects.find((p) => p.id === id)?.title)
+    const match = pref && (pref.Evidence || '') === (n.evidence || '') && owners.every(Boolean)
+    n.memory = n.evidence === 'systemd-oneshot' ? 'task' : match ? pref.Mode : ''
+    n.changed = !!pref && !match
+    const unit = n.kind === 'systemd' && n.evidence === 'systemd-local'
+    const temp = n.kind === 'container' && /^pm-(?:discovery-)?lab-[a-f0-9]{4}(?:-|$)/.test(n.name)
+    const helper =
+      (unit && /^(?:pascal-[a-f0-9]{16}|tat_agent)\.service$/.test(n.name)) ||
+      (n.kind === 'container' && /^pascal-(?:observer-|self-)/.test(n.name))
+    if (unit && !helper) {
+      const hints = (titlesByHost.get(n.host) || []).filter((t) => {
+        const prefix = t.toLowerCase().split(/[ .]/)[0]
+        return prefix.length >= 4 && n.name.toLowerCase().startsWith(prefix + '-')
+      })
+      if (hints.length === 1) n.hint = hints[0]
+    }
+    if (helper || temp || unit) n.titles = []
+    if (n.memory === 'assign') n.titles = owners
+    n.test =
+      n.test ||
+      n.titles.some(
+        (t) =>
+          testName.test(t) || /测试$/.test(t) || catalog.projects.some((p) => p.title === t && p.stage === 'testing'),
+      )
+    const taskHint =
+      unit && /-(?:backup|renew|crawl|pull|reconcile|expire|repair|audit|watch|boot|recover)(?:-|\.)/.test(n.name)
+    n.bucket =
+      n.memory === 'defer'
+        ? '暂不推荐'
+        : n.memory === 'task'
+          ? '单次任务'
+          : n.stale || n.changed
+            ? '待核对'
+            : n.memory !== 'assign' && temp
+              ? '临时容器'
+              : n.memory !== 'assign' && helper
+                ? '采集与运维'
+                : n.titles.length > 1
+                  ? '共享资源'
+                  : !n.titles.length
+                    ? '待核对'
+                    : '项目建议'
+    n.reason = n.changed
+      ? '依据已变化，请重新核对'
+      : n.memory === 'assign'
+        ? '按你记住的归属建议'
+        : n.memory === 'task'
+          ? '执行后退出，请用任务回执判断健康'
+          : n.memory === 'defer'
+            ? '已暂缓，随时可恢复'
+            : helper
+              ? '采集或主机管理组件'
+              : temp
+                ? '疑似验证环境，请核对是否仍需保留'
+                : unit
+                  ? [
+                      taskHint ? '可能是定时任务，请核对运行方式' : '服务归属未确认',
+                      n.hint && '名称与 ' + n.hint + ' 相似，仅作参考',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : ''
+  }
   return rows
+}
+
+// Ignore snapshot revision, collection time and replaceable container IDs.
+export function signature(n) {
+  return JSON.stringify([
+    n.key,
+    n.evidence,
+    n.source,
+    n.stale || false,
+    n.kind === 'host' ? [] : [...(n.projects || [])].sort(),
+  ])
+}
+export async function stamp(text) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
 }

@@ -28,3 +28,27 @@ func TestUnitRoute(t *testing.T) {
 		t.Fatal("old protocol")
 	}
 }
+
+func TestTaskEvidence(t *testing.T) {
+	s := orion(t)
+	s.Version = 5
+	s.Routes = nil
+	s.Systemd = "ok"
+	s.Units = []string{"backup.service", "web.service"}
+	s.OneShot = []string{"backup.service"}
+	p := preview(t, s)
+	if find(t, p, "systemd", "backup.service").Evidence != "systemd-oneshot" || find(t, p, "systemd", "web.service").Evidence != "systemd-local" {
+		t.Fatal("type")
+	}
+	for _, v := range [][]string{{"other.service"}, {"backup.service", "backup.service"}} {
+		s.OneShot = v
+		if s.Validate() == nil {
+			t.Fatal(v)
+		}
+	}
+	s.Version = 4
+	s.OneShot = s.Units
+	if s.Validate() == nil {
+		t.Fatal("old protocol")
+	}
+}

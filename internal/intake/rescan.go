@@ -96,6 +96,8 @@ func scanPayload(s discovery.Snapshot) ([]byte, error) {
 	s.CollectedAt = time.Time{}
 	s.Units = slices.Clone(s.Units)
 	slices.Sort(s.Units)
+	s.OneShot = slices.Clone(s.OneShot)
+	slices.Sort(s.OneShot)
 	s.Services = append([]discovery.Service{}, s.Services...)
 	for i := range s.Services {
 		networks := slices.Clone(s.Services[i].Networks)

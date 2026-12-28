@@ -24,7 +24,10 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
     let live = true
     request('desk-load', { space: data.Space })
       .then((r) => {
-        if (live) update(r.Desk)
+        if (live) {
+          fail(false)
+          update(prev => prev && prev.Version > r.Desk.Version ? prev : r.Desk)
+        }
       })
       .catch(() => {
         if (live) fail(true)
@@ -32,7 +35,7 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
     return () => {
       live = false
     }
-  }, [data.Space, request])
+  }, [data, request])
   const sources = savedSources(desk)
   const pending = sources.filter((s) => !s.stale)
   const fresh = additions(catalog, pending)
@@ -168,15 +171,13 @@ export function Entry({ scans, rescan, catalog, data, request, go, add, reload, 
             </section>
           </div>
           {!!fresh.length && (
-            <div className="between taskSummary">
-              <b>
-                <TreeStructure /> 平台待核对入口 · {fresh.length}
-              </b>
+            <details>
+              <summary><TreeStructure /> 仅核对平台域名 · {fresh.length}</summary>
               <span>已连接平台中尚未开启 HTTPS 检查的域名。失效授权和归档项不参与推荐。</span>
               <button className="border" onClick={() => open('changes')}>
                 查看增量发现
               </button>
-            </div>
+            </details>
           )}
         </>
       )}

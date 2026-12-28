@@ -35,6 +35,7 @@ const sources = {
   'no-compose-labels': '缺少完整 Compose 标签',
   'proxy-routes': '共享网络与转发配置',
   'route-unresolved': '上游缺失或匹配不唯一',
+  'systemd-oneshot': '单次任务 · 请用任务回执监控执行结果',
   'systemd-local': '本机 systemd 服务 · 请确认项目归属',
   'systemd-conditional': '条件路由 · Unix 套接字匹配本机服务，需确认范围',
   'systemd-socket': 'Unix 套接字 · 已匹配 systemd 服务',
@@ -152,7 +153,7 @@ export const infrastructureName = title => ['supabase', '主机监控'].includes
 
 // A previously imported public check may have kept its @web key. Only reuse the
 // decision when the same host's complete route is still present in the catalog.
-function linkedPublic(graph, catalog) {
+export function linkedPublic(graph, catalog) {
   const aliases = new Set()
   const publicNodes = new Map(catalog.resources.filter(n => !n.host && n.checks?.length)
     .map(n => [n.key, n]))
@@ -248,7 +249,7 @@ export function reviewScan({ graph, business, needsOwner }, catalog) {
     if (partial) return { ...row, mode: 'defer', change: '证据不完整' }
     if (kind !== 'host' && !prior.projects.length && !prior.checks.length)
       return { ...row, mode: 'defer', change: '独立基础设施' }
-    const mode = prior.checks.length ? 'monitor' : 'record'
+    const mode = node.evidence === 'systemd-oneshot' ? 'defer' : prior.checks.length ? 'monitor' : 'record'
     let change = '未变化'
     if (prior.instance !== node.instance) change = '实例替换'
     else if (prior.kind !== kind || prior.name !== node.name || prior.evidence !== node.evidence) change = '识别变化'

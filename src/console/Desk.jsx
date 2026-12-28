@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { TreeStructure } from '@phosphor-icons/react'
-import { deskRows } from './desk.js'
+import { deskRows, signature, stamp } from './desk.js'
 import { kinds, routes } from './discovery.js'
 import { Topology } from './Discovery.jsx'
 
@@ -41,6 +41,7 @@ function Trial({ catalog, titles }) {
 export function Desk({ desk, update, sources, scans, data, request, catalog, reload, go, rescan }) {
   const [expanded, expand] = useState(!!desk.Draft.Picks?.length)
   const [local, set] = useState(null)
+  const [editing, baseVersion] = useState(null)
   const [trial, preview] = useState(null)
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
@@ -54,7 +55,37 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
     parents = draft.Parents || {},
     links = draft.Links || []
   const selected = new Map(picks.map((p) => [p.Key, p]))
-  const rows = deskRows(catalog, scans, sources)
+  const [scope, focus] = useState('待处理')
+  const [baseline, mark] = useState(null)
+  const rows = deskRows(catalog, scans, sources, desk)
+  const signatures = JSON.stringify(rows.map(signature))
+  useEffect(() => {
+    let live = true
+    Promise.all(JSON.parse(signatures).map(stamp))
+      .then((values) => {
+        if (live) mark({ signatures, values })
+      })
+      .catch(() => {
+        if (live) mark(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [signatures])
+  const hashes = baseline?.signatures === signatures ? baseline.values : null
+  const known = new Set(desk.Seen)
+  const pending = rows.filter((n) => ['待核对', '项目建议', '共享资源'].includes(n.bucket))
+  const changes = hashes && desk.Reviewed ? rows.filter((n, i) => !known.has(hashes[i])) : []
+  const categories = new Map([
+    ['待处理', pending],
+    ['新增或变更', changes],
+    ['已选', rows.filter((n) => selected.has(n.key))],
+    ['全部', rows],
+  ])
+  for (const n of rows) {
+    if (!categories.has(n.bucket)) categories.set(n.bucket, [])
+    categories.get(n.bucket).push(n)
+  }
   const byKey = new Map(rows.map((n) => [n.key, n]))
   const devices = (data.Devices || []).filter((d) => d.State !== 'revoked')
   const titles = unique(picks.flatMap((p) => p.Projects))
@@ -64,8 +95,12 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
     return !n || n.stale || (n.revision && n.revision !== p.Revision)
   })
   const groups = new Map()
-  for (const n of rows) {
-    const group = n.titles.length > 1 ? '共享资源' : n.titles[0] || '待确认归属'
+  for (const n of categories.get(scope) || []) {
+    const group = !['待核对', '项目建议', '共享资源'].includes(n.bucket)
+      ? n.bucket + ' · ' + (n.host || n.source)
+      : n.titles.length > 1
+        ? '共享资源'
+        : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
     if (
       filter &&
       ![group, n.name, n.source, kinds[n.kind]].join(' ').toLowerCase().includes(filter.trim().toLowerCase())
@@ -75,6 +110,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
     groups.get(group).push(n)
   }
   function change(delta) {
+    if (!local) baseVersion(desk.Version)
     set({ ...draft, ...delta })
     warn('')
     tell('')
@@ -109,7 +145,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
       Links: links.filter((l) => ![l.From, l.To].some((k) => keys.has(k) && !parse(value).includes(l.Project))),
     })
   }
-  async function run(action, source) {
+  async function run(action, source, operation, node) {
     if (busy) return
     lock(true)
     warn('')
@@ -120,20 +156,42 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
       const writes = ['save', 'preview'].includes(action)
       const r = await request('desk-' + action, {
         space: data.Space,
-        version: desk.Version,
+        version: local && action !== 'load' ? editing : desk.Version,
         source,
-        draft: writes ? { ...draft, Picks: picks.map(({ Text, ...p }) => p) } : undefined,
+        operation,
+        resources: action === 'seen' ? hashes : undefined,
+        draft: node
+          ? {
+              Picks: [
+                {
+                  Key: node.key,
+                  Host: node.host || '',
+                  Revision: node.revision || 0,
+                  Projects: operation === 'assign' ? selected.get(node.key).Projects : [],
+                },
+              ],
+            }
+          : writes
+            ? { ...draft, Picks: picks.map(({ Text, ...p }) => p) }
+            : undefined,
         generation: catalog.generation,
         previewId: action === 'confirm' ? desk.PreviewID : undefined,
       })
       update(r.Desk)
+      baseVersion(r.Desk.Version)
       if (writes || action === 'confirm' || action === 'load') set(null)
       preview(action === 'preview' ? r.Catalog : null)
       if (action === 'confirm') {
         finish(r.Catalog.projects.filter((p) => titles.includes(p.title)))
         tell('已确认监控。首次读数返回前显示待验证。')
         reload()
-      } else if (action === 'save') tell('已保存归类和依赖，可以继续连接其他来源。')
+      } else if (action === 'review') {
+        tell(operation === 'reset' ? '已清除这项偏好。' : '已记住本人的选择，未改变监控。')
+        if (!categories.has(scope) || categories.get(scope).length === 1) focus('全部')
+      } else if (action === 'seen') tell('已记下本次清单。下次可只看新增或变更。')
+      else if (action === 'follow')
+        tell(operation === 'start' ? '已开启后台更新，发现新资源仍需确认。' : '已停止后台更新。')
+      else if (action === 'save') tell('已保存归类和依赖，可以继续连接其他来源。')
       else if (action === 'forget') tell('已移除发现来源及草稿授权，正式监控不变。')
       else if (action === 'refresh')
         tell(r.Hosted?.Issue ? '更新失败，请检查授权。历史结果已停止推荐。' : '已更新发现结果，请重新核对。')
@@ -178,9 +236,24 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
         </button>
       </div>
       <small>
-        {scans.length} / {devices.length} 台 VPS 可核对 · {sources.length} 个已保存来源 · {rows.length} 项候选 · 已选{' '}
-        {picks.length} 项{local ? ' · 草稿未保存' : ''}
+        {scans.length} / {devices.length} 台 VPS 可核对 · {sources.length} 个已保存来源 · {pending.length} 项待处理 ·{' '}
+        {rows.length} 项候选 · 已选 {picks.length} 项{local ? ' · 草稿未保存' : ''}
       </small>
+      {desk.Reviewed > 0 && changes.length > 0 && (
+        <button
+          onClick={() => {
+            expand(true)
+            focus('新增或变更')
+          }}
+        >
+          查看 {changes.length} 项新增或变更
+        </button>
+      )}
+      {local && editing !== desk.Version && (
+        <p className="warn">
+          其他页面或来源已有更新。请先核对，再 <button onClick={() => run('load')}>放弃本地修改并重读草稿</button>
+        </p>
+      )}
       {notice && <div role="status">{notice}</div>}
       {done.map((p) => (
         <button key={p.id} onClick={() => go('projects', p.id)}>
@@ -216,6 +289,9 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                   {s.Issue ? '读取失败' : s.stale ? '需要更新' : ''}
                 </span>
                 <div className="row">
+                  <button disabled={busy} onClick={() => run('follow', s.ID, s.Follow ? 'stop' : 'start')}>
+                    {s.Follow ? '停止自动更新' : '每 5 分钟更新'}
+                  </button>
                   <button disabled={busy} onClick={() => run('refresh', s.ID)}>
                     更新发现
                   </button>
@@ -253,10 +329,24 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
             <>
               {trial && <p className="warn">预览已失效，请重新预览。</p>}
               <div className="reviewFlow">
-                <small>
-                  按项目建议分组，默认不勾选。域名相同只说明入口一致。主机作为节点，可由多个项目共享。独立网址会同时检查
-                  DNS、HTTPS 和证书。
-                </small>
+                <div className="row">
+                  <select aria-label="筛选候选" value={scope} onChange={(e) => focus(e.target.value)}>
+                    {Array.from(new Set([...categories.keys(), scope])).map((k) => (
+                      <option key={k} value={k}>
+                        {k} · {categories.get(k)?.length || 0}
+                      </option>
+                    ))}
+                  </select>
+                  <small>
+                    {desk.Reviewed
+                      ? '上次核对 ' + new Date(desk.Reviewed * 1000).toLocaleString()
+                      : '首次核对可记下清单，下次只看变化。'}
+                  </small>
+                  <button disabled={busy || !hashes || !rows.length || rows.length > 2048} onClick={() => run('seen')}>
+                    记下当前全部 {rows.length} 项
+                  </button>
+                </div>
+                <small>先选资源，再预览拓扑。只有确认后才开启监控。单次任务、采集组件和暂缓项可在筛选中查看。</small>
                 <input
                   type="search"
                   placeholder="筛选项目、主机、域名或类型"
@@ -271,10 +361,15 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                 <div className="reviewList">
                   {!groups.size && <p>暂无匹配的新增资源。可检查来源状态，或继续接入。</p>}
                   {[...groups]
-                    .sort(([a], [b]) => Number(a === '待确认归属') - Number(b === '待确认归属') || a.localeCompare(b))
+                    .sort(
+                      ([a], [b]) =>
+                        Number(a.startsWith('待确认归属')) - Number(b.startsWith('待确认归属')) || a.localeCompare(b),
+                    )
                     .map(([name, items]) => {
                       const chosen = items.filter((n) => selected.has(n.key))
-                      const eligible = items.filter((n) => !n.stale)
+                      const eligible = items.filter(
+                        (n) => !n.stale && !['单次任务', '暂不推荐', '临时容器'].includes(n.bucket),
+                      )
                       return (
                         <details key={name}>
                           <summary>
@@ -284,9 +379,9 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                           <div className="row">
                             <button
                               disabled={!eligible.length || busy}
-                              onClick={() => choose(items, chosen.length !== eligible.length)}
+                              onClick={() => choose(chosen.length ? items : eligible, !chosen.length)}
                             >
-                              {chosen.length === eligible.length ? '取消本组' : '选择本组'}
+                              {chosen.length ? '取消本组' : '选择本组'}
                             </button>
                             {chosen.length > 0 && (
                               <form
@@ -312,7 +407,11 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                               <label className="endpoint">
                                 <input
                                   type="checkbox"
-                                  disabled={busy || n.stale}
+                                  disabled={
+                                    busy ||
+                                    (!selected.has(n.key) && ['单次任务', '暂不推荐'].includes(n.bucket)) ||
+                                    n.stale
+                                  }
                                   checked={selected.has(n.key)}
                                   onChange={(e) => choose([n], e.target.checked)}
                                 />
@@ -320,6 +419,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                                   {kinds[n.kind]} · {n.name}
                                   <small>
                                     {n.source}
+                                    {n.reason && ' · ' + n.reason}
                                     {n.stale ? ' · 请先更新发现' : ''}
                                   </small>
                                 </span>
@@ -333,6 +433,36 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                                   onChange={(e) => assign([n], e.target.value)}
                                 />
                               )}
+                              <div className="row">
+                                {desk.Decisions?.[n.key] ? (
+                                  <button disabled={busy} onClick={() => run('review', n.key, 'reset')}>
+                                    清除偏好
+                                  </button>
+                                ) : null}
+                                {!selected.has(n.key) && !n.stale && !n.memory && (
+                                  <>
+                                    {n.kind === 'systemd' && (
+                                      <button disabled={busy} onClick={() => run('review', n.key, 'task', n)}>
+                                        标为单次任务
+                                      </button>
+                                    )}
+                                    <button disabled={busy} onClick={() => run('review', n.key, 'defer', n)}>
+                                      暂不推荐
+                                    </button>
+                                  </>
+                                )}
+                                {selected.get(n.key)?.Projects.length > 0 &&
+                                  selected
+                                    .get(n.key)
+                                    .Projects.every((t) => catalog.projects.some((p) => p.title === t)) && (
+                                    <button
+                                      disabled={busy || n.stale}
+                                      onClick={() => run('review', n.key, 'assign', n)}
+                                    >
+                                      记住归属
+                                    </button>
+                                  )}
+                              </div>
                             </div>
                           ))}
                         </details>

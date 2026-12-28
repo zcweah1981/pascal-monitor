@@ -12,6 +12,7 @@ import (
 )
 
 type Snapshot struct {
+	OneShot     []string  `json:"oneShot,omitempty"`
 	Systemd     string    `json:"systemd,omitempty"`
 	Units       []string  `json:"units,omitempty"`
 	Version     int       `json:"version"`
@@ -93,7 +94,7 @@ func ValidUnit(name string) bool {
 	return ValidIdentifier(name) && strings.HasSuffix(name, ".service") && len(name) > 8
 }
 func (s Snapshot) valid() bool {
-	if s.Version != 4 && (s.Systemd != "" || s.Units != nil) || s.Version == 4 && (!moduleValid(s.Systemd, len(s.Units)) || len(s.Units) > 256) {
+	if s.Version < 4 && (s.Systemd != "" || s.Units != nil) || s.Version >= 4 && (!moduleValid(s.Systemd, len(s.Units)) || len(s.Units) > 256) {
 		return false
 	}
 	units := map[string]bool{}
@@ -103,7 +104,17 @@ func (s Snapshot) valid() bool {
 		}
 		units[name] = true
 	}
-	if (s.Version != 1 && s.Version != 2 && s.Version != 3 && s.Version != 4) || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
+	if s.Version != 5 && s.OneShot != nil {
+		return false
+	}
+	single := map[string]bool{}
+	for _, name := range s.OneShot {
+		if !units[name] || single[name] {
+			return false
+		}
+		single[name] = true
+	}
+	if s.Version < 1 || s.Version > 5 || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
 		!moduleValid(s.Docker, len(s.Services)) || !moduleValid(s.Proxy, len(s.Routes)) {
 		return false
 	}
@@ -150,7 +161,7 @@ func (s Snapshot) valid() bool {
 			if b.Redirect != "" && (s.Version < 3 || b.Conditional || b.Unresolved != "redirect" || b.Redirect == r.Domain || !slices.ContainsFunc(s.Routes, func(t Route) bool { return t.Domain == b.Redirect && t.Proxy == r.Proxy })) {
 				return false
 			}
-			if b.Unit != "" && (b.Unresolved != "unix" || !units[b.Unit] || s.Version != 4) {
+			if b.Unit != "" && (b.Unresolved != "unix" || !units[b.Unit] || s.Version < 4) {
 				return false
 			}
 			if b.Unresolved != "" {

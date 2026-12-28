@@ -20,6 +20,7 @@ type deskSource struct {
 	ID, Provider, Digest, Issue string
 	Snapshot                    hosting.Snapshot
 	Checked                     int64
+	Follow                      bool
 }
 type deskPick struct {
 	Key, Host string
@@ -32,7 +33,14 @@ type deskDraft struct {
 	Parents map[string]string
 	Links   []deskLink
 }
+type deskDecision struct {
+	Mode, Evidence string
+	Projects       []string
+}
 type discoveryDesk struct {
+	Decisions                    map[string]deskDecision
+	Seen                         []string
+	Reviewed                     int64
 	Version, Generation, Expires int64
 	PreviewID                    string
 	Sources                      []deskSource
@@ -130,6 +138,27 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 		return e
 	}
 	switch op {
+	case "desk-review":
+		if e := o.reviewCandidate(tx, in, now); e != nil {
+			return e
+		}
+	case "desk-seen":
+		if len(in.Resources) > 2048 || gen != in.Generation {
+			return conflict
+		}
+		for _, v := range in.Resources {
+			if _, e := hex.DecodeString(v); len(v) != 64 || e != nil {
+				return badBody
+			}
+		}
+		d.Seen = in.Resources
+		d.Reviewed = now
+	case "desk-follow":
+		i := slices.IndexFunc(d.Sources, func(s deskSource) bool { return s.ID == in.Source })
+		if i < 0 || (in.Operation != "start" && in.Operation != "stop") {
+			return badBody
+		}
+		d.Sources[i].Follow = in.Operation == "start"
 	case "desk-add", "desk-refresh":
 		v := o.Hosted
 		if v.Issue != "" {
@@ -157,7 +186,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 		}
 		b, _ := json.Marshal(a)
 		d.secrets[id] = box.Seal(nil, nil, b, hostedAAD(o.Space, o.deskAAD(id)))
-		s := deskSource{id, a.Provider, v.Digest, "", *v.Snapshot, now}
+		s := deskSource{id, a.Provider, v.Digest, "", *v.Snapshot, now, false}
 		i := slices.IndexFunc(d.Sources, func(s deskSource) bool { return s.ID == id })
 		if i < 0 {
 			if len(d.Sources) >= 50 {
@@ -165,6 +194,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 			}
 			d.Sources = append(d.Sources, s)
 		} else {
+			s.Follow = d.Sources[i].Follow
 			d.Sources[i] = s
 		}
 	case "desk-forget":
@@ -172,6 +202,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 			return conflict
 		}
 		delete(d.secrets, in.Source)
+		delete(d.Decisions, "cloud:"+in.Source)
 		d.Sources = slices.DeleteFunc(d.Sources, func(s deskSource) bool { return s.ID == in.Source })
 	case "desk-save", "desk-preview":
 		if in.Draft == nil || len(in.Draft.Picks) > 512 || len(in.Draft.Parents) > 64 || len(in.Draft.Links) > 128 {

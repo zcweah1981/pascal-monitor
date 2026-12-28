@@ -273,6 +273,9 @@ func prepare(scan *scanView, known map[string]bool, choices []choice, now int64)
 				}
 			}
 			if v.Mode == "monitor" {
+				if nodes[v.Key].Evidence == "systemd-oneshot" {
+					return nil, badBody
+				}
 				row.Checks = rules(nodes[v.Key].Kind)
 			}
 			selected[v.Key] = true

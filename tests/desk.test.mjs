@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deskRows, savedSources } from '../src/console/desk.js'
+import { deskRows, savedSources, signature, stamp } from '../src/console/desk.js'
 
 const catalog = { projects: [], resources: [], ignored: [] }
 const fixture = (id, name, env, domains, provider = 'vercel') => ({
@@ -59,4 +59,26 @@ test('过期和失效来源不可直接确认，已接入平台增量继续显�
   assert.equal(deskRows(catalog, [], savedSources({ Sources: [{ ...zone, Issue: 'denied' }] })).length, 0)
   const active = { ...catalog, hosted: [zone] }
   assert.equal(deskRows(active, [], cold)[0].stale, false)
+})
+
+test('单次任务不进入常驻服务，纠正按逻辑键和项目 ID 保存，证据变化后重新核对', () => {
+  const unit = { kind: 'systemd', key: 'h/systemd/store.service', name: 'store.service', projects: ['store'], evidence: 'systemd-local' }
+  const c = { projects: [{ id: 'p', title: '商城' }], resources: [] }
+  const rows = (n, d) => deskRows(c, [{ items: [], scan: { revision: 7, graph: { host: 'h', candidates: [n] } } }], [], d)[0]
+  const d = { Decisions: { [unit.key]: { Mode: 'assign', Evidence: unit.evidence, Projects: ['p'] } } }
+  assert.deepEqual(rows(unit).titles, [])
+  assert.deepEqual(rows(unit, d).titles, ['商城'])
+  c.projects[0].title = '新名称'
+  assert.deepEqual(rows(unit, d).titles, ['新名称'])
+  assert.equal(rows({ ...unit, evidence: 'systemd-oneshot' }, d).bucket, '单次任务')
+  assert.equal(rows({ ...unit, key: 'other' }, d).memory, '')
+  c.projects.length = 0
+  assert.equal(rows(unit, d).changed, true)
+  assert.equal(rows({ ...unit, name: 'pascal-0123456789abcdef.service' }).bucket, '采集与运维')
+})
+test('快照换版、容器替换、宿主机项目列表变化不重复提醒，来源变化要提示', async () => {
+  const n = { kind: 'container', key: 'h/app', source: 'h', projects: ['a','b'] }
+  assert.equal(await stamp(signature(n)), await stamp(signature({ ...n, revision: 3, instance: 'new', projects: ['b','a'] })))
+  assert.notEqual(signature(n), signature({ ...n, source: 'dns' }))
+  assert.equal(signature({ ...n, kind: 'host' }), signature({ ...n, kind: 'host', projects: ['new'] }))
 })

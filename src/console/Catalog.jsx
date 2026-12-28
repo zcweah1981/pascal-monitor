@@ -274,7 +274,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
                 onChange={(e) => change(r.key, e.target.value === 'infrastructure'
                   ? { mode: 'infrastructure', projects: [] } : { mode: e.target.value })}
               >
-                {Object.entries(modes).filter(([k]) => k !== 'infrastructure' || canRegister(r)).map(([k, v]) => (
+                {Object.entries(modes).filter(([k]) => (k !== 'infrastructure' || canRegister(r)) && (k !== 'monitor' || r.node.evidence !== 'systemd-oneshot')).map(([k, v]) => (
                   <option value={k} key={k}>
                     {v}
                   </option>

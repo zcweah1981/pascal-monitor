@@ -38,3 +38,10 @@ func TestLocalServices(t *testing.T) {
 		t.Fatal("unsafe name")
 	}
 }
+
+func TestOneShotSubset(t *testing.T) {
+	got := parseSingleRun("Type=oneshot\nId=backup.service\n\nId=web.service\nType=simple\n\nId=outside.service\nType=oneshot", []string{"backup.service", "web.service"})
+	if len(got) != 1 || got[0] != "backup.service" {
+		t.Fatal(got)
+	}
+}
