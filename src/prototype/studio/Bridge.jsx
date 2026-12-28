@@ -195,6 +195,12 @@ export function Bridge() {
           <>
             <div className="spread">
               <h2>连接平台</h2>
+              {connected.length > 0 && (
+                <button className="link" onClick={() => go('install', '', { mode: 'results' })}>
+                  按项目查看发现结果
+                  <ArrowRight />
+                </button>
+              )}
               <small>已接入 {connected.length} / 5</small>
             </div>
             <p>仅模拟读取授权范围内的健康信息。可先接入一个平台，其他平台稍后补充。</p>

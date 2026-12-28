@@ -29,6 +29,7 @@ import { Context, logo, groups, icons, groupFor, Modal, Select } from './UI'
 import { space, tabs, visible, uid } from '../workspace'
 import { Dashboard, Project } from './Projects'
 import { Resources, Asset, Devices, Probes } from './Resources'
+import { demoFindings } from './findings'
 import { sampleBridge } from './platforms'
 import { Install } from './Install'
 import { Events, Notifications, Policy, Admin, Login } from './Manage'
@@ -57,6 +58,7 @@ const pages = {
 const initial = new URLSearchParams(location.search)
 const key =
   'pascal-studio-v1' +
+  (initial.has('find') ? '-find' : '') +
   (initial.has('quick') ? '-quick' : '') +
   (initial.has('linked') ? (initial.has('failure') ? '-failure' : '-linked') : initial.has('bridge') ? '-bridge' : '') +
   (initial.has('envdemo') ? '-envdemo' : '') +
@@ -69,9 +71,11 @@ function load() {
       return saved
     }
   } catch {}
-  const sample = initial.has('linked')
-    ? sampleBridge(initial.has('failure'))
-    : space('松果工作室', initial.has('empty') || initial.has('bridge'))
+  const sample = initial.has('find')
+    ? demoFindings()
+    : initial.has('linked')
+      ? sampleBridge(initial.has('failure'))
+      : space('松果工作室', initial.has('empty') || initial.has('bridge'))
   if (!initial.has('linked') && !initial.has('bridge') && initial.has('envdemo') && !initial.has('empty')) {
     assign(
       sample.nodes.find((n) => n.id === 'cache'),

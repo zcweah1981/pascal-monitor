@@ -1,3 +1,4 @@
+import { Findings } from './Findings.jsx'
 import React, { useState } from 'react'
 import { ArrowLeft, ArrowRight, ShieldCheck, Globe, Plus } from '@phosphor-icons/react'
 import { Header, Select, Field, Line, Modal, Confirm, useStudio } from './UI'
@@ -85,6 +86,9 @@ export function DnsInstall() {
     finish([])
     window.scrollTo(0, 0)
   }
+  const [advanced, detail] = useState(false)
+  if (review && sources.length && !done.length && !advanced)
+    return <Findings advanced={() => detail(true)} back={() => next(false)} />
   const back = () => go('install', r.id || '', { mode: 'web' })
   return (
     <>

@@ -2,6 +2,15 @@
 
 2026-12-28 · 本地浏览器演示。正式控制台、服务端与线上监控未变更。
 
+## 按项目确认发现结果
+
+[蓝白清单](docs/design/qa/findings.png) · [确认环境](docs/design/qa/findings-adjust.png) · [查看关联依据](docs/design/qa/findings-evidence.png) · [复扫增量](docs/design/qa/findings-increment.png) · [手机清单](docs/design/qa/findings-foundmobile.png) · [可点击原型](README.md#交互原型)
+
+- 首屏先看项目、入口、环境与下一步。蓝鲸相册和星桥商城默认勾选。松果文档有冲突，只展开需要处理的 pine-web。可以纠正、跳过、忽略或恢复建议。共享设施和未归类项默认收起。
+- 星桥商城演示两个 DNS 账号去重、四个公网入口与三项托管部署。按完整域名关联网站与部署，保留来源依据。没有绑定证据的数据库和 Worker 单列。主机和代理随关联资源接入，不独立成项目。
+- 批量操作只确认当前筛选内勾选的项目。预览可取消。确认后等待模拟首次检查，可分环境进入拓扑。全部接入再复扫时，松果文档增加一个容器，星桥商城增加一组域名、网站和证书，北辰笔记作为新项目出现。相同快照重复确认不重复建项。
+- Playwright 独立上下文覆盖 1440×900、1280×850、390×844，检查两套主题、统一蓝色 P、弹窗、刷新保留、手动指定归属、分批确认和复扫。离线文件复验展开来源、批量确认、首次检查与复扫。演示使用内置样本和一轮增量，不读取真实平台。
+
 ## 快捷安装与多服务商 DNS 发现
 
 [快捷安装](docs/design/qa/quick-agent.png) · [手机体验](docs/design/qa/quick-mobile.png) · [服务商选择](docs/design/qa/quick-dns.png) · [归属核对](docs/design/qa/quick-review.png) · [可点击原型](README.md#交互原型)

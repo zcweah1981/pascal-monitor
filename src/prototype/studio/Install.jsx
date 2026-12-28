@@ -17,9 +17,11 @@ import { Header, Field, Select, Line, Hint, useStudio } from './UI'
 import { QuickAgent } from './QuickAgent'
 import { DnsInstall } from './DnsInstall'
 import './quick.css'
+import { hostRows, saveScan } from './findings'
+import { Findings } from './Findings.jsx'
 import { Bridge } from './Bridge'
 import { NewProject } from './Projects'
-import { uid, resource, website, visible, candidates, names } from '../workspace'
+import { uid, resource, website, visible, names } from '../workspace'
 import { splitScope, assign, scopes, belongs, envLabel } from './model'
 import { suggestion, planDiscovery } from './discovery'
 import { Preview, Review, unresolved } from './Review'
@@ -40,15 +42,17 @@ const services = {
   MySQL: '数据库',
   Redis: '缓存',
 }
-const types = { VPS: '服务器', Docker: '容器', 'TLS 证书': '证书' }
+
 export function Install() {
   const { r } = useStudio()
+  if (r.mode === 'results') return <Findings />
   if (r.mode === 'dns') return <DnsInstall />
   return r.mode === 'links' ? <Bridge /> : <SingleInstall />
 }
 function SingleInstall() {
   const { s, r, go, node, change, asset, owner } = useStudio()
   const mode = Object.hasOwn(methods, r.mode) ? r.mode : 'web'
+  const [advanced, detail] = useState(false)
   const [pid, setId] = useState(s.projects.find((p) => p.id === r.id)?.id || s.projects[0]?.id)
   const p = s.projects.find((x) => x.id === pid)
   const [manual, stage] = useState(''),
@@ -135,56 +139,18 @@ function SingleInstall() {
     let choices = []
     if (host) {
       const existing = s.nodes.find((a) => a.type === '服务器' && a.id === r.focus && (visible(a) || a.pairing))
-      const machine = existing?.id || uid()
+      const machine =
+        existing?.id ||
+        Object.values(s.findHosts || {}).find(
+          (x) => x.label === label.trim() && !s.nodes.some((n) => n.id === x.machine),
+        )?.machine ||
+        uid()
       if (!existing && s.nodes.some((n) => n.type === '服务器' && n.name === label.trim()))
         return warn('这台服务器已经接入，请到服务器与设备选择重新扫描。')
       if (limited === '连接超时') return warn('尚未收到配对请求。请检查主机网络，或切换模拟连接情况。')
-      choices = candidates(limited === '容器权限不足')
-        .filter((c) => limited !== '仅主机' || c.id === 'vps')
-        .map((c) => {
-          const old = s.nodes.find(
-            (n) => (n.id === machine && c.id === 'vps') || (n.host === machine && n.discovery === c.key),
-          )
-          const conflict = !old && limited === '环境线索冲突' && c.id === 'web'
-          const hint = suggestion(c.name)
-          const pending = c.group === 4 || conflict
-          const needsProject = !old && groups.some((g) => g.id === c.group && s.projects.some((a) => a.id === g.pid))
-          return {
-            ...resource(
-              old?.id || (c.id === 'vps' ? machine : uid()),
-              c.id === 'vps' ? label.trim() : c.name,
-              types[c.cat] || c.cat,
-              [],
-              c.reading,
-              {
-                env: old?.env || (pending ? '' : hint.env || '生产'),
-                scopes: old ? scopes(old) : [],
-                projects: old?.projects || [],
-                corrected: old?.corrected,
-                route: ['docs', 'tls', 'http', 'photo', 'album'].includes(c.id),
-                conflict,
-                host: c.id === 'vps' ? undefined : machine,
-                discovery: c.key,
-                proof: conflict
-                  ? 'Compose 标为 production，部署标签为 staging。'
-                  : needsProject
-                    ? c.proof + ' · 同名项目需核对'
-                    : c.proof,
-              },
-            ),
-            selected: c.id === 'vps' || ((old ? visible(old) : c.recommended) && !existing?.excluded?.includes(c.key)),
-            locked: old?.state === 'removed' && !owner,
-            restore: old && !visible(old),
-            group: needsProject
-              ? 4
-              : old && scopes(old).length && c.group === 4
-                ? old.projects[0]
-                : c.group === 3
-                  ? 1
-                  : c.group,
-            old: !!old,
-          }
-        })
+      choices = hostRows(s, existing, machine, label, limited, groups, owner)
+      detail(limited === '仅主机' || limited === '容器权限不足')
+      change('完成只读发现', (d) => saveScan(d, machine, label.trim(), limited, choices))
     } else if (mode === 'web') {
       choices = website(url.trim(), pid, env)
       if (!choices.length) return warn('请填写完整的公开网址，不包含账号、参数或锚点。')
@@ -334,6 +300,26 @@ function SingleInstall() {
       )}
     </>
   )
+  if (host && step === 1 && !advanced)
+    return (
+      <Findings
+        advanced={() => {
+          set(
+            hostRows(
+              s,
+              s.nodes.find((n) => n.id === rows[0].id),
+              rows[0].id,
+              label,
+              limited,
+              groups,
+              owner,
+            ),
+          )
+          detail(true)
+        }}
+        back={() => next(0)}
+      />
+    )
   const samples = chosen.map((n) => node(n.id)).filter(Boolean)
   return (
     <>
@@ -341,6 +327,11 @@ function SingleInstall() {
         title="安装与集成"
         sub={host ? '连接服务器后自动发现网站和容器，无需先建项目。' : '先选择要监控的对象，再确认检查范围。'}
       >
+        {!step && (s.findHosts || s.dnsAccounts?.length > 0 || Object.values(s.grants || {}).some(Boolean)) && (
+          <button className="outline" onClick={() => go('install', '', { mode: 'results' })}>
+            发现结果
+          </button>
+        )}
         {!step && !host && (
           <button className="primary" onClick={() => go('install', r.id || '', { mode: 'links', env: r.env })}>
             <TreeStructure />

@@ -82,6 +82,7 @@ async (base) => {
     await expect('AgencyScope API', 'qa.example.com')
     await go('view=install&mode=host')
     await click('模拟连接并扫描')
+    await click('逐项核对')
     await pick('pine-web 环境', '测试')
     await click('预览监控项')
     await expect('测试环境')

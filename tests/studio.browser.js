@@ -125,6 +125,7 @@ async (base) => {
     await sees('尚未收到配对请求')
     await select('模拟连接情况', '自动检测')
     await click('模拟连接并扫描')
+    await click('逐项核对')
     await click('预览监控项')
     await click('确认接入')
     await click('模拟首次检查')

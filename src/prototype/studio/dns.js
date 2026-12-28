@@ -21,6 +21,7 @@ export function candidates(s) {
       ['shop', 'A'],
       ['shop', 'AAAA'],
       ['preview.shop', 'CNAME'],
+      ...(s.expandedScan ? [['status.shop', 'CNAME']] : []),
       [conn.account === accounts[0] ? 'www.shop' : 'orders', 'CNAME'],
     ]) {
       const host = prefix + '.' + suffix

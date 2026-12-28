@@ -1,0 +1,183 @@
+.studio .findPage {
+  max-width: 1120px;
+  margin: 42px auto 0;
+}
+.studio .findHead h2 {
+  margin: 0;
+}
+.studio .findTabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+  margin-top: 16px;
+  overflow: auto;
+}
+.studio .findTabs button {
+  color: var(--sub);
+  white-space: nowrap;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  padding: 12px 2px;
+  gap: 7px;
+}
+.studio .findTabs button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.studio .foundProject {
+  border-bottom: 1px solid var(--line);
+}
+.studio .foundRow {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px 42px minmax(0, 1fr) 115px 172px 88px;
+  gap: 16px;
+  padding: 23px 6px;
+}
+.studio .foundIcon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 10px;
+}
+.studio .foundIcon svg {
+  width: 24px;
+  height: 24px;
+}
+.studio .foundName strong {
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.studio .foundName small:not(.delta),
+.studio .foundReason small,
+.studio .findAdjust label small {
+  display: block;
+  margin-top: 4px;
+}
+.studio .delta {
+  color: var(--accent);
+  margin-left: 10px;
+}
+.studio .foundMore {
+  color: var(--sub);
+  font-weight: 500;
+  gap: 6px;
+}
+.studio .foundMore svg {
+  width: 14px;
+}
+.studio .foundMore[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.studio .foundReason b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.studio .foundReason svg {
+  width: 18px;
+  height: 18px;
+}
+.studio .foundDetail,
+.studio .findReport {
+  padding: 18px 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 0 0 22px;
+}
+.studio .findReport h2 {
+  margin: 0;
+}
+.studio .findDetail .line,
+.studio .findAdjust .line {
+  font-size: 14px;
+}
+.studio .findBar {
+  padding: 18px 6px;
+  margin-bottom: 18px;
+}
+.studio .findPage summary {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.studio .findAdjust .line label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  overflow-wrap: anywhere;
+  min-width: 130px;
+}
+.studio .findAdjust input[type='checkbox'] {
+  flex-shrink: 0;
+}
+.studio dialog.pop:has(.findAdjust) {
+  height: fit-content;
+  width: min(94vw, 580px);
+}
+@container studio (max-width:910px) {
+  .studio .foundRow {
+    grid-template-columns: 16px 42px minmax(0, 1fr) 145px 80px;
+    gap: 7px 14px;
+  }
+  .studio .foundMore {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: start;
+    padding: 0;
+  }
+  .studio .foundReason {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .studio .foundRow > button:last-child {
+    grid-column: 5;
+    grid-row: 1;
+  }
+}
+@container studio (max-width:650px) {
+  .studio .findPage {
+    margin-top: 22px;
+  }
+  .studio .foundRow {
+    grid-template-columns: 16px 1fr auto;
+    padding: 16px 0;
+    gap: 8px 10px;
+  }
+  .studio .foundIcon {
+    display: none;
+  }
+  .studio .foundMore {
+    grid-column: 3;
+    grid-row: 1;
+    padding: 0;
+    justify-self: end;
+    font-size: 13px;
+  }
+  .studio .foundName {
+    grid-column: 2;
+  }
+  .studio .foundReason {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .studio .foundRow > button:last-child {
+    grid-column: 3;
+    grid-row: 2;
+    padding: 8px 10px;
+  }
+  .studio .findTabs {
+    gap: 14px;
+  }
+  .studio .findTabs button {
+    font-size: 14px;
+  }
+  .studio .foundDetail,
+  .studio .findReport {
+    padding: 14px;
+  }
+}

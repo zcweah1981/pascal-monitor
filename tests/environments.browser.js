@@ -31,6 +31,7 @@ async (base) => {
   }
   const scan = async () => {
     await click('模拟连接并扫描')
+    await click('逐项核对')
     await expect('确认发现结果')
   }
   try {

@@ -28,6 +28,10 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 ## 交互原型
 
+[按项目确认发现结果 · 蓝白](http://127.0.0.1:5206/?find&light&view=install&mode=results) · [墨绿](http://127.0.0.1:5206/?find&night&view=install&mode=results) · [交互与验收截图](design-qa.md#按项目确认发现结果)
+
+首次打开会看到三个候选项目。点击「4 个来源」查看星桥商城的关联依据。先「批量确认」蓝鲸相册和星桥商城，核对范围并模拟首次检查。再为松果文档点「去确认」，选择 pine-web 的环境或跳过该项。接入后点「模拟复扫」查看新增项目与新增资源。两套主题共用浏览器内的演示记录，可用新的浏览器上下文从头体验。服务器与 DNS 接入页保留「逐项核对」。
+
 [智能体或 VPS 终端安装](http://127.0.0.1:5206/?quick&empty&light&view=install&mode=host) · [多服务商 DNS 发现](http://127.0.0.1:5206/?quick&empty&night&view=install&mode=dns)。两者共用独立的浏览器演示空间。无需真实凭据，不安装任何软件。选择「模拟连接并扫描」查看服务器发现结果，或从 DNS 批量发现网站。正式安装命令由正式控制台动态生成，配对码单独输入。
 
 [跨平台只读接入](http://127.0.0.1:5206/?bridge&light&view=install&mode=links) · [生产环境故障定位](http://127.0.0.1:5206/?linked&failure&night&view=map&id=shop&focus=pine-live-db) · [测试环境拓扑](http://127.0.0.1:5206/?linked&light&view=map&id=shop&env=测试&focus=pine-test-db) · [设计与验收](design-qa.md#跨平台关联与故障影响)
@@ -98,6 +102,7 @@ try {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/environments.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/platforms.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/quick.browser.js --raw
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/findings.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
 } finally {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check close

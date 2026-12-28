@@ -139,6 +139,11 @@ export function Dashboard() {
           )
         )}
       </Header>
+      {edit && (s.findHosts || s.dnsAccounts?.length > 0 || Object.values(s.grants || {}).some(Boolean)) && (
+        <button className="link" onClick={() => go('install', '', { mode: 'results' })}>
+          查看发现结果 <ArrowRight />
+        </button>
+      )}
       {!projects.length ? (
         <Hint title="还没有项目" action={edit ? '添加监控' : null} click={() => go('install')}>
           {edit ? '输入网址，或安装 Agent 自动发现服务器上的项目。' : '请联系管理员接入第一个项目。'}
