@@ -102,7 +102,15 @@ export function deskRows(catalog, scans, sources, desk = {}) {
       if (hit && !titles.length)
         titles = distinct([...hit.owners, ...(domains.get(domain) || []), ...(cloud.get(domain) || [])])
       const source = distinct(['VPS · ' + host, ...(hit?.sources || [])]).join(' / ')
-      rows.push({ ...n, source, host, revision: scan.revision, titles, test: titles.some((t) => testName.test(t)) })
+      rows.push({
+        ...n,
+        run: n.kind === 'systemd' ? scan.graph.runs?.[n.name] : undefined,
+        source,
+        host,
+        revision: scan.revision,
+        titles,
+        test: titles.some((t) => testName.test(t)),
+      })
     }
   }
   for (const { domain } of publicRows) {
@@ -128,10 +136,12 @@ export function deskRows(catalog, scans, sources, desk = {}) {
   for (const n of rows) {
     const pref = desk.Decisions?.[n.key]
     const owners = (pref?.Projects || []).map((id) => catalog.projects.find((p) => p.id === id)?.title)
-    const match = pref && (pref.Evidence || '') === (n.evidence || '') && owners.every(Boolean)
+    const task = n.evidence === 'systemd-task'
+    const match =
+      (task && pref?.Mode === 'task') || (pref && (pref.Evidence || '') === (n.evidence || '') && owners.every(Boolean))
     n.memory = n.evidence === 'systemd-oneshot' ? 'task' : match ? pref.Mode : ''
     n.changed = !!pref && !match
-    const unit = n.kind === 'systemd' && n.evidence === 'systemd-local'
+    const unit = n.kind === 'systemd' && (task || n.evidence === 'systemd-local')
     const temp = n.kind === 'container' && /^pm-(?:discovery-)?lab-[a-f0-9]{4}(?:-|$)/.test(n.name)
     const helper =
       (unit && /^(?:pascal-[a-f0-9]{16}|tat_agent)\.service$/.test(n.name)) ||
@@ -156,7 +166,7 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     n.bucket =
       n.memory === 'defer'
         ? '暂不推荐'
-        : n.memory === 'task'
+        : task || n.memory === 'task'
           ? '单次任务'
           : n.stale || n.changed
             ? '待核对'
@@ -169,35 +179,42 @@ export function deskRows(catalog, scans, sources, desk = {}) {
                   : !n.titles.length
                     ? '待核对'
                     : '项目建议'
-    n.reason = n.changed
-      ? '依据已变化，请重新核对'
-      : n.memory === 'assign'
-        ? '按你记住的归属建议'
-        : n.memory === 'task'
-          ? '执行后退出，请用任务回执判断健康'
-          : n.memory === 'defer'
-            ? '已暂缓，随时可恢复'
-            : helper
-              ? '采集或主机管理组件'
-              : temp
-                ? '疑似验证环境，请核对是否仍需保留'
-                : unit
-                  ? [
-                      taskHint ? '可能是定时任务，请核对运行方式' : '服务归属未确认',
-                      n.hint && '名称与 ' + n.hint + ' 相似，仅作参考',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : ''
+    n.reason = task
+      ? runLabel(n.run)
+      : n.changed
+        ? '依据已变化，请重新核对'
+        : n.memory === 'assign'
+          ? '按你记住的归属建议'
+          : n.memory === 'task'
+            ? '执行后退出，请用任务回执判断健康'
+            : n.memory === 'defer'
+              ? '已暂缓，随时可恢复'
+              : helper
+                ? '采集或主机管理组件'
+                : temp
+                  ? '疑似验证环境，请核对是否仍需保留'
+                  : unit
+                    ? [
+                        taskHint ? '可能是定时任务，请核对运行方式' : '服务归属未确认',
+                        n.hint && '名称与 ' + n.hint + ' 相似，仅作参考',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : ''
   }
   return rows
+}
+
+export function runLabel(run) {
+  const time = run?.ended ? ' · ' + new Date(run.ended * 1000).toLocaleString('zh-CN', { hour12: false }) : ''
+  return ({ success: '上次成功', failed: '上次失败', running: '执行中' }[run?.state] || '暂无执行结果') + time
 }
 
 // Ignore snapshot revision, collection time and replaceable container IDs.
 export function signature(n) {
   return JSON.stringify([
     n.key,
-    n.evidence,
+    n.run ? 'systemd-local' : n.evidence,
     n.source,
     n.stale || false,
     n.kind === 'host' ? [] : [...(n.projects || [])].sort(),

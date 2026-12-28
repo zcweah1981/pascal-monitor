@@ -145,7 +145,16 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string) {
 				interval = n
 				tick.Reset(time.Duration(n) * time.Second)
 			}
+			prime := len(watch) == 0 && len(keys) > 0
 			watch = keys
+			// On startup the server supplies the watch list in the first reply.
+			// Read those targets now rather than leaving a full interval unobserved.
+			if prime {
+				// Start the cadence at the first watched sample. A slow initial
+				// reply would otherwise put the next tick inside the dedup window.
+				tick.Reset(time.Duration(interval) * time.Second)
+				continue
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -94,6 +94,8 @@ func (db *Store) heartbeat(token string) (map[string]bool, error) {
 // Clone the nested slices: callers may still be using the original snapshot.
 func scanPayload(s discovery.Snapshot) ([]byte, error) {
 	s.CollectedAt = time.Time{}
+	// Volatile execution results live in the refreshed preview, not discovery identity.
+	s.Runs = nil
 	s.Units = slices.Clone(s.Units)
 	slices.Sort(s.Units)
 	s.OneShot = slices.Clone(s.OneShot)

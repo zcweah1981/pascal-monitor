@@ -1,3 +1,5 @@
+import { CoverageBar, NodeImpact } from './TopologyHealth.jsx'
+import { projectHealth } from './topologyHealth.js'
 import { coverageLabel } from './briefing.js'
 import { Environments, Deployments } from './Environments.jsx'
 import { bindingProofs, classifyBusinesses, scopeLabel } from './business.js'
@@ -427,7 +429,8 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const model = routes(scan.graph, '')
   const proofs = graph && project ? bindingProofs(model.nodes, catalog.hosted, project.id)
     .filter(p => matches([p.left.name, p.right.name, p.type, p.left.provider, p.right.provider], query)) : []
-  const node = model.nodes.find((n) => n.key === key) || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
+  const health = project && graph ? projectHealth(model.nodes, catalog.events) : null
+  const node = model.nodes.find((n) => n.key === key) || health?.issues[0] || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
     go('projects', p?.id || '')
   }
@@ -644,6 +647,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               ))}
             </details>
           )}
+          {health && <CoverageBar key={current} health={health} count={model.nodes.length} locate={select} />}
           {graph && node ? (
             <Topology
               scan={scan}
@@ -651,11 +655,14 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               query={query}
               node={node}
               set={select}
-              detail={() => {
-                select(node.key)
-                openView('明细表')
-              }}
+              detail={health ? undefined : () => openView('明细表', node)}
             >
+              {health && <NodeImpact node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
+                detail={() => { select(node.key); openView('明细表') }}
+                locate={k => {
+                  if (list.some(n => n.key === k)) { filter(''); select(k) }
+                  else go('resources', k)
+                }} />}
               {!!node.vantages?.length && node.checks.length > 0 && (
                 <button className="border" onClick={() => openView('明细表', node)}>{compareChecks(node)}</button>
               )}

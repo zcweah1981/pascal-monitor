@@ -24,7 +24,7 @@ func readSystemctl(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", args...)
-	cmd.Env = []string{"LC_ALL=C", "SYSTEMD_COLORS=0"}
+	cmd.Env = []string{"LC_ALL=C", "SYSTEMD_COLORS=0", "TZ=UTC"}
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		return "", e
@@ -53,36 +53,54 @@ func localServices(rows string, allowed func(string) bool) []string {
 	return slices.Compact(units)
 }
 
-// Only export a subset of authorized local unit IDs, never unit properties.
-func singleRunUnits(units []string) []string {
+// Only export authorized IDs and normalized outcomes, never raw unit properties.
+func singleRunUnits(units []string) ([]string, map[string]discovery.TaskRun) {
 	if len(units) == 0 {
-		return nil
+		return nil, nil
 	}
-	rows, e := readSystemctl(context.Background(), "show", "--no-pager", "--property=Id,Type", "*.service")
+	// Without --all the wildcard silently omits completed inactive services.
+	rows, e := readSystemctl(context.Background(), "show", "--all", "--no-pager", "--property=Id,Type,ActiveState,Result,ExecMainExitTimestamp", "*.service")
 	if e != nil {
-		return nil
+		return nil, nil
 	}
 	return parseSingleRun(rows, units)
 }
-func parseSingleRun(rows string, units []string) []string {
+func parseSingleRun(rows string, units []string) ([]string, map[string]discovery.TaskRun) {
 	var found []string
+	runs := map[string]discovery.TaskRun{}
 	for _, block := range strings.Split(rows, "\n\n") {
-		id := ""
-		one := false
+		fields := map[string]string{}
 		for _, line := range strings.Split(block, "\n") {
-			if v, ok := strings.CutPrefix(line, "Id="); ok {
-				id = v
-			}
-			if line == "Type=oneshot" {
-				one = true
+			k, v, ok := strings.Cut(line, "=")
+			if ok {
+				fields[k] = v
 			}
 		}
-		if one && slices.Contains(units, id) {
-			found = append(found, id)
+		id := fields["Id"]
+		if fields["Type"] != "oneshot" || !slices.Contains(units, id) {
+			continue
 		}
+		found = append(found, id)
+		run := discovery.TaskRun{State: "unknown"}
+		end, err := time.Parse("Mon 2006-01-02 15:04:05 UTC", fields["ExecMainExitTimestamp"])
+		switch fields["ActiveState"] {
+		case "activating", "reloading", "deactivating":
+			run.State = "running"
+		case "active", "inactive", "failed":
+			if err == nil && fields["Result"] != "" {
+				run.State, run.Ended = "failed", end.Unix()
+				if fields["Result"] == "success" && fields["ActiveState"] != "failed" {
+					run.State = "success"
+				}
+			}
+		}
+		runs[id] = run
+	}
+	if len(found) == 0 {
+		return nil, nil
 	}
 	slices.Sort(found)
-	return slices.Compact(found)
+	return slices.Compact(found), runs
 }
 func nativeInventory() (string, []string, map[string]string) {
 	rows, err := systemList(context.Background(), false)
@@ -163,6 +181,9 @@ func unitReadings(ctx context.Context, s discovery.Snapshot, watch []string) map
 	for _, k := range watch {
 		if strings.HasPrefix(k, prefix) {
 			out[k] = Reading{State: "unknown"}
+			if run, ok := s.Runs[strings.TrimPrefix(k, prefix)]; ok && s.Systemd == "ok" {
+				out[k] = Reading{State: "task", Run: &run}
+			}
 		}
 	}
 	if len(out) == 0 || s.Systemd != "ok" {
@@ -178,7 +199,7 @@ func unitReadings(ctx context.Context, s discovery.Snapshot, watch []string) map
 			continue
 		}
 		key := prefix + f[0]
-		if _, ok := out[key]; !ok {
+		if v, ok := out[key]; !ok || v.Run != nil {
 			continue
 		}
 		switch f[2] {

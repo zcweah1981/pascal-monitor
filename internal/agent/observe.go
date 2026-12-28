@@ -13,6 +13,7 @@ import (
 // Only scalar counters leave the local reader. CPU is a cumulative nanosecond
 // counter so that a single non-streaming stats request per interval is enough.
 type Reading struct {
+	Run                          *discovery.TaskRun `json:",omitempty"`
 	State                        string
 	Instance                     string
 	CPU, Memory, Limit, Restarts *uint64
@@ -21,6 +22,9 @@ type Reading struct {
 var instanceID = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func (r Reading) Valid() bool {
+	if r.Run != nil {
+		return r.State == "task" && r.Instance == "" && r.CPU == nil && r.Memory == nil && r.Limit == nil && r.Restarts == nil
+	}
 	switch r.State {
 	case "active", "failed", "inactive":
 		return r.Instance == "" && r.CPU == nil && r.Memory == nil && r.Restarts == nil && r.Limit == nil

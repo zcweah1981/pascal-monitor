@@ -60,8 +60,8 @@ func inventory(host, scope string, list, read reader, stat func(string) (os.File
 	case "systemd", "full":
 		s.Version = 4
 		s.Systemd, s.Units, sockets = nativeInventory()
-		if s.OneShot = singleRunUnits(s.Units); len(s.OneShot) > 0 {
-			s.Version = 5
+		if s.OneShot, s.Runs = singleRunUnits(s.Units); len(s.OneShot) > 0 {
+			s.Version = 6
 		}
 		if scope == "systemd" {
 			r.Snapshot = s

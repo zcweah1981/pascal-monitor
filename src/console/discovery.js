@@ -35,6 +35,7 @@ const sources = {
   'no-compose-labels': '缺少完整 Compose 标签',
   'proxy-routes': '共享网络与转发配置',
   'route-unresolved': '上游缺失或匹配不唯一',
+  'systemd-task': '单次任务 · 检查最近执行结果，退出后无需保持运行',
   'systemd-oneshot': '单次任务 · 请用任务回执监控执行结果',
   'systemd-local': '本机 systemd 服务 · 请确认项目归属',
   'systemd-conditional': '条件路由 · Unix 套接字匹配本机服务，需确认范围',

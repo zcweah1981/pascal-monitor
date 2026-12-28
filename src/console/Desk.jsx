@@ -76,9 +76,11 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
   const known = new Set(desk.Seen)
   const pending = rows.filter((n) => ['待核对', '项目建议', '共享资源'].includes(n.bucket))
   const changes = hashes && desk.Reviewed ? rows.filter((n, i) => !known.has(hashes[i])) : []
+  const failedRuns = rows.filter((n) => n.run?.state === 'failed')
   const categories = new Map([
     ['待处理', pending],
     ['新增或变更', changes],
+    ...(failedRuns.length ? [['任务失败', failedRuns]] : []),
     ['已选', rows.filter((n) => selected.has(n.key))],
     ['全部', rows],
   ])
@@ -254,6 +256,18 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
           其他页面或来源已有更新。请先核对，再 <button onClick={() => run('load')}>放弃本地修改并重读草稿</button>
         </p>
       )}
+      {failedRuns.length > 0 && (
+        <button
+          className="signal-bad"
+          onClick={() => {
+            focus('任务失败')
+            search('')
+            expand(true)
+          }}
+        >
+          查看 {failedRuns.length} 项任务失败
+        </button>
+      )}
       {notice && <div role="status">{notice}</div>}
       {done.map((p) => (
         <button key={p.id} onClick={() => go('projects', p.id)}>
@@ -346,7 +360,11 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                     记下当前全部 {rows.length} 项
                   </button>
                 </div>
-                <small>先选资源，再预览拓扑。只有确认后才开启监控。单次任务、采集组件和暂缓项可在筛选中查看。</small>
+                <small>
+                  {scope === '任务失败' || scope === '单次任务'
+                    ? '这里显示发现时的执行结果。勾选任务并确认项目后，才会持续检查失败和恢复。漏跑判断需另外配置预期周期。'
+                    : '先选资源，再预览拓扑。只有确认后才开启监控。单次任务、采集组件和暂缓项可在筛选中查看。'}
+                </small>
                 <input
                   type="search"
                   placeholder="筛选项目、主机、域名或类型"
@@ -368,10 +386,10 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                     .map(([name, items]) => {
                       const chosen = items.filter((n) => selected.has(n.key))
                       const eligible = items.filter(
-                        (n) => !n.stale && !['单次任务', '暂不推荐', '临时容器'].includes(n.bucket),
+                        (n) => !n.stale && (n.run || !['单次任务', '暂不推荐', '临时容器'].includes(n.bucket)),
                       )
                       return (
-                        <details key={name}>
+                        <details key={scope + name} open={scope === '任务失败' || undefined}>
                           <summary>
                             {name} · {chosen.length} / {items.length} 项{' '}
                             {items.some((n) => n.test) ? ' · 测试线索' : ''}
@@ -409,7 +427,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                                   type="checkbox"
                                   disabled={
                                     busy ||
-                                    (!selected.has(n.key) && ['单次任务', '暂不推荐'].includes(n.bucket)) ||
+                                    (!selected.has(n.key) && !n.run && ['单次任务', '暂不推荐'].includes(n.bucket)) ||
                                     n.stale
                                   }
                                   checked={selected.has(n.key)}
@@ -419,7 +437,12 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                                   {kinds[n.kind]} · {n.name}
                                   <small>
                                     {n.source}
-                                    {n.reason && ' · ' + n.reason}
+                                    {n.reason && (
+                                      <span className={n.run?.state === 'failed' ? 'signal-bad' : ''}>
+                                        {' '}
+                                        · {n.reason}
+                                      </span>
+                                    )}
                                     {n.stale ? ' · 请先更新发现' : ''}
                                   </small>
                                 </span>
@@ -434,14 +457,14 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
                                 />
                               )}
                               <div className="row">
-                                {desk.Decisions?.[n.key] ? (
+                                {desk.Decisions?.[n.key] && !(n.run && n.memory === 'task') ? (
                                   <button disabled={busy} onClick={() => run('review', n.key, 'reset')}>
                                     清除偏好
                                   </button>
                                 ) : null}
                                 {!selected.has(n.key) && !n.stale && !n.memory && (
                                   <>
-                                    {n.kind === 'systemd' && (
+                                    {n.kind === 'systemd' && !n.run && (
                                       <button disabled={busy} onClick={() => run('review', n.key, 'task', n)}>
                                         标为单次任务
                                       </button>

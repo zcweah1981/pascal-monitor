@@ -11,17 +11,34 @@ import (
 	"time"
 )
 
+// TaskRun records only the latest systemd outcome. Never accept free-form output.
+type TaskRun struct {
+	State string `json:"state"`
+	Ended int64  `json:"ended,omitempty"`
+}
+
+func (r TaskRun) Valid(now int64) bool {
+	switch r.State {
+	case "success", "failed":
+		return r.Ended > 0 && r.Ended <= now+20
+	case "running", "unknown":
+		return r.Ended == 0
+	}
+	return false
+}
+
 type Snapshot struct {
-	OneShot     []string  `json:"oneShot,omitempty"`
-	Systemd     string    `json:"systemd,omitempty"`
-	Units       []string  `json:"units,omitempty"`
-	Version     int       `json:"version"`
-	Host        string    `json:"host"`
-	CollectedAt time.Time `json:"collectedAt"`
-	Docker      string    `json:"docker"`
-	Proxy       string    `json:"proxy"`
-	Services    []Service `json:"services"`
-	Routes      []Route   `json:"routes"`
+	Runs        map[string]TaskRun `json:"runs,omitempty"`
+	OneShot     []string           `json:"oneShot,omitempty"`
+	Systemd     string             `json:"systemd,omitempty"`
+	Units       []string           `json:"units,omitempty"`
+	Version     int                `json:"version"`
+	Host        string             `json:"host"`
+	CollectedAt time.Time          `json:"collectedAt"`
+	Docker      string             `json:"docker"`
+	Proxy       string             `json:"proxy"`
+	Services    []Service          `json:"services"`
+	Routes      []Route            `json:"routes"`
 }
 
 type Service struct {
@@ -104,7 +121,7 @@ func (s Snapshot) valid() bool {
 		}
 		units[name] = true
 	}
-	if s.Version != 5 && s.OneShot != nil {
+	if s.Version < 5 && s.OneShot != nil || s.Version < 6 && s.Runs != nil {
 		return false
 	}
 	single := map[string]bool{}
@@ -114,7 +131,15 @@ func (s Snapshot) valid() bool {
 		}
 		single[name] = true
 	}
-	if s.Version < 1 || s.Version > 5 || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
+	if s.Version == 6 && len(s.Runs) != len(single) {
+		return false
+	}
+	for name, r := range s.Runs {
+		if !single[name] || !r.Valid(s.CollectedAt.Unix()) {
+			return false
+		}
+	}
+	if s.Version < 1 || s.Version > 6 || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
 		!moduleValid(s.Docker, len(s.Services)) || !moduleValid(s.Proxy, len(s.Routes)) {
 		return false
 	}

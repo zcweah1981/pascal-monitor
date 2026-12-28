@@ -31,6 +31,7 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
+	TaskEnded                        int64        `json:",omitempty"`
 	DockerState                      string       `json:",omitempty"`
 	Job                              *jobEvidence `json:",omitempty"`
 	RXRate, TXRate                   *float64     `json:",omitempty"`
@@ -89,11 +90,20 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 		return nil, badBody
 	}
 	rules := map[string]string{}
+	tasks := map[string]bool{}
 	var watch []string
-	err := scanRows(tx, `SELECT c.resource,c.kind FROM checks c JOIN resources r ON c.space=r.space AND c.resource=r.key WHERE c.space=? AND r.host=? AND c.kind IN ('container','database','host','systemd') AND c.since<=?`, func(rows *sql.Rows) error {
+	err := scanRows(tx, `SELECT c.resource,c.kind,CASE WHEN c.kind='systemd' THEN r.node ELSE NULL END FROM checks c JOIN resources r ON c.space=r.space AND c.resource=r.key WHERE c.space=? AND r.host=? AND c.kind IN ('container','database','host','systemd') AND c.since<=?`, func(rows *sql.Rows) error {
 		var key, kind string
-		if e := rows.Scan(&key, &kind); e != nil {
+		var node []byte
+		if e := rows.Scan(&key, &kind, &node); e != nil {
 			return e
+		}
+		if kind == "systemd" {
+			var n struct{ Evidence string }
+			if json.Unmarshal(node, &n) != nil {
+				return badBody
+			}
+			tasks[key] = n.Evidence == "systemd-task"
 		}
 		rules[key] = kind
 		if kind != "host" {
@@ -126,7 +136,13 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 			if !v.Valid() {
 				return nil, badBody
 			}
-			unitState := v.State == "active" || v.State == "failed" || v.State == "inactive"
+			if v.Run != nil && (kind != "systemd" || !v.Run.Valid(h.At)) {
+				return nil, badBody
+			}
+			if tasks[key] && v.Run == nil && (v.State == "inactive" || v.State == "active" || v.State == "failed") {
+				v.State = "unknown"
+			}
+			unitState := v.State == "task" || v.State == "active" || v.State == "failed" || v.State == "inactive"
 			if unitState && kind != "systemd" || kind == "systemd" && !unitState && v.State != "unknown" {
 				return nil, badBody
 			}
@@ -136,6 +152,18 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 				p.DockerState = v.State
 			}
 			switch v.State {
+			case "task":
+				p.TaskEnded = v.Run.Ended
+				switch v.Run.State {
+				case "success":
+					p.Text = "单次任务 · 上次成功"
+				case "failed":
+					p.State, p.Text = "bad", "单次任务 · 上次失败"
+				case "running":
+					p.State, p.Text = "unknown", "单次任务 · 执行中"
+				default:
+					p.State, p.Text = "unknown", "单次任务 · 暂无执行结果"
+				}
 			case "active":
 				p.Text = "systemd · 已激活"
 			case "inactive":
@@ -323,6 +351,10 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	}
 	if holding || p.State == "unknown" {
 		return nil
+	}
+	// A completed run is a discrete result. A second scrape is not a second execution.
+	if kind == "systemd" && p.TaskEnded > 0 {
+		return db.incident(tx, space, key, "check", p.State == "bad", p.Text, now)
 	}
 	need := pol.Failures
 	if p.State == "ok" {

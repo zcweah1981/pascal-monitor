@@ -185,6 +185,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         <strong className={node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
           {describe(node, scan)}
         </strong>
+        {!!node.latest?.TaskEnded && <small>最近完成 · {new Date(node.latest.TaskEnded*1000).toLocaleString('zh-CN')}</small>}
         {children}
         <p>{scan.trial && (node.provider || node.evidence === 'public-url') ? '本次预览包含的' + (node.provider || '公网') + '资源' : evidence(node)}</p>
         <div>归属 · {node.projects.join('、') || '待确认'}</div>

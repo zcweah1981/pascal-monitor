@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 	"strings"
@@ -40,8 +41,30 @@ func TestLocalServices(t *testing.T) {
 }
 
 func TestOneShotSubset(t *testing.T) {
-	got := parseSingleRun("Type=oneshot\nId=backup.service\n\nId=web.service\nType=simple\n\nId=outside.service\nType=oneshot", []string{"backup.service", "web.service"})
+	if units, runs := parseSingleRun("Id=web.service\nType=simple", []string{"web.service"}); units != nil || runs != nil {
+		t.Fatal("v4 inventory must omit both oneShot and runs before validating Docker")
+	}
+	got, _ := parseSingleRun("Type=oneshot\nId=backup.service\n\nId=web.service\nType=simple\n\nId=outside.service\nType=oneshot", []string{"backup.service", "web.service"})
 	if len(got) != 1 || got[0] != "backup.service" {
 		t.Fatal(got)
+	}
+}
+
+func TestTaskResults(t *testing.T) {
+	raw := "Type=oneshot\nId=backup.service\nActiveState=inactive\nResult=success\nExecMainExitTimestamp=Mon 2026-12-28 00:02:31 UTC"
+	units, runs := parseSingleRun(raw+"\n\nId=idle.service\nType=oneshot\nActiveState=inactive\nResult=success\nExecMainExitTimestamp=\n\nId=other.service\nType=oneshot", []string{"backup.service", "idle.service"})
+	if len(units) != 2 || len(runs) != 2 || runs["backup.service"].State != "success" || runs["idle.service"].State != "unknown" {
+		t.Fatal("inactive services must retain only observed outcomes", runs)
+	}
+	for _, v := range []struct{ from, to, state string }{
+		{"success", "success", "success"}, {"inactive", "activating", "running"}, {"success", "exit-code", "failed"}, {"UTC", "unknown", "unknown"},
+	} {
+		units, runs := parseSingleRun(strings.ReplaceAll(raw, v.from, v.to), []string{"backup.service"})
+		s := discovery.Snapshot{Host: "lab", Systemd: "ok", Units: units, Runs: runs}
+		key := "lab/systemd/backup.service"
+		got := unitReadings(context.Background(), s, []string{key})[key]
+		if !got.Valid() || got.Run == nil || got.Run.State != v.state {
+			t.Fatal(v, got)
+		}
 	}
 }

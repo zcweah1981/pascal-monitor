@@ -9,14 +9,15 @@ import (
 )
 
 type Preview struct {
-	Systemd     string      `json:"systemd,omitempty"`
-	Version     int         `json:"version"`
-	Host        string      `json:"host"`
-	CollectedAt time.Time   `json:"collectedAt"`
-	Docker      string      `json:"docker"`
-	Proxy       string      `json:"proxy"`
-	Candidates  []Candidate `json:"candidates"`
-	Edges       []Edge      `json:"edges"`
+	Runs        map[string]TaskRun `json:"runs,omitempty"`
+	Systemd     string             `json:"systemd,omitempty"`
+	Version     int                `json:"version"`
+	Host        string             `json:"host"`
+	CollectedAt time.Time          `json:"collectedAt"`
+	Docker      string             `json:"docker"`
+	Proxy       string             `json:"proxy"`
+	Candidates  []Candidate        `json:"candidates"`
+	Edges       []Edge             `json:"edges"`
 }
 
 type Candidate struct {
@@ -111,7 +112,7 @@ func Classify(s Snapshot) (Preview, error) {
 		return Preview{}, invalid
 	}
 	p := Preview{
-		Systemd: s.Systemd, Version: s.Version, Host: s.Host, CollectedAt: s.CollectedAt,
+		Runs: s.Runs, Systemd: s.Systemd, Version: s.Version, Host: s.Host, CollectedAt: s.CollectedAt,
 		Docker: s.Docker, Proxy: s.Proxy, Edges: []Edge{},
 	}
 	host := Candidate{
@@ -140,6 +141,9 @@ func Classify(s Snapshot) (Preview, error) {
 		evidence := "systemd-local"
 		if slices.Contains(s.OneShot, unit) {
 			evidence = "systemd-oneshot"
+			if s.Version >= 6 {
+				evidence = "systemd-task"
+			}
 		}
 		p.Candidates = append(p.Candidates, Candidate{Key: s.Host + "/systemd/" + unit, Kind: "systemd", Name: unit, Projects: []string{title}, Evidence: evidence, Confidence: "low"})
 		host.Projects = append(host.Projects, title)
