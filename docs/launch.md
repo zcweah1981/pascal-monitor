@@ -76,6 +76,15 @@ npm run check:discovery
 
 ## 4. M2 Community 首发
 
+### 内部候选 c61038c（2026-12-28）
+
+沿用下方同摘要的服务端和两版架构的 Agent，更新 Community 安装脚本和手册。两个包均复建并校验七个文件、服务端与两个内嵌 Agent 的 ELF 架构及摘要。SIGN 私有目录保留两包及 SHA256SUMS，未签名、未公开分发。使用本版[操作手册](community.md)及[跨版本验收说明](community-cutover.md)。
+
+| 架构 | 压缩包 SHA-256 | 验收边界 |
+| --- | --- | --- |
+| amd64 | `0a0bb0aaa9f56607d2a421ea1a6d46a8e1a0016f58f512540712b2afbfcce038` | 新安装、保留数据卸载、同版恢复、v16 到 v17 切换、回退和两版 Agent |
+| arm64 | `7a17c29aadf0bd87997193907a009a6a5ef83018081aed3a26cdc8c504087369` | x86_64 主机在创建实例前拒绝错包。无 ARM64 真机，未核实启动或升级 |
+
 ### 内部候选 154d826（2026-12-28）
 
 从[同版验收](joint-acceptance.md)使用的代码重建后摘要一致，两个包均通过 `tests/community-package.py` 的内容与校验检查。仅用于内部验收，哈希不能代替签名。
