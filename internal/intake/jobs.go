@@ -73,9 +73,14 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 		if err != nil {
 			return err
 		}
-		var node discovery.Candidate
+		var node storedNode
 		if json.Unmarshal(raw, &node) != nil || node.Kind != "container" && node.Kind != "database" {
 			return invalid
+		}
+		for _, e := range node.Ports {
+			if "health_"+e.Kind == in.Operation {
+				return conflict
+			}
 		}
 		var used int
 		err = tx.QueryRow(`SELECT count(*) FROM dependencies d JOIN active_resources r ON r.space=d.space AND r.key=d.target

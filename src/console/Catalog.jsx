@@ -387,6 +387,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const focus = link
     ? resources.find(r => r.key === link[2] && linkedProject && r.projects.includes(linkedProject.title))
     : resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
+  const [showProbes, toggleProbes] = useState(false)
   const [stage, showStage] = useState(focus?.lifecycle?.Status || 'active')
   const dormant = new Set(data.Devices?.filter((d) => d.Dormant).map((d) => d.Host))
   const groups = {
@@ -535,7 +536,17 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     const { label, group, hint } = coverageByKey.get(n.key)
     return new Set([label,group,hint?.title].filter(Boolean))
   }
+  const grouped = new Set()
+  if (!archived && view === '明细表' && !kind && !status && !query && !coverage && !owner) {
+    const keys = new Map(model.nodes.map(n=>[n.key,n]))
+    for (const e of edges) {
+      const probe=keys.get(e.to)
+      if (keys.has(e.from) && e.evidence.startsWith('health_') && probe?.job?.Source===e.evidence &&
+          probe.latest?.State==='ok' && probe.key!==key && !catalog.events?.some(i=>i.Key===probe.key&&!i.Ended)) grouped.add(probe.key)
+    }
+  }
   const visible = view !== '明细表' ? [] : model.nodes.filter((n) =>
+    (showProbes || !grouped.has(n.key)) &&
     (!kind || n.kind === kind) &&
     inGroup(n, owner) &&
     (!status || summary([n]) === status) &&
@@ -762,9 +773,10 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               )}
               {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
                 change={value => { resetFilters(); select(''); setCoverage(value) }} />}
+              {!!grouped.size && <button onClick={()=>toggleProbes(!showProbes)}>{showProbes?'收起':'展开'} {grouped.size} 项正常探针 · 已汇入容器详情</button>}
               <Table
                 items={visible}
-                filterKey={JSON.stringify([stage, query, current, kind, owner, status, coverage])}
+                filterKey={JSON.stringify([showProbes, stage, query, current, kind, owner, status, coverage])}
                 filters={<>
                   <Filter label="类型" value={kind} options={kinds} change={setKind} />
                   {!project && <Filter label="项目归属" value={owner} change={setOwner}

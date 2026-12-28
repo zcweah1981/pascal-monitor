@@ -12,7 +12,7 @@ import (
 func TestUDPBinding(t *testing.T) {
 	const rows = "sl local_address rem_address st\n0: 00000000:01BB 00000000:0000 07\n1: 00000000:01BC 00000000:0101 01\n"
 	for _, p := range []int{443, 444, 445} {
-		if yes, err := boundUDP(strings.NewReader(rows), p); err != nil || yes != (p == 443) {
+		if yes, err := business.BoundUDP(strings.NewReader(rows), p); err != nil || yes != (p == 443) {
 			t.Fatal(p, yes, err)
 		}
 	}

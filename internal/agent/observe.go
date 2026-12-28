@@ -13,6 +13,8 @@ import (
 // Only scalar counters leave the local reader. CPU is a cumulative nanosecond
 // counter so that a single non-streaming stats request per interval is enough.
 type Reading struct {
+	Options                      []Endpoint         `json:",omitempty"`
+	Results                      []ProbeResult      `json:",omitempty"`
 	Run                          *discovery.TaskRun `json:",omitempty"`
 	State                        string
 	Instance                     string
@@ -22,6 +24,9 @@ type Reading struct {
 var instanceID = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func (r Reading) Valid() bool {
+	if !r.validProbes() {
+		return false
+	}
 	if r.Run != nil {
 		return r.State == "task" && r.Instance == "" && r.CPU == nil && r.Memory == nil && r.Limit == nil && r.Restarts == nil
 	}
@@ -36,16 +41,18 @@ func (r Reading) Valid() bool {
 	return false
 }
 
-func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[string]Reading {
-	out := map[string]Reading{}
+func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[string]LocalReading {
+	out := map[string]LocalReading{}
 	graph, err := discovery.Classify(s)
 	if err != nil {
 		for _, key := range watch {
-			out[key] = Reading{State: "unknown"}
+			out[key] = LocalReading{Reading: Reading{State: "unknown"}}
 		}
 		return out
 	}
-	out = unitReadings(ctx, s, watch)
+	for k, v := range unitReadings(ctx, s, watch) {
+		out[k] = LocalReading{Reading: v}
+	}
 	states := map[string]string{}
 	for _, v := range s.Services {
 		states[v.Instance] = v.State
@@ -64,7 +71,7 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 			continue
 		}
 		if s.Docker != "ok" {
-			out[key] = Reading{State: "unknown"}
+			out[key] = LocalReading{Reading: Reading{State: "unknown"}}
 			continue
 		}
 		jobs <- key
@@ -78,9 +85,9 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 			defer wg.Done()
 			for key := range jobs {
 				id := instances[key]
-				r := Reading{State: "missing"}
+				r := LocalReading{Reading: Reading{State: "missing"}}
 				if instanceID.MatchString(id) {
-					r = Reading{State: states[id], Instance: id}
+					r.Reading = Reading{State: states[id], Instance: id}
 					r.measure(ctx)
 				} else if id != "" {
 					r.State = "unknown"
@@ -94,18 +101,16 @@ func Observe(ctx context.Context, s discovery.Snapshot, watch []string) map[stri
 	wg.Wait()
 	return out
 }
-func (r *Reading) measure(ctx context.Context) {
+func (r *LocalReading) measure(ctx context.Context) {
 	path := "/containers/" + r.Instance
-	var info struct {
-		RestartCount *uint64
-		State        struct{ Health struct{ Status string } }
-	}
+	var info endpointInfo
 	if raw, e := dockerRead(ctx, "/run/docker.sock", path+"/json"); e == nil && json.Unmarshal(raw, &info) == nil {
 		r.Restarts = info.RestartCount
 	}
 	if r.State != "running" {
 		return
 	}
+	r.discover(info)
 	switch info.State.Health.Status {
 	case "healthy", "unhealthy", "starting":
 		r.State = info.State.Health.Status

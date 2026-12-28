@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/zcweah1981/pascal-monitor/internal/agent"
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
 
@@ -49,16 +50,17 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
-	Provider     string         `json:"provider,omitempty"`
-	Environment  string         `json:"environment,omitempty"`
-	Job          *jobState      `json:"job,omitempty"`
-	Lifecycle    *lifecycle     `json:"lifecycle,omitempty"`
-	Vantages     []vantage      `json:"vantages,omitempty"`
-	DNS          *point         `json:"dns,omitempty"`
-	Registration *registration  `json:"registration,omitempty"`
-	Latest       *point         `json:"latest,omitempty"`
-	Assertion    *httpAssertion `json:"assertion,omitempty"`
-	Protocol     string         `json:"protocol,omitempty"`
+	Ports        []agent.Endpoint `json:"ports,omitempty"`
+	Provider     string           `json:"provider,omitempty"`
+	Environment  string           `json:"environment,omitempty"`
+	Job          *jobState        `json:"job,omitempty"`
+	Lifecycle    *lifecycle       `json:"lifecycle,omitempty"`
+	Vantages     []vantage        `json:"vantages,omitempty"`
+	DNS          *point           `json:"dns,omitempty"`
+	Registration *registration    `json:"registration,omitempty"`
+	Latest       *point           `json:"latest,omitempty"`
+	Assertion    *httpAssertion   `json:"assertion,omitempty"`
+	Protocol     string           `json:"protocol,omitempty"`
 	discovery.Candidate
 	Host     string  `json:"host"`
 	Revision int64   `json:"revision"`
@@ -327,6 +329,12 @@ func (o *overview) catalogAction(tx *sql.Tx, op string, in input, now int64) err
 	var generation int64
 	if err := tx.QueryRow("SELECT generation FROM spaces WHERE id=?", o.Space).Scan(&generation); err != nil {
 		return err
+	}
+	if op == "container-probes" {
+		if generation != in.Generation {
+			return conflict
+		}
+		return o.configurePorts(tx, in, now)
 	}
 	if op == "job-cadence" {
 		if in.Generation != generation {
@@ -682,7 +690,25 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		Seconds   int
 	}
 	var selected, ignored, paused, reactivated []string
-	var resources []discovery.Candidate
+	var resources []storedNode
+	saved := map[string][]agent.Endpoint{}
+	if err := scanRows(tx, `SELECT r.node FROM resources r JOIN checks c ON r.key=c.resource AND r.space=c.space
+ WHERE r.space=? AND r.host=? AND c.kind IN ('container','database')`, func(row *sql.Rows) error {
+		var raw []byte
+		var n storedNode
+		if err := row.Scan(&raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &n); err != nil {
+			return err
+		}
+		if len(n.Ports) > 0 {
+			saved[n.Key] = n.Ports
+		}
+		return nil
+	}, space, s.Graph.Host); err != nil {
+		return err
+	}
 	var members []membership
 	var projects []project
 	var checks []schedule
@@ -709,7 +735,10 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		} else {
 			n := nodes[r.Key]
 			n.Projects = nil
-			resources = append(resources, n)
+			if r.Mode != "monitor" {
+				delete(saved, n.Key)
+			}
+			resources = append(resources, storedNode{n, saved[n.Key]})
 		}
 		selected = append(selected, r.Key)
 		for _, title := range r.Projects {

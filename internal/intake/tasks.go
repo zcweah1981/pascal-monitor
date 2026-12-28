@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 
+	"github.com/zcweah1981/pascal-monitor/internal/agent"
 	"github.com/zcweah1981/pascal-monitor/internal/operations"
 )
 
@@ -193,7 +194,8 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if !operations.Hash(health.Version) || (health.Arch != "amd64" && health.Arch != "arm64") || health.Seconds < 0 {
 			return nil, badBody
 		}
-		watch, e := db.ingest(tx, space, host, now, health, false)
+		plans := map[string][]agent.Endpoint{}
+		watch, e := db.ingestWithPlans(tx, space, host, now, health, false, plans)
 		if e != nil {
 			return nil, e
 		}
@@ -216,7 +218,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return map[string]any{"ok": true, "Watch": watch, "Interval": pol.Interval, "ProcessCost": true, "History": true}, tx.Commit()
+		return map[string]any{"ok": true, "Watch": watch, "PortPlans": plans, "Interval": pol.Interval, "ProcessCost": true, "History": true}, tx.Commit()
 	}
 	if op == "health-history" {
 		if len(history) == 0 || len(history) > 12 {

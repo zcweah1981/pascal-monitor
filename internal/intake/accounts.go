@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"github.com/zcweah1981/pascal-monitor/internal/agent"
 	"regexp"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
+	Ports       []agent.Endpoint `json:"ports,omitempty"`
 	verified    map[string]*hostedPreview
 	Draft       *deskDraft
 	Sites       []webSelection `json:"sites,omitempty"`

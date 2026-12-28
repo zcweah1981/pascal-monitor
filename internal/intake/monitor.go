@@ -32,17 +32,19 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
-	Task                             *discovery.TaskRun `json:",omitempty"`
-	TaskFailures                     int                `json:",omitempty"`
-	TaskLast                         int64              `json:",omitempty"`
-	Replayed                         bool               `json:",omitempty"`
-	TaskEnded                        int64              `json:",omitempty"`
-	DockerState                      string             `json:",omitempty"`
-	Job                              *jobEvidence       `json:",omitempty"`
-	RXRate, TXRate                   *float64           `json:",omitempty"`
-	RestartDelta                     *uint64            `json:",omitempty"`
-	Signals                          *signals           `json:",omitempty"`
-	Seconds                          int64              `json:",omitempty"`
+	Options                          []agent.Endpoint    `json:",omitempty"`
+	Results                          []agent.ProbeResult `json:",omitempty"`
+	Task                             *discovery.TaskRun  `json:",omitempty"`
+	TaskFailures                     int                 `json:",omitempty"`
+	TaskLast                         int64               `json:",omitempty"`
+	Replayed                         bool                `json:",omitempty"`
+	TaskEnded                        int64               `json:",omitempty"`
+	DockerState                      string              `json:",omitempty"`
+	Job                              *jobEvidence        `json:",omitempty"`
+	RXRate, TXRate                   *float64            `json:",omitempty"`
+	RestartDelta                     *uint64             `json:",omitempty"`
+	Signals                          *signals            `json:",omitempty"`
+	Seconds                          int64               `json:",omitempty"`
 	At                               int64
 	State, Text                      string
 	CPU, Memory, Disk                *float64
@@ -85,6 +87,9 @@ func lastPoint(tx *sql.Tx, space, key string, since int64) (point, error) {
 }
 
 func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.Health, history bool) ([]string, error) {
+	return db.ingestWithPlans(tx, space, host, now, h, history, map[string][]agent.Endpoint{})
+}
+func (db *Store) ingestWithPlans(tx *sql.Tx, space, host string, now int64, h operations.Health, history bool, plans map[string][]agent.Endpoint) ([]string, error) {
 	if h.At == 0 {
 		h.At = now
 	}
@@ -101,11 +106,20 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 	rules := map[string]string{}
 	tasks := map[string]bool{}
 	var watch []string
-	err := scanRows(tx, `SELECT c.resource,c.kind,CASE WHEN c.kind='systemd' THEN r.node ELSE NULL END FROM checks c JOIN resources r ON c.space=r.space AND c.resource=r.key WHERE c.space=? AND r.host=? AND c.kind IN ('container','database','host','systemd') AND c.since<=?`, func(rows *sql.Rows) error {
+	err := scanRows(tx, `SELECT c.resource,c.kind,r.node FROM checks c JOIN resources r ON c.space=r.space AND c.resource=r.key WHERE c.space=? AND r.host=? AND c.kind IN ('container','database','host','systemd') AND c.since<=?`, func(rows *sql.Rows) error {
 		var key, kind string
 		var node []byte
 		if e := rows.Scan(&key, &kind, &node); e != nil {
 			return e
+		}
+		if kind == "container" || kind == "database" {
+			var n storedNode
+			if e := json.Unmarshal(node, &n); e != nil {
+				return e
+			}
+			if len(n.Ports) > 0 {
+				plans[key] = n.Ports
+			}
 		}
 		if kind == "systemd" {
 			var n struct{ Evidence string }
@@ -192,6 +206,7 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 				case "starting":
 					p.State, p.Text = "unknown", "容器启动中，等待健康检查"
 				}
+				p.applyProbes(v, plans[key])
 				p.Counter = v.CPU
 				p.Bytes = v.Memory
 				if v.Memory != nil && v.Limit != nil && *v.Limit > 0 {
@@ -472,6 +487,10 @@ func readLatest(tx *sql.Tx, space string, c *catalog, now int64) error {
 			} else if beat == 0 || now-beat >= 90 {
 				v = point{State: "unknown", Text: "设备离线"}
 			}
+		}
+		if v.State == "ok" && (kind == "container" || kind == "database") && !samePorts(n.Ports, v.Results) {
+			v.State, v.Text = "unknown", "检查已调整，等待下次采样"
+			v.Results = nil
 		}
 		if v.At > 0 && now-v.At > max(90, seconds*2) {
 			v = point{State: "unknown", Text: "采样过期"}

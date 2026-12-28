@@ -117,8 +117,11 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string, watch []st
 			if err == nil {
 				conn.SetDeadline(time.Now().Add(12 * time.Second))
 				if json.NewEncoder(conn).Encode(watch) == nil {
-					if json.NewDecoder(io.LimitReader(conn, 1<<20)).Decode(&h.Containers) != nil {
-						h.Containers = nil
+					var local map[string]agent.LocalReading
+					if json.NewDecoder(io.LimitReader(conn, 2<<20)).Decode(&local) == nil {
+						probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+						h.Containers = agent.Complete(probeCtx, local, c.PortPlans)
+						cancel()
 					}
 				}
 				conn.Close()

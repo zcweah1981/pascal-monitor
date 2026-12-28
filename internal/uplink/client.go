@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zcweah1981/pascal-monitor/internal/agent"
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 )
 
@@ -34,10 +35,11 @@ type Identity struct {
 }
 
 type Client struct {
-	id      Identity
-	http    *http.Client
-	health  []queuedSample
-	journal *journal
+	PortPlans map[string][]agent.Endpoint
+	id        Identity
+	http      *http.Client
+	health    []queuedSample
+	journal   *journal
 }
 
 var invalid = errors.New("invalid agent configuration")
@@ -169,6 +171,7 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 	for {
 		var reply struct {
 			Watch       []string
+			PortPlans   map[string][]agent.Endpoint
 			Interval    int
 			ProcessCost bool
 		}
@@ -189,6 +192,9 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 		c.health[0] = queuedSample{}
 		c.health = c.health[1:]
 		if len(c.health) == 0 {
+			if err == nil {
+				c.PortPlans = reply.PortPlans
+			}
 			return reply.Watch, reply.Interval, reply.ProcessCost, err
 		}
 	}

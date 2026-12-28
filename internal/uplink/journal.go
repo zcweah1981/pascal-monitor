@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/zcweah1981/pascal-monitor/internal/agent"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,7 +46,7 @@ func (c *Client) Resume(dir string) ([]string, error) {
 		if entry.IsDir() {
 			continue
 		}
-		if strings.HasPrefix(name, ".write-") || (string(old) != key && (strings.HasSuffix(name, ".sample") || name == "watch")) {
+		if strings.HasPrefix(name, ".write-") || (string(old) != key && (strings.HasSuffix(name, ".sample") || name == "watch" || name == "port-plans")) {
 			if e = os.Remove(j.path(name)); e != nil {
 				return nil, e
 			}
@@ -69,6 +71,12 @@ func (c *Client) Resume(dir string) ([]string, error) {
 		data, e := os.ReadFile(j.path("watch"))
 		if e != nil || json.Unmarshal(data, &j.watch) != nil || len(j.watch) > 1024 {
 			j.watch = nil
+		}
+	}
+	if private(j.path("port-plans"), false) {
+		var plans map[string][]agent.Endpoint
+		if data, err := os.ReadFile(j.path("port-plans")); err == nil && json.Unmarshal(data, &plans) == nil {
+			c.PortPlans = plans
 		}
 	}
 	j.trim(time.Now(), 0)
@@ -152,6 +160,7 @@ func (c *Client) persistentHealth(ctx context.Context, raw []byte) ([]string, in
 	j.writeFailed = !saved
 	var reply struct {
 		Watch                []string
+		PortPlans            map[string][]agent.Endpoint
 		Interval             int
 		ProcessCost, History bool
 	}
@@ -166,6 +175,13 @@ func (c *Client) persistentHealth(ctx context.Context, raw []byte) ([]string, in
 	}
 	if err != nil {
 		return nil, 0, false, err
+	}
+	if !reflect.DeepEqual(c.PortPlans, reply.PortPlans) {
+		data, _ := json.Marshal(reply.PortPlans)
+		if j.write("port-plans", data) != nil {
+			os.Remove(j.path("port-plans"))
+		}
+		c.PortPlans = reply.PortPlans
 	}
 	slices.Sort(reply.Watch)
 	if !slices.Equal(reply.Watch, j.watch) || !private(j.path("watch"), false) {
@@ -183,6 +199,7 @@ func (j *journal) purge() {
 	for len(j.files) > 0 && j.remove(len(j.files)-1) {
 	}
 	os.Remove(j.path("watch"))
+	os.Remove(j.path("port-plans"))
 	j.watch = nil
 }
 func (c *Client) drain(ctx context.Context) {

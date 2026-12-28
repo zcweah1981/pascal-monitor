@@ -1,3 +1,5 @@
+import { containerChecks, diagnosis, endpointName } from './console/containerHealth.js'
+import { ProjectEffects } from './console/TopologyHealth.jsx'
 import { scopeLabel } from './console/business.js'
 import React, { useState } from 'react'
 
@@ -124,16 +126,64 @@ function ProbeSetup({ plan, demo }) {
   </details>
 }
 
+function ProbeSelection({node, options, catalog, data, request, reload}) {
+  const [draft, edit] = useState(null)
+  const [busy, lock] = useState(false)
+  const [error, warn] = useState('')
+  const plan = node.ports || []
+  if (!draft) return <button className="border" onClick={()=>edit(plan)}>{plan.length ? '调整 Agent 检查' : '选择检查'}</button>
+  const choices = [...options, ...plan.filter(e=>!options.some(o=>endpointName(o)===endpointName(e)))]
+  async function save() {
+    lock(true)
+    try {
+      await request('container-probes',{space:data.Space,target:node.key,generation:catalog.generation,digest:node.latest?.Instance || '',ports:draft})
+      edit(null)
+      reload()
+    } catch { warn('未保存。请刷新后核对最新端口、设备状态和权限。') }
+    finally { lock(false) }
+  }
+  return <fieldset disabled={busy} className="hostedBody">
+    <strong>选择由 Agent 检查的端口</strong>
+    <small>每种协议选一个。HTTP 仅检查内网健康路径是否返回 2xx，不跟随跳转。UDP 只确认本机绑定。</small>
+    {choices.map(e=>{
+      const name=endpointName(e)
+      const checked=draft.some(v=>endpointName(v)===name)
+      const found=options.some(o=>endpointName(o)===name)
+      return <label key={name}><input type="checkbox" checked={checked} disabled={!found&&!checked}
+        onChange={()=>{const next=draft.filter(v=>v.Kind!==e.Kind);edit(checked?next:[...next,e])}} /> {name}{!found && ' · 当前未发现'}</label>
+    })}
+    <small>{draft.length ? '确认后随容器采样，按容器策略告警。' : '取消所有 Agent 端口检查，保留容器存活检测和独立探针。'}</small>
+    {error && <span role="alert">{error}</span>}
+    <div className="row"><button onClick={()=>{edit(null);warn('')}}>取消</button>
+      <button className="primary" disabled={JSON.stringify(plan)===JSON.stringify(draft)} onClick={save}>{draft.length ? '确认监控' : '确认停用端口检查'}</button></div>
+  </fieldset>
+}
+
 export function ContainerProbes({ node, catalog, data, request, reload, go }) {
-  const links = catalog.edges.filter(e => e.from === node.key && ['health_tcp','health_http','health_udp'].includes(e.evidence))
-  const probes = links.map(e => catalog.resources.find(n => n.key === e.to && n.job?.Source === e.evidence)).filter(Boolean)
-  const available = ['health_tcp','health_http','health_udp'].filter(k => !probes.some(n => n.job.Source === k))
+  const rows = containerChecks(node,catalog)
+  const advice = diagnosis(node,rows)
+  const options=(node.latest?.Options || []).filter(e=>!rows.some(r=>r.node && r.kind===e.Kind))
+  const available=['health_tcp','health_http','health_udp'].filter(k=>!rows.some(r=>'health_'+r.kind===k))
+  const canEdit=data.Role!=='viewer' && node.checks.some(k=>['container','database'].includes(k.kind))
   return <>
-    {probes.map(n => <button className="row" key={n.key} onClick={() => go('resources', n.key)}>
-      <b>{sources[n.job.Source]}</b><span className={'signal-' + n.latest?.State}>{n.latest?.Text || '等待首次探测'}</span>
-    </button>)}
-    {data.Role !== 'viewer' && node.checks.some(k => ['container','database'].includes(k.kind)) &&
-      <JobEntry key={node.key} {...{catalog, data, request, reload, node, available}} />}
+    <div className="impactList">
+      <strong>容器健康{rows.length ? ' · '+ rows.filter(v=>v.state==='ok').length+' / '+rows.length+' 项通过' : ''}</strong>
+      {rows.map(r=>r.node ?
+        <button className="row" key={r.node.key} onClick={()=>go('resources',r.node.key)}>
+          <b>{sources[r.node.job.Source]}</b><span className={'signal-'+r.state}>{r.text} →</span>
+        </button> :
+        <div className="row" key={r.kind}><b>{endpointName(r.endpoint)}</b><span className={'signal-'+r.state}>{r.text}</span></div>)}
+      {rows.some(r=>r.node) && <small>已有独立探针继续采样，点击查看历史。相同协议无需重复开启。</small>}
+      {rows.some(r=>r.kind==='udp') && <small>UDP 绑定不能证明外网可达。</small>}
+      {advice.map(t=><small key={t} className="warn">{t}</small>)}
+      {advice.length>0 && !['warn','bad'].includes(node.latest?.State) && !catalog.events?.some(e=>e.Key===node.key&&!e.Ended) &&
+        <ProjectEffects node={node} catalog={catalog} go={go} />}
+      {options.length>0 ? <small>Agent 发现 · {options.map(endpointName).join('、')}。声明端口不代表可用。</small>
+       : !rows.length && <small>{node.checks.length ? '暂无可确认的端口。请核对 Agent 版本、Docker 采集范围与端口声明。' : '开启容器监控后，Agent 会识别端口。'}</small>}
+      {canEdit && (!!options.length || !!node.ports?.length) &&
+        <ProbeSelection key={JSON.stringify([node.key,node.ports,node.latest?.Instance,options,catalog.generation])} {...{node,options,catalog,data,request,reload}} />}
+    </div>
+    {canEdit && <JobEntry key={node.key} {...{catalog, data, request, reload, node, available}} />}
   </>
 }
 
@@ -170,7 +220,7 @@ export function JobEntry({ catalog, data, request, reload, current, demo, node, 
   // Auto-refresh may already include the new probe while its token is being saved.
   if (!plan && available?.length === 0) return null
   return <details className="hosted">
-    {node ? <summary><b>添加容器健康探针</b> · TCP、UDP 或健康路径</summary> : <summary><b>任务与 AI 助手</b> · 健康探针、定时任务、数据库与队列、Hermes Agent、OpenClaw、n8n</summary>}
+    {node ? <summary><b>添加容器健康探针</b> · 手动配置独立观察器</summary> : <summary><b>任务与 AI 助手</b> · 健康探针、定时任务、数据库与队列、Hermes Agent、OpenClaw、n8n</summary>}
     {!node && !catalog.projects.length ? <small>请先创建项目。</small> : code ?
       <div className="hostedBody">
         <b>{plan.title} · {node ? '请保存探针令牌，仅显示一次' : '请保存任务令牌，仅显示一次'}</b>
