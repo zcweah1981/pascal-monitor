@@ -34,6 +34,22 @@ func TestDailyBackup(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		at := time.Now().UTC().AddDate(0, 0, i)
 		db.now = func() time.Time { return at }
+		if i == 7 {
+			extra := filepath.Join(src, "unmanaged")
+			if e = os.WriteFile(extra, []byte("keep"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if db.daily(t.Context()) == nil {
+				t.Fatal("mixed backup")
+			}
+			dirs, _ := os.ReadDir(filepath.Dir(src))
+			if len(dirs) != 8 {
+				t.Fatal("rotated despite unexpected file")
+			}
+			if e = os.Remove(extra); e != nil {
+				t.Fatal(e)
+			}
+		}
 		if e = db.daily(t.Context()); e != nil {
 			t.Fatal(e)
 		}

@@ -104,7 +104,8 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string, watch []st
 	var meter processMeter
 	support := false
 	interval := 30
-	var next int64
+	var next, nextDisk int64
+	disk := make(chan agent.DiskUsage, 1)
 	for ctx.Err() == nil {
 		h.At = time.Now().Unix()
 		next = h.At + int64(interval)
@@ -140,7 +141,25 @@ func reportHealth(ctx context.Context, c *uplink.Client, path string, watch []st
 		if support {
 			h.Process = cost
 		}
+		select {
+		case u := <-disk:
+			if u.At > 0 {
+				d := &agent.DiskSources{Current: u}
+				if c.Sources != nil && c.Sources.Current.At >= u.At-7*3600 {
+					d.Previous = &c.Sources.Current
+				}
+				c.Sources = d
+			}
+		default:
+		}
+		if c.Sources != nil && !c.Sources.Valid(h.At) {
+			c.Sources = nil
+		}
 		keys, n, enabled, err := c.Health(ctx, h)
+		if err == nil && c.DiskSupported && h.At >= nextDisk {
+			nextDisk = h.At + 6*3600
+			go readDisk(path, disk)
+		}
 		support = err == nil && enabled
 		if err == nil {
 			if n >= 15 && n <= 300 && n != interval {

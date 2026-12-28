@@ -191,7 +191,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		return nil, err
 	}
 	if op == "health" {
-		if !operations.Hash(health.Version) || (health.Arch != "amd64" && health.Arch != "arm64") || health.Seconds < 0 {
+		if !health.Sources.Valid(health.At) || !operations.Hash(health.Version) || (health.Arch != "amd64" && health.Arch != "arm64") || health.Seconds < 0 {
 			return nil, badBody
 		}
 		plans := map[string][]agent.Endpoint{}
@@ -228,7 +228,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 			}
 			resumeAt += int64(pol.Interval)
 		}
-		return map[string]any{"ok": true, "Watch": watch, "PortPlans": plans, "Interval": pol.Interval, "ResumeAt": resumeAt, "ProcessCost": true, "History": true}, tx.Commit()
+		return map[string]any{"ok": true, "Watch": watch, "PortPlans": plans, "Interval": pol.Interval, "ResumeAt": resumeAt, "ProcessCost": true, "History": true, "DiskSources": true}, tx.Commit()
 	}
 	if op == "health-history" {
 		if len(history) == 0 || len(history) > 12 {

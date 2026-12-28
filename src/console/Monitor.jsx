@@ -627,6 +627,13 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
     <div className="scanPage">
       <p>站内事件自动记录。为当前空间配置渠道，试发成功后启用告警和恢复通知。</p>
       {view && <div className="row">
+        <b>主机容量预警</b>
+        <small>磁盘空间紧张、预计 7 天内耗尽或用量持续升高时，每台主机合并提醒。两次核对后通知，风险加重或恢复时再提醒。{view.Enabled?.length ? '沿用已启用的渠道和维护窗口。' : '请先启用下方的通知渠道。'}</small>
+        <button className="border" disabled={busy} onClick={() => act('capacity-notify', view.CapacityNotify ? 'off' : 'on')}>
+          {view.CapacityNotify ? '关闭容量通知' : '开启容量通知'}
+        </button>
+      </div>}
+      {view && <div className="row">
         <b>新增监控盲区</b>
         <small>每分钟核对，连续两次缺少读数时合并提醒。{view.Enabled?.length ? '发送至已启用的渠道。' : '尚未启用渠道，当前仅在简报提醒。'}</small>
         <button className="border" disabled={busy} onClick={() => act('gap-notify', view.GapNotify ? 'off' : 'on')}>

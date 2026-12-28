@@ -259,7 +259,7 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		err = o.probeHistory(tx, in, now)
 		return o, err
 	}
-	if in.Space != "" && (op == "gap-read" || op == "gap-notify") {
+	if in.Space != "" && (op == "gap-read" || op == "gap-notify" || op == "capacity-notify") {
 		if err = gapAction(tx, o, op, in, now); err != nil {
 			return o, err
 		}

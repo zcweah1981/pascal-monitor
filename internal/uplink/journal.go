@@ -159,13 +159,13 @@ func (c *Client) persistentHealth(ctx context.Context, raw []byte) ([]string, in
 	}
 	j.writeFailed = !saved
 	var reply struct {
-		ResumeAt             int64
-		Watch                []string
-		PortPlans            map[string][]agent.Endpoint
-		Interval             int
-		ProcessCost, History bool
+		ResumeAt                          int64
+		Watch                             []string
+		PortPlans                         map[string][]agent.Endpoint
+		Interval                          int
+		ProcessCost, History, DiskSources bool
 	}
-	err := c.post(ctx, "health", json.RawMessage(raw), &reply)
+	err := c.sendHealth(ctx, raw, &reply)
 	if err == denied {
 		j.purge()
 	}
@@ -178,6 +178,7 @@ func (c *Client) persistentHealth(ctx context.Context, raw []byte) ([]string, in
 		return nil, 0, false, err
 	}
 	c.ResumeAt = reply.ResumeAt
+	c.DiskSupported = reply.DiskSources
 	if !reflect.DeepEqual(c.PortPlans, reply.PortPlans) {
 		data, _ := json.Marshal(reply.PortPlans)
 		if j.write("port-plans", data) != nil {

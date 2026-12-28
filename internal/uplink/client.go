@@ -35,12 +35,14 @@ type Identity struct {
 }
 
 type Client struct {
-	ResumeAt  int64
-	PortPlans map[string][]agent.Endpoint
-	id        Identity
-	http      *http.Client
-	health    []queuedSample
-	journal   *journal
+	DiskSupported bool
+	Sources       *agent.DiskSources
+	ResumeAt      int64
+	PortPlans     map[string][]agent.Endpoint
+	id            Identity
+	http          *http.Client
+	health        []queuedSample
+	journal       *journal
 }
 
 var invalid = errors.New("invalid agent configuration")
@@ -150,6 +152,22 @@ func FromCredential(b []byte) (*Client, error) {
 
 func (c *Client) Host() string { return c.id.Host }
 
+// Attach optional counters only to current health, never to offline history.
+// A rolled-back server can reject the extension without losing the sample.
+func (c *Client) sendHealth(ctx context.Context, raw json.RawMessage, reply any) error {
+	if c.DiskSupported && c.Sources != nil {
+		var frame map[string]json.RawMessage
+		if json.Unmarshal(raw, &frame) == nil && frame != nil {
+			frame["Sources"], _ = json.Marshal(c.Sources)
+			if err := c.post(ctx, "health", frame, reply); err != rejected {
+				return err
+			}
+			c.DiskSupported = false
+		}
+	}
+	return c.post(ctx, "health", raw, reply)
+}
+
 func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, error) {
 	raw, err := json.Marshal(data)
 	if err != nil || len(raw) >= 2<<20 {
@@ -171,13 +189,13 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 	delay := time.Second
 	for {
 		var reply struct {
-			ResumeAt    int64
-			Watch       []string
-			PortPlans   map[string][]agent.Endpoint
-			Interval    int
-			ProcessCost bool
+			ResumeAt                 int64
+			Watch                    []string
+			PortPlans                map[string][]agent.Endpoint
+			Interval                 int
+			ProcessCost, DiskSources bool
 		}
-		err = c.post(window, "health", c.health[0].raw, &reply)
+		err = c.sendHealth(window, c.health[0].raw, &reply)
 		if err == retry {
 			select {
 			case <-window.Done():
@@ -197,6 +215,7 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 			if err == nil {
 				c.ResumeAt = reply.ResumeAt
 				c.PortPlans = reply.PortPlans
+				c.DiskSupported = reply.DiskSources
 			}
 			return reply.Watch, reply.Interval, reply.ProcessCost, err
 		}

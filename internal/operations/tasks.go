@@ -15,6 +15,7 @@ type ProcessCost struct {
 }
 
 type Health struct {
+	Sources    *agent.DiskSources       `json:",omitempty"`
 	Process    *ProcessCost             `json:",omitempty"`
 	At         int64                    `json:",omitempty"`
 	Containers map[string]agent.Reading `json:",omitempty"`

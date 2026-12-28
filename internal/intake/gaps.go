@@ -16,9 +16,11 @@ CREATE TABLE IF NOT EXISTS gap_reads(space TEXT NOT NULL, actor TEXT NOT NULL, r
  PRIMARY KEY(space,actor), FOREIGN KEY(space,actor) REFERENCES members(space,name) ON DELETE CASCADE);`
 
 type gapState struct {
-	Revision int64
-	Active   map[string]int64
-	Pending  map[string]bool
+	CapacityEnabled bool                     `json:",omitempty"`
+	Capacity        map[string]capacityState `json:",omitempty"`
+	Revision        int64
+	Active          map[string]int64
+	Pending         map[string]bool
 }
 
 func readUnread(tx *sql.Tx, o *overview, b *dailyBrief) error {
@@ -63,6 +65,12 @@ func gapAction(tx *sql.Tx, o overview, op string, in input, now int64) error {
 	}
 	if o.Role == "viewer" || in.Target != "on" && in.Target != "off" {
 		return invalid
+	}
+	if op == "capacity-notify" {
+		if err := setCapacityNotify(tx, o.Space, in.Target == "on"); err != nil {
+			return err
+		}
+		return audit(tx, now, o.User, o.Space, op, in.Target)
 	}
 	if _, err := tx.Exec(`INSERT INTO gap_states(space,enabled) VALUES(?,?) ON CONFLICT(space) DO UPDATE SET enabled=excluded.enabled`, o.Space, in.Target == "on"); err != nil {
 		return err
@@ -188,11 +196,22 @@ func updateGaps(tx *sql.Tx, space string, c *catalog, now int64) error {
 		}
 	}
 	count := s.advance(blindKeys(c))
+	if s.CapacityEnabled {
+		if err = s.capacityNotices(tx, space, c, now); err != nil {
+			return err
+		}
+	}
 	next, err := json.Marshal(s)
 	if err != nil || bytes.Equal(next, raw) {
 		return err
 	}
-	if _, err = tx.Exec("INSERT INTO gap_states(space,body) VALUES(?,?) ON CONFLICT(space) DO UPDATE SET body=excluded.body", space, next); err != nil {
+	res, err := tx.Exec("INSERT INTO gap_states(space,body) VALUES(?,?) ON CONFLICT(space) DO UPDATE SET body=excluded.body WHERE gap_states.body IS NULL OR gap_states.body=?", space, next, raw)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n != 1 {
+			return conflict
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if count > 0 && enabled {

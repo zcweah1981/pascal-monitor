@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"time"
 )
 
 const dayLayout = "2006-01-02"
@@ -239,19 +240,43 @@ func (db *Store) daily(ctx context.Context) error {
 	var copies []string
 	for _, d := range dirs {
 		path := filepath.Join(dir, d.Name())
+		if _, err := time.Parse("daily-"+dayLayout, d.Name()); err != nil {
+			continue
+		}
 		if d.IsDir() && datedBackup.MatchString(d.Name()) && path <= dst && privatePath(path, true) && privatePath(filepath.Join(path, "sha256.json"), false) {
 			copies = append(copies, path)
+		}
+	}
+	// Before pruning, verify the retained set too. A damaged copy cannot
+	// displace the last usable fallback. Never partially empty a mixed folder.
+	if len(copies) > 7 {
+		for _, path := range copies {
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				switch entry.Name() {
+				case "intake.sqlite", "channels.key", "notifications.json", "sha256.json":
+				default:
+					return invalid
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			want, e := os.ReadFile(filepath.Join(path, "sha256.json"))
+			got, err := manifest(path)
+			if e != nil || err != nil || !bytes.Equal(got, want) {
+				return invalid
+			}
 		}
 	}
 	for len(copies) > 7 {
 		old := copies[0]
 		copies = copies[1:]
-		// Rotate only a complete snapshot with a matching manifest.
-		want, e := os.ReadFile(filepath.Join(old, "sha256.json"))
-		got, err := manifest(old)
-		if e != nil || err != nil || !bytes.Equal(got, want) {
-			return invalid
-		}
 		for _, n := range []string{"intake.sqlite", "channels.key", "notifications.json", "sha256.json"} {
 			if e = os.Remove(filepath.Join(old, n)); e != nil && !os.IsNotExist(e) {
 				return e

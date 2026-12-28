@@ -6,10 +6,35 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zcweah1981/pascal-monitor/internal/agent"
 )
+
+func TestDiskRollback(t *testing.T) {
+	calls := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		calls <- string(b)
+		if strings.Contains(string(b), "Sources") {
+			w.WriteHeader(400)
+			return
+		}
+		io.WriteString(w, `{"Interval":30}`)
+	}))
+	defer srv.Close()
+	c := &Client{id: Identity{Server: srv.URL}, http: srv.Client(), DiskSupported: true, Sources: &agent.DiskSources{Current: agent.DiskUsage{At: 100}}}
+	if _, n, _, e := c.Health(t.Context(), struct{ At int }{100}); e != nil || n != 30 || c.DiskSupported {
+		t.Fatal(n, e)
+	}
+	if !strings.Contains(<-calls, "Sources") || <-calls != `{"At":100}` {
+		t.Fatal("rollback failed")
+	}
+}
 
 func TestHealthCutover(t *testing.T) {
 	var mu sync.Mutex

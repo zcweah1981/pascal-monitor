@@ -30,15 +30,20 @@ func managed(ctx context.Context, args []string, out io.Writer) error {
 	}
 	switch args[0] {
 	case "inventory", "check":
+		var watch []string
+		if args[0] == "inventory" {
+			if json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&watch) != nil || len(watch) > 1024 {
+				return fmt.Errorf("invalid selection")
+			}
+			if len(watch) == 1 && watch[0] == "@disk" {
+				return diskReport(ctx, args[2], out)
+			}
+		}
 		report, err := agent.Inventory(args[1], args[2])
 		if err != nil {
 			return err
 		}
 		if args[0] == "inventory" {
-			var watch []string
-			if json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&watch) != nil || len(watch) > 1024 {
-				return fmt.Errorf("invalid selection")
-			}
 			if len(watch) > 0 {
 				return json.NewEncoder(out).Encode(agent.Observe(ctx, report.Snapshot, watch))
 			}

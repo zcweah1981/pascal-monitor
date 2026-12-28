@@ -21,6 +21,7 @@ type diskOutlook struct {
 	Reason string
 }
 type hostCapacity struct {
+	Sources     *agent.DiskSources `json:",omitempty"`
 	CPU, Memory *pressureWindow
 	Disk        diskOutlook
 	Root        *agent.Capacity `json:",omitempty"`
@@ -195,8 +196,17 @@ func readCapacity(tx *sql.Tx, space string, c *catalog, now int64) error {
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		var latest struct{ Metrics agent.Metrics }
+		var latest struct {
+			Metrics agent.Metrics
+			Sources *agent.DiskSources
+		}
 		if json.Unmarshal(raw, &latest) == nil {
+			if latest.Sources != nil && latest.Sources.Valid(now) && latest.Sources.Current.At >= since {
+				n.Capacity.Sources = latest.Sources
+				if latest.Sources.Previous != nil && latest.Sources.Previous.At < since {
+					latest.Sources.Previous = nil
+				}
+			}
 			if v := percent(latest.Metrics.Root); v != nil && math.Abs(*v-*n.Latest.Disk) < 0.5 {
 				n.Capacity.Root = latest.Metrics.Root
 			}
@@ -204,6 +214,16 @@ func readCapacity(tx *sql.Tx, space string, c *catalog, now int64) error {
 	}
 	// Two full hours on the same live deployment instance, including memory
 	// bytes for containers with no configured memory limit.
+	hasContainer := false
+	for _, n := range nodes {
+		if n.Kind != "host" {
+			hasContainer = true
+			break
+		}
+	}
+	if !hasContainer {
+		return nil
+	}
 	previous := map[string]aggregate{}
 	return scanRows(tx, `SELECT resource,at,payload FROM aggregates WHERE space=? AND period=3600 AND at>=? AND at<? ORDER BY at`, func(row *sql.Rows) error {
 		var k string

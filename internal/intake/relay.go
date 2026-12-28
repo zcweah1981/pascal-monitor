@@ -67,7 +67,7 @@ func (db *Store) relay(token string, body io.Reader) (any, error) {
 		return nil, err
 	}
 	out.Kind = "alert"
-	if strings.HasPrefix(text, "恢复 · ") {
+	if strings.HasPrefix(text, "恢复 · ") || strings.HasPrefix(text, "容量恢复 · ") {
 		out.Kind = "recovery"
 	} else if text == "Pascal Monitor · 测试通知" {
 		out.Kind = "test"

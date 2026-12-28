@@ -27,7 +27,11 @@ func dockerRead(ctx context.Context, socket, path string) ([]byte, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
 	}
-	client := http.Client{Transport: transport, Timeout: 4 * time.Second,
+	timeout := 4 * time.Second
+	if path == "/system/df" {
+		timeout = 10 * time.Second
+	}
+	client := http.Client{Transport: transport, Timeout: timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+path, nil)
 	if err != nil {
