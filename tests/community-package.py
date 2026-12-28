@@ -14,7 +14,10 @@ with tarfile.open(path) as tar:
     members = tar.getmembers()
     expected = {"ARCH", "README.md", "compose.template", "install.sh", "inventory.json", "pascal-server", "SHA256SUMS"}
     assert len(members) == len(expected) and {m.name for m in members} == expected
-    assert all(m.isfile() for m in members)
+    for entry in members:
+        assert entry.isfile() and entry.uid == entry.gid == 0
+        assert entry.mode == (0o755 if entry.name in {"install.sh", "pascal-server"} else 0o644)
+        assert not entry.pax_headers and 0 < entry.size < 128 * 1024 * 1024
     data = {m.name: tar.extractfile(m).read() for m in members}
 checksums = data.pop("SHA256SUMS").decode().splitlines()
 assert sorted(checksums) == sorted(f"{hashlib.sha256(b).hexdigest()}  {k}" for k,b in data.items())
@@ -51,8 +54,15 @@ config = template.replace("PM_PROJECT", "pm-check").replace("PM_IMAGE", "pascal-
 model = json.loads(subprocess.check_output(["docker","compose","-p","pm-check","-f","-","config","--format","json"],input=config.encode()))
 assert list(model["services"]) == ["server"]
 service = model["services"]["server"]
+assert service["image"] == "pascal-monitor/community:test" and service["pull_policy"] == "never"
+assert not any(service.get(k) for k in ("privileged", "cap_add", "devices", "environment", "env_file", "network_mode", "pid"))
+assert service["security_opt"] == ["no-new-privileges:true"]
 assert service["read_only"] and service["user"] == "19643:19643" and service["cap_drop"] == ["ALL"]
 assert len(service["ports"]) == 1 and service["ports"][0]["host_ip"] == "127.0.0.1"
 assert service["ports"][0]["published"] == "29443"
-assert {v["target"] for v in service["volumes"]} == {"/tls","/state"}
+volumes = service["volumes"]
+assert len(volumes) == 2 and {v["target"] for v in volumes} == {"/tls", "/state"}
+for v in volumes:
+    assert v["type"] == "bind" and Path(v["source"]) == Path.cwd() / v["target"][1:]
+    assert bool(v.get("read_only")) == (v["target"] == "/tls")
 print("PASS", arch, digest)

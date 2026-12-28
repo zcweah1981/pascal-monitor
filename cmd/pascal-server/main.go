@@ -17,8 +17,13 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/intake"
 )
 
+var different = errors.New("backup contents differ")
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, different) {
+			os.Exit(2)
+		}
 		fmt.Fprintln(os.Stderr, "接入服务操作失败，请检查参数、私有目录、数据库、证书和监听地址")
 		os.Exit(1)
 	}
@@ -32,6 +37,7 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("pascal-server "+args[0], flag.ContinueOnError)
 	dir := flags.String("state", "", "private database directory (0700)")
 	postgres := flags.String("postgres-file", "", "private file containing a PostgreSQL URL")
+	against := flags.String("against", "", "second backup for offline comparison")
 	copyDir := flags.String("backup", "", "new backup path or restore source")
 	space := flags.String("workspace", "", "workspace")
 	host := flags.String("host", "", "host")
@@ -42,6 +48,25 @@ func run(args []string) error {
 	key := flags.String("key", "", "TLS key")
 	local := flags.Bool("local-http", false, "loopback only, for local TLS termination")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *dir == "" {
+		return invalid
+	}
+	if args[0] == "compare" {
+		if *against == "" || *copyDir == "" || *postgres != "" {
+			return invalid
+		}
+		diff, err := intake.CompareBackups(*dir, *copyDir, *against)
+		if err != nil {
+			return err
+		}
+		if err = json.NewEncoder(os.Stdout).Encode(diff); err != nil {
+			return err
+		}
+		if !diff.Equal {
+			return different
+		}
+		return nil
+	}
+	if *against != "" {
 		return invalid
 	}
 	if args[0] == "restore" {
