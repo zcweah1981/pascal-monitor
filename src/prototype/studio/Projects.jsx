@@ -31,7 +31,20 @@ import {
 } from './UI'
 import { tabs, levels, groupNodes, health, active, visible, describe, project, uid, isIssue, merge } from '../workspace'
 import { Timeline, Incidents, Trends } from './Workbench'
-import { layoutGraph, projectEvents, snapshot, metric, relation, roles, reading } from './model'
+import {
+  ruleSummary,
+  environmentPolicy,
+  scopes,
+  belongs,
+  scopeName,
+  layoutGraph,
+  projectEvents,
+  snapshot,
+  metric,
+  relation,
+  roles,
+  reading,
+} from './model'
 import { Inventory } from './Resources'
 import { Plot } from '../Charts'
 import { use } from 'echarts/core'
@@ -87,6 +100,7 @@ export function Dashboard() {
     nodes: groupNodes(s, p.id),
     status: health(groupNodes(s, p.id)),
   }))
+  const issueEnv = (x) => x.p.envs.find((e) => x.nodes.some((n) => isIssue(n) && belongs(n, x.p.id, e))) || x.p.envs[0]
   const issues = projects.filter((x) => x.nodes.some(isIssue))
   const attention = projects.filter((x) => x.status !== 'ok')
   const lead = issues[0] || attention[0],
@@ -139,18 +153,14 @@ export function Dashboard() {
                 }
                 action={event ? '查看事件' : lead ? '查看项目' : '全部项目'}
                 click={() =>
-                  event
-                    ? go('events', event.id)
-                    : lead
-                      ? go('map', lead.p.id, { env: issue?.env || lead.p.envs[0] })
-                      : go('projects')
+                  event ? go('events', event.id) : lead ? go('map', lead.p.id, { env: issueEnv(lead) }) : go('projects')
                 }
               >
                 {issue?.state === 'late' && node('web')?.state === 'ok'
                   ? lead.p.name + '的网站可以访问，但后台任务已 12 分钟没有上报。'
                   : lead
                     ? lead.p.name +
-                      (issue ? ' · ' + issue.env + '环境' : '') +
+                      (issue ? ' · ' + issueEnv(lead) + '环境' : '') +
                       ' · ' +
                       (issue?.name || '监控范围') +
                       ' · ' +
@@ -201,7 +211,7 @@ export function Dashboard() {
                 <span className="spread">
                   <Status value={x.status}>
                     {daily && x.p.envs.length > 1 && x.nodes.some(isIssue)
-                      ? x.nodes.find(isIssue).env + ' · ' + levels[x.status]
+                      ? issueEnv(x) + ' · ' + levels[x.status]
                       : null}
                   </Status>
                   <CaretRight />
@@ -209,7 +219,7 @@ export function Dashboard() {
               ]}
               onRow={(x) =>
                 go('map', x.p.id, {
-                  env: x.p.envs.includes(x.env) ? x.env : x.nodes.find(isIssue)?.env || x.p.envs[0],
+                  env: x.p.envs.includes(x.env) ? x.env : issueEnv(x),
                 })
               }
             />
@@ -241,7 +251,7 @@ export function Dashboard() {
     </>
   )
 }
-function Topology({ p, nodes, manage, show, graph, frame, events, open, live, index, seek, details, event }) {
+function Topology({ p, env, nodes, manage, show, graph, frame, events, open, live, index, seek, details, event }) {
   const { s, r, go, edit, asset, night, change } = useStudio()
   const [picked, pick] = useState(r.focus)
   const [from, setFrom] = useState(nodes[0]?.id),
@@ -264,7 +274,7 @@ function Topology({ p, nodes, manage, show, graph, frame, events, open, live, in
       <Hint
         title={frame ? '此时没有可回看的节点' : '还没有可显示的节点'}
         action={frame ? '返回实时' : edit ? '添加监控' : null}
-        click={frame ? live : () => go('install', p.id, { env: r.env })}
+        click={frame ? live : () => go('install', p.id, { env })}
       >
         确认资源后，可从这里查看各环节的检查结果。
       </Hint>
@@ -355,7 +365,7 @@ function Topology({ p, nodes, manage, show, graph, frame, events, open, live, in
             返回实时
           </button>
         ) : (
-          <button className="link" onClick={() => go('incidents', p.id, { env: r.env })}>
+          <button className="link" onClick={() => go('incidents', p.id, { env })}>
             {events.filter((e) => !e.ended).length} 条未恢复 <CaretRight />
           </button>
         )}
@@ -437,7 +447,7 @@ function Topology({ p, nodes, manage, show, graph, frame, events, open, live, in
         <aside className="inspector" aria-live="polite">
           <small>
             {frame ? frame.at + ' · 历史记录 · ' : ''}
-            {chosen.type} · {chosen.env}环境
+            {chosen.type} · {env}环境
           </small>
           <h2>{chosen.name}</h2>
           <p>{roles[chosen.type]}</p>
@@ -482,12 +492,11 @@ function Topology({ p, nodes, manage, show, graph, frame, events, open, live, in
             })}
           {!near.length && <p>未确认上下游关系</p>}
           {chosen.state === 'late' && <p>{describe(chosen)[0]}</p>}
-          {chosen.projects.length > 1 && (
+          {scopes(chosen).length > 1 && (
             <p>
               共享给{' '}
-              {s.projects
-                .filter((a) => chosen.projects.includes(a.id))
-                .map((a) => a.name)
+              {scopes(chosen)
+                .map((k) => scopeName(s, k))
                 .join('、')}
               ，关联不代表已发生故障。
             </p>
@@ -646,6 +655,7 @@ export function Project() {
         <Topology
           {...{
             nodes: graph.nodes,
+            env,
             graph,
             p,
             manage,
@@ -685,7 +695,11 @@ export function Project() {
         <Modal title={dialog} close={close}>
           <p>{env}环境 · 切换环境会一起切换拓扑、资源、趋势和事件。生产用于对外服务，测试用于预览或验证。</p>
           <Line title="添加监控" sub={'接入到' + env + '环境'} onClick={() => go('install', p.id, { env })} />
-          <Line title="环境策略" sub="在全局监控策略中查看或覆盖默认规则" onClick={() => go('policy', p.id, { env })} />
+          <Line
+            title="环境策略"
+            sub={ruleSummary({ ...environmentPolicy(s, env), ...s.overrides?.[p.id + '/' + env] })}
+            onClick={() => go('policy', p.id, { env })}
+          />
           {['重命名', '添加环境', ...(other.length ? ['合并项目'] : [])].map((t) => (
             <Line
               key={t}

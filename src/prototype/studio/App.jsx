@@ -31,7 +31,7 @@ import { Dashboard, Project } from './Projects'
 import { Resources, Asset, Devices, Probes } from './Resources'
 import { Install } from './Install'
 import { Events, Notifications, Policy, Admin, Login } from './Manage'
-import { restoreExamples, probeRows } from './model'
+import { assign, restoreExamples, probeRows } from './model'
 import './studio.css'
 import './monitoring.css'
 import './workbench.css'
@@ -56,6 +56,7 @@ const pages = {
 const initial = new URLSearchParams(location.search)
 const key =
   'pascal-studio-v1' +
+  (initial.has('envdemo') ? '-envdemo' : '') +
   (initial.has('empty') ? '-new' : initial.has('workbench') ? '-workbench' : initial.has('review') ? '-review' : '')
 function load() {
   try {
@@ -65,7 +66,15 @@ function load() {
       return saved
     }
   } catch {}
-  return { spaces: [space('松果工作室', initial.has('empty'))], index: 0, role: '所有者' }
+  const sample = space('松果工作室', initial.has('empty'))
+  if (initial.has('envdemo') && !initial.has('empty')) {
+    assign(
+      sample.nodes.find((n) => n.id === 'cache'),
+      ['agency/生产', 'agency/测试', 'thread/生产'],
+    )
+    sample.edges.push(['preview', 'cache'])
+  }
+  return { spaces: [sample], index: 0, role: '所有者' }
 }
 function route() {
   const q = new URLSearchParams(location.hash.slice(1) || location.search)

@@ -1,7 +1,19 @@
 import React, { useState } from 'react'
 import { Sparkle, ArrowRight, Plus, ArrowLeft } from '@phosphor-icons/react'
 import { useStudio, Header, Field, Grid, Select, Status, Line, Hint, Modal, Empty, Confirm, Tabs, logo } from './UI'
-import { applicableRules, policyFor, spacePolicy, policyOrigin } from './model'
+import {
+  splitScope,
+  applicableRules,
+  policyFor,
+  spacePolicy,
+  policyOrigin,
+  belongs,
+  envLabel,
+  scopes,
+  scopeName,
+  environmentPolicy,
+  ruleSummary,
+} from './model'
 import { space, describe, uid, active } from '../workspace'
 
 export function Events() {
@@ -13,7 +25,9 @@ export function Events() {
     n = node(ev?.node)
   const update = (label, fn) => change(label, (d) => fn(d.events.find((e) => e.id === ev.id)))
   const rows = s.events.filter(
-    (e) => (e.title + e.scope + e.at).toLowerCase().includes(query) && (status === '全部状态' || status === e.phase),
+    (e) =>
+      (e.title + e.scope + envLabel(e) + e.at).toLowerCase().includes(query) &&
+      (status === '全部状态' || status === e.phase),
   )
   if (ev && n)
     return (
@@ -25,12 +39,17 @@ export function Events() {
           <ArrowLeft />
           {r.mode === 'project' ? '返回项目事件' : '全部事件'}
         </button>
-        <Header title={ev.title} sub={ev.scope + ' · ' + ev.env + '环境 · ' + ev.at + ' 开始'}>
+        <Header
+          title={ev.title}
+          sub={(ev.affected?.join('、') || ev.scope + ' · ' + envLabel(ev) + '环境') + ' · ' + ev.at + ' 开始'}
+        >
           {edit && !ev.ended && (
             <>
-              <button className="outline" onClick={() => update('已调整通知', (e) => (e.muted = !e.muted))}>
-                {ev.muted ? '恢复通知' : '静默 1 小时'}
-              </button>
+              {!ev.suppression && (
+                <button className="outline" onClick={() => update('已调整通知', (e) => (e.muted = !e.muted))}>
+                  {ev.muted ? '恢复通知' : '静默 1 小时'}
+                </button>
+              )}
               {ev.phase === '待处理' && (
                 <button
                   className="primary"
@@ -45,7 +64,11 @@ export function Events() {
           )}
         </Header>
         <Hint
-          title={ev.ended ? '已恢复 · ' + ev.ended : ev.phase + (ev.muted ? ' · 通知已静默' : '')}
+          title={
+            ev.ended
+              ? '已恢复 · ' + ev.ended
+              : ev.phase + (ev.suppression ? ' · ' + ev.suppression : ev.muted ? ' · 通知已静默' : '')
+          }
           action="查看资源"
           click={() => asset(n)}
         >
@@ -56,10 +79,17 @@ export function Events() {
             <h2>故障时间线</h2>
             <div className="stepsLog">
               <Line title={ev.at + ' · 检查异常'} sub={ev.title} />
+              {ev.rule && (
+                <Line title={ruleSummary(ev.rule)} sub={ev.suppression || '连续成功 ' + ev.rule.recovery + ' 后恢复'} />
+              )}
               {s.deliveries
-                .filter((d) => d.subject.includes(ev.title) && !d.subject.startsWith('已恢复'))
+                .filter((d) => (ev.rule ? d.eventId === ev.id : !d.eventId && d.subject.includes(ev.title)))
                 .map((d, i) => (
-                  <Line key={i} title={d.at + ' · ' + d.name} sub={d.status} />
+                  <Line
+                    key={i}
+                    title={d.at + ' · ' + (d.subject.startsWith('已恢复') ? '恢复通知 · ' : '') + d.name}
+                    sub={d.status}
+                  />
                 ))}
               {ev.ackAt && <Line title={ev.ackAt + ' · 已确认'} sub="检查继续运行" />}
               {ev.ended && <Line title={ev.ended + ' · 已恢复'} sub="已通过复测" />}
@@ -67,18 +97,21 @@ export function Events() {
             <h3>检测证据</h3>
             <p>{ev.proof}</p>
             <h3>可能影响</h3>
-            <p>{ev.scope} · 以当时记录为准</p>
+            <p>{ev.affected?.join('、') || ev.scope} · 以当时记录为准</p>
             <p>当时关联 · {ev.names.join('、') || '未记录'}。关联资源不一定发生故障。</p>
-            {(ev.scopeIds || n.projects).map((id) => (
+            {scopes(ev.scopeIds ? ev : n).map((k) => (
               <button
-                key={id}
+                key={k}
                 className="link"
                 onClick={() =>
-                  go('map', id, { env: ev.env, focus: n.id, ...(ev.frames?.length ? { mode: ev.id } : {}) })
+                  go('map', splitScope(k)[0], {
+                    env: splitScope(k)[1],
+                    focus: n.id,
+                    ...(ev.frames?.length ? { mode: ev.id } : {}),
+                  })
                 }
               >
-                查看 {s.projects.find((p) => p.id === id)?.name} {ev.frames?.length ? '故障时拓扑' : '实时拓扑'}{' '}
-                <ArrowRight />
+                查看 {scopeName(s, k)} {ev.frames?.length ? '故障时拓扑' : '实时拓扑'} <ArrowRight />
               </button>
             ))}
             <h3>下一步</h3>
@@ -155,9 +188,9 @@ export function Events() {
       <Grid
         rows={rows}
         columns={['事件', '所属项目', '环境', '发生时间', '状态']}
-        values={(e) => [e.title, e.scope, e.env, e.at, e.phase]}
+        values={(e) => [e.title, e.scope, envLabel(e), e.at, e.phase]}
         filter={query + status}
-        cells={(e) => [e.title, e.scope, e.env, e.at, <Status value={e.ended ? 'ok' : 'late'}>{e.phase}</Status>]}
+        cells={(e) => [e.title, e.scope, envLabel(e), e.at, <Status value={e.ended ? 'ok' : 'late'}>{e.phase}</Status>]}
         onRow={(e) => go('events', e.id)}
         empty="当前没有匹配的事件。"
       />
@@ -172,7 +205,9 @@ export function Notifications() {
   const receipts = r.mode === 'receipts',
     ev = s.events.find((e) => e.id === r.id)
   const list = s.deliveries.filter(
-    (d) => (!ev || d.subject.includes(ev.title)) && (d.name + d.subject).toLowerCase().includes(query),
+    (d) =>
+      (!ev || (ev.rule ? d.eventId === ev.id : !d.eventId && d.subject.includes(ev.title))) &&
+      (d.name + d.subject).toLowerCase().includes(query),
   )
   return (
     <>
@@ -205,6 +240,7 @@ export function Notifications() {
               已筛选本次事件 · 查看全部
             </button>
           )}
+          {ev?.suppression && <p>{ev.suppression}</p>}
           <Grid
             rows={list}
             filter={query}
@@ -293,15 +329,23 @@ export function Policy() {
   const { s, r, go, change, edit, node } = useStudio()
   const resource = r.mode === 'resource' ? node(r.id) : null
   const p = s.projects.find((a) => a.id === r.id)
-  const key = resource ? 'resource/' + resource.id : p ? p.id + '/' + r.env : 'default'
-  const local = !!(p || resource)
-  const inherited = resource ? policyFor(s, resource, true) : spacePolicy(s)
+  const template = r.mode === 'template'
+  const key = template ? 'template/测试' : resource ? 'resource/' + resource.id : p ? p.id + '/' + r.env : 'default'
+  const local = !!(p || resource || template)
+  const inherited = resource
+    ? policyFor(s, resource, true)
+    : p
+      ? environmentPolicy(s, r.env)
+      : template
+        ? environmentPolicy({ ...s, overrides: {} }, '测试')
+        : spacePolicy(s)
   const [changes, set] = useState(s.overrides?.[key] || {}),
     [target, pick] = useState('all'),
     [duration, length] = useState('30 分钟'),
     [confirm, open] = useState(false)
   const config = { ...inherited, ...changes }
   const rules = {
+    notify: ['告警与恢复', '即时通知', '仅记录'],
     interval: ['检查间隔', '1 分钟', '5 分钟', '10 分钟', '30 分钟'],
     failure: ['连续失败后告警', '1 次', '2 次', '3 次', '5 次'],
     recovery: ['连续成功后恢复', '1 次', '2 次', '3 次'],
@@ -324,7 +368,8 @@ export function Policy() {
   const draft = { ...s }
   patch(draft)
   const covered = s.nodes.filter(
-    (n) => active(n) && (resource ? n === resource : !p || (n.projects.includes(p.id) && n.env === r.env)),
+    (n) =>
+      active(n) && (resource ? n === resource : template ? belongs(n, null, '测试') : !p || belongs(n, p.id, r.env)),
   )
   const affected = covered.filter((n) => {
     const before = policyFor(s, n),
@@ -338,7 +383,7 @@ export function Policy() {
     <Field
       key={k}
       label={rules[k][0]}
-      hint={local ? (Object.hasOwn(changes, k) ? '单独设置' : '沿用 ' + inherited[k]) : null}
+      hint={local && Object.hasOwn(changes, k) ? '单独设置 · 默认 ' + inherited[k] : null}
     >
       <Select
         label={rules[k][0]}
@@ -368,15 +413,17 @@ export function Policy() {
           label="策略范围"
           value={key}
           options={[
-            { id: 'default', name: '工作空间默认' },
+            { id: 'default', name: '工作空间默认 · 生产' },
+            { id: 'template/测试', name: '测试环境默认' },
             ...s.projects.flatMap((a) => a.envs.map((env) => ({ id: a.id + '/' + env, name: a.name + ' · ' + env }))),
             ...s.nodes
               .filter((n) => !n.pairing && !['removed', 'archived'].includes(n.state))
-              .map((a) => ({ id: 'resource/' + a.id, name: a.name + ' · ' + a.type + ' · ' + a.env })),
+              .map((a) => ({ id: 'resource/' + a.id, name: a.name + ' · ' + a.type + ' · ' + envLabel(a) })),
           ]}
           onChange={(v) => {
-            const [a, b] = v.split('/')
-            if (a === 'resource') go('policy', b, { mode: 'resource' })
+            const [a, b] = splitScope(v)
+            if (a === 'template') go('policy', '', { mode: 'template' })
+            else if (a === 'resource') go('policy', b, { mode: 'resource' })
             else go('policy', a === 'default' ? '' : a, b ? { env: b } : {})
           }}
         />
@@ -393,9 +440,21 @@ export function Policy() {
       <div className="columns">
         <section>
           <h2>检查与告警</h2>
-          <div className="ruleGrid">
-            {['interval', 'failure', 'recovery', ...(local ? [] : ['retention'])].map(field)}
-          </div>
+          <p>
+            {resource && scopes(resource).length > 1
+              ? '共享资源只检查一次。按较短间隔、较少失败次数和较长保留期合并，任一归属要求即时通知就会发送。'
+              : template
+                ? '适用于所有测试环境。仅记录时仍可在今日简报和事件记录中查看。'
+                : !local
+                  ? '生产沿用此规则。测试使用独立的间隔、失败次数、通知和保留期。'
+                  : '未单独设置的项目沿用环境默认值。资源例外优先。'}
+          </p>
+          {!local && (
+            <button className="link" onClick={() => go('policy', '', { mode: 'template' })}>
+              测试环境默认 · {ruleSummary(environmentPolicy(s, '测试'))}
+            </button>
+          )}
+          <div className="ruleGrid">{['interval', 'failure', 'recovery', 'notify', 'retention'].map(field)}</div>
           {web.length > 0 && (
             <details>
               <summary>网站、域名与证书</summary>

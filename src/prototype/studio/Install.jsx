@@ -15,7 +15,10 @@ import {
 } from '@phosphor-icons/react'
 import { Header, Field, Select, Line, Hint, useStudio } from './UI'
 import { NewProject } from './Projects'
-import { uid, project, resource, website, visible, candidates, names } from '../workspace'
+import { uid, resource, website, visible, candidates, names } from '../workspace'
+import { splitScope, assign, scopes, belongs, envLabel } from './model'
+import { suggestion, planDiscovery } from './discovery'
+import { Preview, Review, unresolved } from './Review'
 import previews from '../orion.json'
 
 const methods = {
@@ -39,26 +42,76 @@ export function Install() {
   const mode = Object.hasOwn(methods, r.mode) ? r.mode : 'web'
   const [pid, setId] = useState(s.projects.find((p) => p.id === r.id)?.id || s.projects[0]?.id)
   const p = s.projects.find((x) => x.id === pid)
-  const [env, stage] = useState(p?.envs.includes(r.env) ? r.env : '生产'),
+  const [manual, stage] = useState(''),
     [name, input] = useState(''),
     [url, site] = useState('https://weekly.example.com')
   const [provider, select] = useState('Vercel'),
     [source, job] = useState('Hermes Agent'),
     [cycle, rate] = useState('按需执行')
-  const [step, next] = useState(0),
+  const [step, setStep] = useState(0),
     [rows, set] = useState([]),
     [error, warn] = useState(''),
     [create, show] = useState(false)
-  const [limited, limit] = useState('自动检测'),
+  const [limited, limit] = useState(
+      new URLSearchParams(location.search).has('conflict') && !r.focus ? '环境线索冲突' : '自动检测',
+    ),
     [allowed, allow] = useState(false),
     [label, rename] = useState(node(r.focus)?.name || 'Orion-01')
   const [association, associate] = useState(''),
     [platformApp, app] = useState('weekly-web')
+  const next = (step) => {
+    setStep(step)
+    window.scrollTo(0, 0)
+  }
   const host = mode === 'host'
-  const chosen = rows.filter((n) => n.selected).map((n) => ({ ...n }))
+  const [draftIds] = useState(() => names.map(() => uid()))
+  const groups = [
+    ...[1, 2, 4].map((id) => ({
+      id,
+      name: names[id],
+      pid: s.projects.find((a) => a.name === names[id])?.id || draftIds[id],
+    })),
+    ...s.projects.filter((p) => ![names[1], names[2]].includes(p.name)).map((p) => ({ ...p, pid: p.id })),
+  ]
+  const [marker, mark] = useState('自动')
+  const hint =
+    mode === 'web'
+      ? suggestion(url.replace(/^https?:\/\//i, '').split('/')[0])
+      : mode === 'cloud' && allowed
+        ? suggestion(platformApp, marker === '自动' ? '' : marker)
+        : mode === 'job'
+          ? suggestion(name)
+          : {}
+  const matchedDomain =
+    mode === 'web'
+      ? url
+          .replace(/^https?:\/\//i, '')
+          .split('/')[0]
+          .toLowerCase()
+      : mode === 'cloud' && allowed && provider === 'Vercel' && platformApp === 'weekly-web'
+        ? 'weekly.example.com'
+        : ''
+  const matches = matchedDomain
+    ? [...new Set(s.nodes.filter((n) => visible(n) && n.type === '域名' && n.name === matchedDomain).flatMap(scopes))]
+    : []
+  const suggested = matches.length === 1 ? s.projects.find((a) => a.id === matches[0].split('/')[0]) : null
+  const remembered =
+    mode === 'cloud' && allowed
+      ? s.nodes.find((n) => visible(n) && n.provider === provider && n.name === platformApp && n.marker === marker)
+      : null
+  const prior = remembered && scopes(remembered).find((k) => splitScope(k)[0] === pid)
+  const env =
+    manual ||
+    (prior && splitScope(prior)[1]) ||
+    (hint.conflict ? '' : hint.env || (p?.envs.includes(r.env) ? r.env : '生产'))
+  const selected = rows.filter((n) => n.selected)
+  const plan = host ? planDiscovery(s, selected, groups) : { projects: s.projects, rows: selected }
+  const chosen = plan.rows
+  const conflict = chosen.some(unresolved)
+
   function pick(id) {
     setId(id)
-    stage('生产')
+    stage('')
     associate('')
   }
   function preview() {
@@ -77,6 +130,10 @@ export function Install() {
           const old = s.nodes.find(
             (n) => (n.id === machine && c.id === 'vps') || (n.host === machine && n.discovery === c.key),
           )
+          const conflict = !old && limited === '环境线索冲突' && c.id === 'web'
+          const hint = suggestion(c.name)
+          const pending = c.group === 4 || conflict
+          const needsProject = !old && groups.some((g) => g.id === c.group && s.projects.some((a) => a.id === g.pid))
           return {
             ...resource(
               old?.id || (c.id === 'vps' ? machine : uid()),
@@ -85,16 +142,31 @@ export function Install() {
               [],
               c.reading,
               {
-                env: old?.env || (c.group === 3 ? '测试' : env),
+                env: old?.env || (pending ? '' : hint.env || '生产'),
+                scopes: old ? scopes(old) : [],
+                projects: old?.projects || [],
+                corrected: old?.corrected,
+                route: ['docs', 'tls', 'http', 'photo', 'album'].includes(c.id),
+                conflict,
                 host: c.id === 'vps' ? undefined : machine,
                 discovery: c.key,
-                proof: c.proof,
+                proof: conflict
+                  ? 'Compose 标为 production，部署标签为 staging。'
+                  : needsProject
+                    ? c.proof + ' · 同名项目需核对'
+                    : c.proof,
               },
             ),
-            selected: c.id === 'vps' || (c.recommended && (!old || visible(old))),
+            selected: c.id === 'vps' || ((old ? visible(old) : c.recommended) && !existing?.excluded?.includes(c.key)),
             locked: old?.state === 'removed' && !owner,
             restore: old && !visible(old),
-            group: c.group === 3 ? 1 : c.group,
+            group: needsProject
+              ? 4
+              : old && scopes(old).length && c.group === 4
+                ? old.projects[0]
+                : c.group === 3
+                  ? 1
+                  : c.group,
             old: !!old,
           }
         })
@@ -102,6 +174,8 @@ export function Install() {
       choices = website(url.trim(), pid, env)
       if (!choices.length) return warn('请填写完整的公开网址，不包含账号、参数或锚点。')
     } else if (mode === 'cloud') {
+      if (remembered && !belongs(remembered, pid, env))
+        return warn('此部署已有监控。请在已有资源详情中调整归属，避免重复。')
       const kind = services[provider]
       choices = [
         resource(
@@ -112,6 +186,7 @@ export function Install() {
           kind === '数据库' ? '只读查询正常 · 16 ms' : kind === '缓存' ? '连接正常 · 3 ms' : '部署就绪',
           {
             provider,
+            marker,
             env,
             ...(kind === '托管应用' ? { released: '09:42' } : {}),
             proof: '已选择平台项目 ' + platformApp + '，归属由你确认。',
@@ -127,18 +202,19 @@ export function Install() {
           run: { start: '09:42', duration: 18, result: '任务已完成', receipt: '接收端已确认' },
         }),
       ]
+    if (!host && !env) return warn('请先确认环境。')
     if (!host)
       choices = choices.map((n) => {
         const old = s.nodes.find(
           (x) =>
-            x.projects.includes(pid) &&
-            x.env === env &&
+            belongs(x, pid, env) &&
+            (mode !== 'cloud' || x.marker === marker) &&
             x.type === n.type &&
-            (n.url ? x.url === n.url : x.name === n.name && x.provider === n.provider),
+            (n.url ? x.url === n.url : x.name === n.name && x.provider === n.provider && x.source === n.source),
         )
-        return { ...n, selected: true, old: !!old, id: old?.id || n.id }
+        return { ...(old || n), selected: true, old: !!old }
       })
-    if (!host && choices.some((c) => node(c.id)?.state === 'archived'))
+    if (!host && choices.some((c) => ['archived', 'removed'].includes(node(c.id)?.state)))
       return warn('此资源已归档，请先在资源的已归档列表中恢复。')
     set(choices)
     next(host ? 1 : 2)
@@ -150,33 +226,13 @@ export function Install() {
         if (a && b && a !== b && !d.edges.some((e) => e[0] === a && e[1] === b)) d.edges.push([a, b])
       }
       if (host) {
-        const groups = [
-          ...new Set(
-            chosen
-              .filter((n) => !n.old || (n.restore && !node(n.id)?.projects.length))
-              .map((n) => n.group)
-              .filter(Boolean),
-          ),
-        ]
-        const mapped = groups.map((g) => {
-          let pr = d.projects.find((x) => x.id === g || x.name === names[g])
-          if (!pr) {
-            pr = project(uid(), names[g])
-            d.projects.push(pr)
-          }
-          for (const n of chosen.filter((item) => !item.group || item.group === g))
-            if (!pr.envs.includes(n.env)) pr.envs.push(n.env)
-          return [g, pr.id]
-        })
-        const projectsFor = (n) => mapped.filter(([g]) => !n.group || n.group === g).map(([, id]) => id)
-        for (const n of chosen) {
-          if (n.old && !n.group) {
-            const existing = d.nodes.find((a) => a.id === n.id)
-            existing.projects = [...new Set([...existing.projects, ...projectsFor(n)])]
-          }
+        d.projects = plan.projects
+        for (const item of chosen.filter((n) => n.old)) {
+          const current = d.nodes.find((a) => a.id === item.id)
+          assign(current, scopes(item))
         }
-        for (const n of chosen.filter((n) => !n.old || n.restore)) n.projects = projectsFor(n)
         const key = (id) => chosen.find((x) => x.discovery === id)?.id
+        for (const n of chosen) if (['容器', '数据库'].includes(n.type)) addEdge(n.id, n.host)
         for (const e of (limited === '容器权限不足' ? previews.limited : previews.normal).edges)
           addEdge(key(e.from), key(e.to))
       } else if (mode === 'web') {
@@ -199,6 +255,11 @@ export function Install() {
       }
       if (host) {
         const h = d.nodes.find((a) => a.id === chosen.find((n) => n.type === '服务器').id)
+        const scanned = new Set(rows.map((x) => x.discovery))
+        h.excluded = [
+          ...(h.excluded || []).filter((k) => !scanned.has(k)),
+          ...rows.filter((x) => !x.selected).map((x) => x.discovery),
+        ]
         h.snapshots = [
           { id: uid(), mode: limited, items: rows.map((n) => ({ name: n.name, type: n.type, included: n.selected })) },
           ...(h.snapshots || []),
@@ -207,22 +268,55 @@ export function Install() {
           const current = d.nodes.find((n) => n.id === item.id)
           if (current.state === 'archived' || (current.state === 'removed' && owner)) {
             current.state = 'pending'
-            if (!current.projects.length) current.projects = item.projects
           }
         }
       }
     })
     next(3)
   }
-  const others = s.nodes.filter((n) => visible(n) && n.projects.includes(pid) && n.env === env)
+  const others = s.nodes.filter((n) => visible(n) && belongs(n, pid, env))
   const selectedProject = p && (
     <>
       <Field label="所属项目">
         <Select label="所属项目" options={s.projects} value={pid || ''} onChange={pick} />
       </Field>
-      <Field label="环境" hint="生产服务正式用户，测试用于验证。确认后会在当前项目内建立缺少的环境。">
-        <Select label="环境" options={[...new Set([...p.envs, '测试'])]} value={env} onChange={stage} />
+      {remembered && !prior && (
+        <button type="button" className="link" onClick={() => asset(remembered)}>
+          此部署已接入其他项目，查看或共享已有资源
+        </button>
+      )}
+      {!remembered && suggested && (
+        <small>
+          已登记的域名 {matchedDomain} 属于 {suggested.name}。
+          {suggested !== p && (
+            <button type="button" className="link" onClick={() => pick(suggested.id)}>
+              改用此项目
+            </button>
+          )}
+        </small>
+      )}
+      <Field
+        label="环境"
+        hint={
+          manual
+            ? '已手动指定，确认后会记住归属。'
+            : prior
+              ? '沿用此部署上次确认的环境。'
+              : hint.reason || '生产用于正式服务，测试用于预览。'
+        }
+      >
+        <Select
+          label="环境"
+          options={[{ id: '', name: '请选择环境' }, ...new Set(['生产', '测试', ...p.envs])]}
+          value={env}
+          onChange={stage}
+        />
       </Field>
+      {manual && (
+        <button type="button" className="link" onClick={() => stage('')}>
+          恢复自动建议
+        </button>
+      )}
     </>
   )
   const samples = chosen.map((n) => node(n.id)).filter(Boolean)
@@ -256,7 +350,7 @@ export function Install() {
                 <button
                   key={key}
                   aria-current={key === mode ? 'page' : undefined}
-                  onClick={() => go('install', pid, { mode: key, env })}
+                  onClick={() => go('install', pid, { mode: key, env: r.env })}
                 >
                   <I />
                   <span>
@@ -285,7 +379,14 @@ export function Install() {
                   {mode === 'web' && (
                     <>
                       <Field label="公开网址">
-                        <input required value={url} onChange={(e) => site(e.target.value)} />
+                        <input
+                          required
+                          value={url}
+                          onChange={(e) => {
+                            site(e.target.value)
+                            stage('')
+                          }}
+                        />
                       </Field>
                       <div className="checks">
                         <span>
@@ -313,7 +414,7 @@ export function Install() {
                       <Field label="发现范围与模拟连接情况">
                         <Select
                           label="模拟连接情况"
-                          options={['自动检测', '仅主机', '容器权限不足', '连接超时']}
+                          options={['自动检测', '环境线索冲突', '仅主机', '容器权限不足', '连接超时']}
                           value={limited}
                           onChange={limit}
                         />
@@ -337,6 +438,8 @@ export function Install() {
                           value={provider}
                           onChange={(v) => {
                             select(v)
+                            mark('自动')
+                            stage('')
                             allow(false)
                             app('weekly-web')
                           }}
@@ -354,14 +457,30 @@ export function Install() {
                         使用模拟只读授权，无需填写令牌
                       </label>
                       {allowed && (
-                        <Field label="授权范围">
-                          <Select
-                            label="平台项目"
-                            options={['weekly-web', 'studio-app', 'preview-service']}
-                            value={platformApp}
-                            onChange={app}
-                          />
-                        </Field>
+                        <>
+                          <Field label="授权范围">
+                            <Select
+                              label="平台项目"
+                              options={['weekly-web', 'studio-app', 'preview-service']}
+                              value={platformApp}
+                              onChange={(v) => {
+                                app(v)
+                                stage('')
+                              }}
+                            />
+                          </Field>
+                          <Field label="平台环境标记" hint="演示只读授权后平台返回的环境。归属冲突时需要你决定。">
+                            <Select
+                              label="平台环境标记"
+                              options={['自动', 'Production', 'Preview', 'Staging', 'Test']}
+                              value={marker}
+                              onChange={(v) => {
+                                mark(v)
+                                stage('')
+                              }}
+                            />
+                          </Field>
+                        </>
                       )}
                     </>
                   )}
@@ -404,7 +523,10 @@ export function Install() {
                   <button
                     className="primary"
                     disabled={
-                      (host && !label.trim()) || (mode === 'job' && !name.trim()) || (mode === 'cloud' && !allowed)
+                      (!host && !env) ||
+                      (host && !label.trim()) ||
+                      (mode === 'job' && !name.trim()) ||
+                      (mode === 'cloud' && !allowed)
                     }
                   >
                     {host ? '模拟连接并扫描' : '预览监控项'} <ArrowRight />
@@ -427,10 +549,12 @@ export function Install() {
           {mode === 'cloud' &&
             s.nodes
               .filter((n) => n.provider)
-              .map((n) => <Line key={n.id} title={n.provider} sub={n.name + ' · ' + n.env} onClick={() => asset(n)} />)}
+              .map((n) => (
+                <Line key={n.id} title={n.provider} sub={n.name + ' · ' + envLabel(n)} onClick={() => asset(n)} />
+              ))}
         </>
       ) : step < 3 ? (
-        <section className="narrow">
+        <section className="envReview">
           <button className="crumb" onClick={() => next(step === 2 && host ? 1 : 0)}>
             <ArrowLeft />
             返回修改
@@ -438,66 +562,11 @@ export function Install() {
           <h2>{step === 1 ? '确认发现结果' : '预览监控项'}</h2>
           <p>
             {step === 1
-              ? '请逐项确认项目和环境。自动识别仅供参考，取消勾选可排除资源。跨环境关系不在同一张拓扑里展示。'
+              ? '按部署标签、域名和代理路由建议归属。未标记的常驻服务默认建议生产，取消勾选可排除。'
               : (host ? label : p.name + ' · ' + env + '环境') + ' · 确认前不会添加监控。'}
           </p>
           {limited === '容器权限不足' && <p className="warn">容器权限不足，仅显示可见资源。已有记录会保留。</p>}
-          {(step === 1 ? rows : chosen).map((n) => (
-            <div className="line" key={n.id}>
-              <label>
-                {step === 1 && (
-                  <input
-                    type="checkbox"
-                    checked={n.selected}
-                    disabled={n.type === '服务器' || n.locked}
-                    onChange={(e) => set(rows.map((x) => (x === n ? { ...x, selected: e.target.checked } : x)))}
-                  />
-                )}{' '}
-                {n.name}
-                <small>
-                  {n.type} · {n.env}环境 · {n.old ? '复用已有记录' : n.proof || '新增检查'}
-                </small>
-              </label>
-              {step === 1 && !n.old && (
-                <Select
-                  label={n.name + ' 环境'}
-                  value={n.env}
-                  options={[...new Set(['生产', '测试', env])]}
-                  onChange={(v) => set(rows.map((a) => (a === n ? { ...a, env: v } : a)))}
-                />
-              )}
-              {step === 1 && n.group !== 0 && !n.old ? (
-                <Select
-                  label={n.name + ' 归属'}
-                  value={n.group}
-                  options={[
-                    ...names
-                      .map((name, id) => ({ name, id }))
-                      .slice(1)
-                      .filter((x) => x.id !== 3),
-                    ...s.projects.filter((p) => !names.includes(p.name)),
-                  ]}
-                  onChange={(g) =>
-                    set(rows.map((x) => (x === n ? { ...x, group: s.projects.some((p) => p.id === g) ? g : +g } : x)))
-                  }
-                />
-              ) : (
-                <span>
-                  {n.locked
-                    ? '仅所有者可重新纳管'
-                    : n.restore
-                      ? '选中后恢复检查'
-                      : n.old
-                        ? '保留原设置'
-                        : host
-                          ? names[n.group] || s.projects.find((p) => p.id === n.group)?.name
-                          : n.type === '证书'
-                            ? '每日'
-                            : s.policy.interval}
-                </span>
-              )}
-            </div>
-          ))}
+          {step === 1 ? <Review {...{ rows, set, groups, plan }} /> : <Preview {...{ s, plan }} />}
           {step === 2 && ['cloud', 'job'].includes(mode) && (
             <Field label="关联已有使用方" hint="只在你确认存在实际调用时选择。同名不能证明依赖。">
               <Select
@@ -508,12 +577,12 @@ export function Install() {
               />
             </Field>
           )}
-          {chosen.some((n) => n.group === 4) && <p className="warn">请为选中的资源指定项目。</p>}
+
           <div className="actions end">
             <button onClick={() => next(0)}>取消预览</button>
             <button
               className="primary"
-              disabled={!chosen.length || chosen.some((n) => n.group === 4)}
+              disabled={!chosen.length || conflict}
               onClick={step === 1 ? () => next(2) : submit}
             >
               {step === 1 ? '预览监控项' : '确认接入'}
@@ -530,6 +599,10 @@ export function Install() {
                 change('已模拟首检', (d) =>
                   d.nodes.forEach((n) => {
                     if (chosen.some((x) => x.id === n.id) && n.state === 'pending') {
+                      if (n.type === '容器' && /已停止|已退出/.test(n.detail)) {
+                        n.state = 'registered'
+                        return
+                      }
                       n.state = 'ok'
                       if (n.type === '服务器') Object.assign(n, { disk: 43, rx: 1.2, tx: 0.4 })
                       if (n.type === '容器') Object.assign(n, { cpu: 7, memory: 13, restarts: 0 })
@@ -539,17 +612,38 @@ export function Install() {
                   }),
                 )
                 next(4)
-              } else if (samples[0]?.projects.length) go('map', samples[0].projects[0], { env: samples[0].env })
+              } else if (!host) go('map', pid, { env })
+              else if (samples[0]?.projects.length) go('map', samples[0].projects[0], { env: samples[0].env })
               else go('devices')
             }}
           >
             {step === 3 ? '新增资源在收到首次结果前保持待验证。' : '选择一项查看详情，或前往通知中心试发。'}
           </Hint>
+          {step === 4 && (
+            <div className="actions">
+              {[...new Set(samples.flatMap(scopes))].map((k) => {
+                const [id, e] = splitScope(k)
+                return (
+                  <button className="outline" key={k} onClick={() => go('map', id, { env: e })}>
+                    {s.projects.find((a) => a.id === id)?.name} · {e}环境 <ArrowRight />
+                  </button>
+                )
+              })}
+            </div>
+          )}
           {samples.map((n) => (
             <Line
               key={n.id}
               title={n.name}
-              sub={n.state === 'ok' ? n.detail : n.state === 'pending' ? '待验证' : '保留原有状态'}
+              sub={
+                n.state === 'ok'
+                  ? n.detail
+                  : n.state === 'pending'
+                    ? '待验证'
+                    : n.state === 'registered'
+                      ? '仅登记 · ' + n.detail
+                      : '保留原有状态'
+              }
               onClick={() => asset(n)}
             />
           ))}

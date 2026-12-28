@@ -30,8 +30,28 @@ export const groupFor = (n) => Object.keys(groups).find((g) => groups[g].include
 export const isIssue = (n) => ['late', 'down', 'denied', 'offline'].includes(n.state)
 export const visible = (n) => !n.pairing && !['archived', 'removed'].includes(n.state)
 export const active = (n) => visible(n) && !['paused', 'registered', 'denied'].includes(n.state)
-export const groupNodes = (space, id, env) =>
-  space.nodes.filter((n) => visible(n) && n.projects.includes(id) && (!env || n.env === env))
+// A binding is a project/environment pair. Never infer the Cartesian product of two lists.
+export const scopes = (n) => n.scopes ?? (n.projects || n.scopeIds || []).map((id) => id + '/' + n.env)
+export const splitScope = (key) =>
+  !key.includes('/') ? [key] : [key.slice(0, key.indexOf('/')), key.slice(key.indexOf('/') + 1)]
+export const environments = (n) => [...new Set(scopes(n).map((k) => splitScope(k)[1]))]
+export const envLabel = (n) => environments(n).join(' / ') || n.env
+export function assign(n, keys) {
+  n.scopes = [...new Set(keys)]
+  n.projects = [...new Set(n.scopes.map((k) => splitScope(k)[0]))]
+  n.env = environments(n)[0] || n.env
+  return n
+}
+export const belongs = (n, id, env) =>
+  scopes(n).some((k) => {
+    const [pid, e] = splitScope(k)
+    return (!id || id === pid) && (!env || env === e)
+  })
+export function scopeName(s, key) {
+  const [id, env] = splitScope(key)
+  return (s.projects.find((p) => p.id === id)?.name || '未归类') + ' · ' + env
+}
+export const groupNodes = (space, id, env) => space.nodes.filter((n) => visible(n) && belongs(n, id, env))
 export const health = (nodes) =>
   nodes.find(isIssue)?.state ||
   (nodes.some((n) => n.state === 'unknown')
@@ -206,7 +226,7 @@ export function space(name, empty = false) {
           subject: '周报任务已 12 分钟没有上报',
           status: name === 'Webhook' ? '接收端已确认' : '渠道已接受',
         })),
-    policy: { interval: '5 分钟', failure: '3 次', recovery: '2 次', retention: '30 天' },
+    policy: { interval: '1 分钟', failure: '3 次', recovery: '2 次', retention: '30 天' },
   }
 }
 export function describe(n) {
@@ -261,37 +281,43 @@ export function website(input, pid, env) {
 // Preserve the observed graph at the time of the event, including nodes later archived or moved.
 export function capture(s, event, at, label) {
   const nodes = s.nodes.filter(
-    (n) => visible(n) && n.env === event.env && n.projects.some((id) => event.scopeIds.includes(id)),
+    (n) =>
+      (visible(n) && scopes(n).some((k) => scopes(event).includes(k))) ||
+      (visible(n) && n.id === event.node && !scopes(event).length),
   )
   const ids = new Set(nodes.map((n) => n.id))
   return {
     at,
     label,
-    nodes: nodes.map(
-      ({ id, type, name, state, detail, env, projects, host, provider, source, cpu, memory, ms, days, run }) => ({
-        id,
-        type,
-        name,
-        state,
-        detail: state === 'ok' || state === 'late' ? detail : describe({ state, type })[0],
-        env,
-        projects: projects.filter((id) => event.scopeIds.includes(id)),
-        host,
-        provider,
-        source,
-        cpu,
-        memory,
-        ms,
-        days,
-        run: run && { ...run },
-      }),
-    ),
+    nodes: nodes.map((n) => {
+      const { id, type, name, state, detail, env, host, provider, source, cpu, memory, ms, days, run } = n
+      return assign(
+        {
+          id,
+          type,
+          name,
+          state,
+          detail: state === 'ok' || state === 'late' ? detail : describe({ state, type })[0],
+          env,
+
+          host,
+          provider,
+          source,
+          cpu,
+          memory,
+          ms,
+          days,
+          run: run && { ...run },
+        },
+        scopes(n).filter((k) => scopes(event).includes(k)),
+      )
+    }),
     edges: s.edges.filter(([a, b]) => ids.has(a) && ids.has(b)).map((e) => [...e]),
   }
 }
 export function projectEvents(s, pid, env) {
-  return s.events.filter(
-    (e) => e.env === env && (e.scopeIds?.includes(pid) ?? groupNodes(s, pid, env).some((n) => n.id === e.node)),
+  return s.events.filter((e) =>
+    e.scopeIds ? belongs(e, pid, env) : e.env === env && groupNodes(s, pid, env).some((n) => n.id === e.node),
   )
 }
 // Use only the saved observations in this event, not today's measurements.
@@ -360,13 +386,14 @@ function demoFrames(s, e) {
     frame(e.ended, '复测通过'),
   ]
 }
-export function deliver(s, subject) {
+export function deliver(s, subject, event) {
   s.deliveries.unshift(
     ...s.channels
       .filter((c) => c.enabled)
       .map((c) => ({
         name: c.name,
-        subject,
+        subject: event.affected?.length ? subject + ' · ' + event.affected.join('、') : subject,
+        eventId: event.id,
         status: c.name === 'Webhook' ? '接收端已确认' : '渠道已接受',
         at: subject.startsWith('已恢复') ? '09:43' : '09:42',
       })),
@@ -394,7 +421,7 @@ export function check(s, n, ok = true) {
     e.ended = '09:43'
     e.phase = '已恢复'
     if (e.frames) e.frames.push(capture(s, e, e.ended, '复测通过'))
-    if (!e.muted) deliver(s, '已恢复 · ' + e.title)
+    if (!e.muted && !e.suppression) deliver(s, '已恢复 · ' + e.title, e)
   }
   if (!ok && !e) {
     const scope = s.projects
@@ -402,7 +429,15 @@ export function check(s, n, ok = true) {
       .map((p) => p.name)
       .join('、')
     const title = n.name + ' · ' + levels[n.state]
-    const muted = s.windows.some((w) => w.target === n.id || w.target === 'all')
+    const rule = policyFor(s, n)
+    const maintenance = s.windows.some((w) => w.target === n.id || w.target === 'all')
+    const suppression = maintenance
+      ? '维护期间，仅记录事件'
+      : rule.notify === '仅记录'
+        ? '按策略仅记录，不发送通知'
+        : !s.channels.some((c) => c.enabled)
+          ? '未启用渠道，仅记录事件'
+          : ''
     s.events.unshift({
       id: uid(),
       node: n.id,
@@ -412,15 +447,17 @@ export function check(s, n, ok = true) {
       scope,
       scopeIds: n.projects.slice(),
       env: n.env,
-      muted,
+      scopes: [...scopes(n)],
+      affected: scopes(n).map((k) => scopeName(s, k)),
+      rule,
+      suppression,
+      muted: !!suppression,
       proof: n.type === '托管应用' ? '平台报告部署失败，公网访问结果单独判断。' : '连续检查失败，具体原因仍需核对。',
-      names: s.nodes
-        .filter((x) => visible(x) && x.projects.some((id) => n.projects.includes(id)) && x.env === n.env)
-        .map((x) => x.name),
+      names: s.nodes.filter((x) => visible(x) && scopes(x).some((k) => scopes(n).includes(k))).map((x) => x.name),
     })
     const event = s.events[0]
     event.frames = [capture(s, event, event.at, '检查异常')]
-    if (!muted) deliver(s, title)
+    if (!suppression) deliver(s, title, event)
   }
 }
 export function archive(s, a, remove = false) {
@@ -428,16 +465,20 @@ export function archive(s, a, remove = false) {
   a.state = remove ? 'removed' : 'archived'
   s.edges = s.edges.filter((e) => !e.includes(a.id))
   if (remove) {
-    a.projects = []
+    assign(a, [])
     s.probes = s.probes.filter((p) => p.target !== a.id)
   }
 }
 export function merge(s, from, to) {
-  for (const n of s.nodes) n.projects = [...new Set(n.projects.map((id) => (id === from ? to : id)))]
-  for (const e of s.events) if (e.scopeIds) e.scopeIds = [...new Set(e.scopeIds.map((id) => (id === from ? to : id)))]
-  for (const e of s.events)
-    for (const f of e.frames || [])
-      for (const n of f.nodes) n.projects = [...new Set(n.projects.map((id) => (id === from ? to : id)))]
+  const remap = (n) => scopes(n).map((k) => (k.startsWith(from + '/') ? to + k.slice(from.length) : k))
+  for (const n of s.nodes) assign(n, remap(n))
+  for (const e of s.events) {
+    if (e.scopeIds) {
+      e.scopes = [...new Set(remap(e))]
+      e.scopeIds = [...new Set(e.scopeIds.map((id) => (id === from ? to : id)))]
+    }
+    for (const f of e.frames || []) for (const n of f.nodes) assign(n, remap(n))
+  }
   for (const env of s.projects.find((p) => p.id === from).envs) if (s.overrides) delete s.overrides[from + '/' + env]
   const target = s.projects.find((p) => p.id === to)
   target.envs = [...new Set([...target.envs, ...s.projects.find((p) => p.id === from).envs])]
@@ -499,7 +540,8 @@ export const probeRows = (s) =>
     }
   })
 export const defaults = {
-  interval: '5 分钟',
+  notify: '即时通知',
+  interval: '1 分钟',
   failure: '3 次',
   recovery: '2 次',
   retention: '30 天',
@@ -519,29 +561,46 @@ export function applicableRules(n) {
     域名: ['domain'],
     证书: ['tls'],
   }
-  return ['interval', 'failure', 'recovery', 'retention', ...(extra[n.type] || [])]
+  return ['notify', 'interval', 'failure', 'recovery', 'retention', ...(extra[n.type] || [])]
 }
 export const spacePolicy = (s) => ({ ...defaults, ...s.policy })
+export const environmentPolicy = (s, env) =>
+  env === '测试'
+    ? {
+        ...spacePolicy(s),
+        interval: '5 分钟',
+        failure: '5 次',
+        retention: '7 天',
+        notify: '仅记录',
+        ...s.overrides?.['template/测试'],
+      }
+    : spacePolicy(s)
+export const ruleSummary = (rule) => '每 ' + rule.interval + ' · 连续失败 ' + rule.failure + ' · ' + rule.notify
 export function policyFor(s, n, inherit = false) {
   const base = spacePolicy(s)
-  const configs = n.projects.map((id) => ({ ...base, ...s.overrides?.[id + '/' + n.env] }))
+  const configs = scopes(n).map((k) => ({ ...environmentPolicy(s, splitScope(k)[1]), ...s.overrides?.[k] }))
   const result = { ...base }
   if (configs.length)
     for (const key of Object.keys(defaults)) {
-      if (key === 'retention') continue
+      if (key === 'notify') {
+        result.notify = configs.some((c) => c.notify === '即时通知') ? '即时通知' : '仅记录'
+        continue
+      }
       const values = configs.map((c) => c[key]).sort((a, b) => parseInt(a) - parseInt(b))
-      result[key] = ['recovery', 'tls', 'domain'].includes(key) ? values.at(-1) : values[0]
+      result[key] = ['retention', 'recovery', 'tls', 'domain'].includes(key) ? values.at(-1) : values[0]
     }
   return inherit ? result : { ...result, ...s.overrides?.['resource/' + n.id] }
 }
 export const policyOrigin = (s, n) =>
   s.overrides?.['resource/' + n.id]
     ? '资源例外'
-    : n.projects.some((id) => s.overrides?.[id + '/' + n.env])
-      ? n.projects.length > 1
-        ? '共享项目合并'
-        : '项目环境例外'
-      : '工作空间默认'
+    : scopes(n).length > 1
+      ? '共享资源 · 合并策略'
+      : scopes(n).some((k) => s.overrides?.[k])
+        ? '项目环境例外'
+        : n.env === '测试'
+          ? '测试环境默认'
+          : '工作空间默认'
 export const roles = {
   域名: '将访问地址解析到公网入口。注册到期和解析失败需要分别处理。',
   网站: '从公网检查用户能否打开页面，并验证预期内容。',

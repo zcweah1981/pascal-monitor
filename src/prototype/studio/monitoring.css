@@ -330,6 +330,7 @@
   margin-left: 8px;
 }
 .studio .steps li span {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
@@ -350,6 +351,7 @@
   .studio .steps {
     gap: 8px;
   }
+  .studio .steps li[aria-current] { flex-basis: auto; }
   .studio .steps li:not([aria-current]) {
     font-size: 0;
     gap: 0;

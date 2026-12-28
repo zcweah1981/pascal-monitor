@@ -34,7 +34,7 @@ async (base) => {
       .click()
     await shot('host')
     await see('同一时刻')
-    await click(/AgencyScope 在拓扑图定位/)
+    await click(/AgencyScope · 生产 在拓扑图定位/)
     await see('承载服务')
     await click('查看服务器详情')
     await click('返回项目拓扑')

@@ -15,6 +15,9 @@ import {
 } from '../src/prototype/workspace.js'
 
 import {
+  assign,
+  belongs,
+  scopes,
   eventComparison,
   snapshot,
   projectEvents,
@@ -26,6 +29,8 @@ import {
   reading,
   relation,
 } from '../src/prototype/studio/model.js'
+
+import { suggestion, planDiscovery } from '../src/prototype/studio/discovery.js'
 
 test('按资源类型只计一次，项目与平台都是关联条件', () => {
   const s = space('示例')
@@ -210,4 +215,80 @@ test('共享节点故障按项目切分存档，复测恢复不能覆盖故障�
     assert.ok(f.edges.every((edge) => edge.every((id) => f.nodes.some((n) => n.id === id))))
     assert.ok(!projectEvents(s, p, '测试').includes(e))
   }
+})
+
+test('环境标记按完整片段识别，冲突没有默认值，共享设备不创建同名项目', () => {
+  assert.equal(suggestion('pine-stage').env, '测试')
+  assert.equal(suggestion('contest.example').env, undefined)
+  assert.equal(suggestion('demo', 'Production').env, '生产')
+  assert.equal(suggestion('preview-service', 'Production').conflict, true)
+  assert.equal(suggestion('prod.test.example').env, undefined)
+  const s = space('空', true)
+  const nodes = [
+    { group: 0, type: '服务器' },
+    { group: 0, type: '容器' },
+    { group: 1, env: '生产', route: true },
+    { group: 1, env: '测试' },
+  ]
+  const plan = planDiscovery(s, nodes, [{ id: 1, pid: 'docs', name: '松果文档' }])
+  assert.deepEqual(plan.projects, [{ id: 'docs', name: '松果文档', envs: ['生产', '测试'] }])
+  assert.deepEqual(scopes(plan.rows[0]), ['docs/生产', 'docs/测试'])
+  assert.deepEqual(scopes(plan.rows[1]), ['docs/生产'])
+  assert.equal(s.projects.length, 0)
+  assert.equal(nodes[0].scopes, undefined)
+})
+
+test('同一资源跨项目与环境共享，原归属、恢复记录和投递不会被纠正覆盖', () => {
+  const s = space('共享')
+  const n = s.nodes.find((x) => x.id === 'cache')
+  assign(n, ['agency/测试', 'thread/生产', 'thread/生产'])
+  assert.equal(belongs(n, 'agency', '生产'), false)
+  assert.equal(belongs(n, 'thread', '测试'), false)
+  assert.equal(scopes(n).length, 2)
+  assert.equal(policyFor(s, n).notify, '即时通知')
+  assert.equal(policyFor(s, n).interval, '1 分钟')
+  check(s, n, false)
+  check(s, n, false)
+  const e = s.events[0]
+  assert.equal(s.deliveries.filter((d) => d.eventId === e.id).length, 2)
+  assign(n, ['agency/测试'])
+  check(s, n, true)
+  assert.equal(s.deliveries.filter((d) => d.eventId === e.id).length, 4)
+  assert.ok(
+    s.deliveries
+      .filter((d) => d.eventId === e.id)
+      .every((d) => d.subject.includes('ThreadWiser · 生产') && d.subject.includes('AgencyScope · 测试')),
+  )
+  assert.ok(projectEvents(s, 'thread', '生产').includes(e))
+  assert.ok(!projectEvents(s, 'agency', '生产').includes(e))
+  assert.ok(!snapshot(e.frames[0], 'thread', '测试').nodes.length)
+  assert.ok(snapshot(e.frames[0], 'agency', '测试').nodes.some((x) => x.id === 'cache'))
+  assert.equal(policyFor(s, n).retention, '7 天')
+  check(s, n, false)
+  const silent = s.events[0]
+  assert.equal(silent.rule.notify, '仅记录')
+  check(s, n, true)
+  assert.equal(s.deliveries.filter((d) => d.eventId === silent.id).length, 0)
+  merge(s, 'agency', 'thread')
+  assert.deepEqual(scopes(e), ['thread/测试', 'thread/生产'])
+  assert.deepEqual(scopes(n), ['thread/测试'])
+})
+
+test('测试模板、项目环境和资源例外按层覆盖，维护窗口仍阻止投递', () => {
+  const s = space('模板')
+  const n = s.nodes.find((x) => x.id === 'preview')
+  s.overrides = {
+    'template/测试': { notify: '即时通知' },
+    'agency/测试': { notify: '仅记录' },
+    'resource/preview': { notify: '即时通知' },
+  }
+  assert.equal(policyFor(s, n, true).notify, '仅记录')
+  assert.equal(policyFor(s, n).notify, '即时通知')
+  delete s.overrides['agency/测试']
+  assert.equal(policyFor(s, n, true).notify, '即时通知')
+  s.windows.push({ target: 'all' })
+  check(s, n, false)
+  assert.match(s.events[0].suppression, /维护/)
+  check(s, n, true)
+  assert.equal(s.deliveries.filter((d) => d.eventId === s.events[0].id).length, 0)
 })

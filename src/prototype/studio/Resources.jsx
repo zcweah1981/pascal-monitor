@@ -16,7 +16,20 @@ import {
   Confirm,
 } from './UI'
 import { Profile, resourceColumns, intro, sortRisk } from './Profiles'
-import { policyFor, policyOrigin, probeRows, roles } from './model'
+import {
+  splitScope,
+  scopes,
+  assign,
+  belongs,
+  envLabel,
+  environments,
+  ruleSummary,
+  scopeName,
+  policyFor,
+  policyOrigin,
+  probeRows,
+  roles,
+} from './model'
 import { resource, uid, disconnect, archive, levels, active, visible, describe, check, isIssue } from '../workspace'
 
 export function Inventory({ nodes, embedded = false, category }) {
@@ -42,9 +55,8 @@ export function Inventory({ nodes, embedded = false, category }) {
       (n.name + n.type + owners(n) + (n.provider || n.source || '') + (n.url || '')).toLowerCase().includes(query) &&
       (!status || n.state === status) &&
       (!kind || n.type === kind) &&
-      (!env || n.env === env) &&
-      (!filter || n.projects.includes(filter)) &&
-      (!shared || n.projects.length > 1),
+      (!(env || filter) || belongs(n, filter, env)) &&
+      (!shared || scopes(n).length > 1),
   )
   const fields = resourceColumns(s, cat, embedded, owners)
   if (['域名', 'SSL 证书'].includes(cat)) rows.sort(sortRisk)
@@ -114,7 +126,7 @@ export function Inventory({ nodes, embedded = false, category }) {
             <>
               <Select
                 label="按环境筛选"
-                options={[{ id: '', name: '全部环境' }, ...[...new Set(nodes.map((n) => n.env))]]}
+                options={[{ id: '', name: '全部环境' }, ...[...new Set(nodes.flatMap(environments))]]}
                 value={env}
                 onChange={stage}
               />
@@ -197,16 +209,16 @@ export function Asset() {
   const { s, r, go, node, change, edit, owner } = useStudio()
   const n = node(r.id)
   const [dialog, open] = useState(''),
-    [ids, select] = useState(n?.projects || []),
+    [ids, select] = useState(n ? scopes(n) : []),
     [expected, assert] = useState(n?.expected || '')
   if (!n) return <Empty>请从资源列表重新选择。</Empty>
   const policy = policyFor(s, n)
   const backToMap = r.mode === 'map' && r.focus && s.projects.some((x) => x.id === r.focus)
-  const projects = s.projects.filter((p) => n.projects.includes(p.id))
+
   const links = s.edges
     .filter((e) => e.includes(n.id))
     .map((e) => node(e.find((id) => id !== n.id)))
-    .filter((x) => x && visible(x))
+    .filter((x) => x && visible(x) && scopes(x).some((k) => scopes(n).includes(k)))
   const save = (label, fn) =>
     change(label, (d) =>
       fn(
@@ -244,7 +256,7 @@ export function Asset() {
         <ArrowLeft />
         {backToMap ? '返回项目拓扑' : visible(n) ? r.cat : '历史资源'}
       </button>
-      <Header title={n.name} sub={n.type + ' · ' + n.env + '环境'}>
+      <Header title={n.name} sub={n.type + ' · ' + envLabel(n) + '环境'}>
         <Status value={n.state} />
         {n.type === '服务器' && visible(n) && (
           <button className="outline" onClick={() => go('devices', n.id)}>
@@ -272,11 +284,7 @@ export function Asset() {
           {visible(n) && (
             <Line
               title={policyOrigin(s, n)}
-              sub={
-                active(n)
-                  ? (n.frequency || policy.interval) + ' · 连续失败 ' + policy.failure + ' 后提醒'
-                  : '未启用检查'
-              }
+              sub={active(n) ? (n.frequency ? n.frequency + ' · ' : '') + ruleSummary(policy) : '未启用检查'}
               onClick={() => go('policy', n.id, { mode: 'resource' })}
             >
               查看策略
@@ -299,12 +307,13 @@ export function Asset() {
         </section>
         <section>
           <h2>影响范围</h2>
-          {projects.map((p) => (
+          {scopes(n).length > 1 && <p>共享资源 · 共用一次检查，故障和恢复各记录一次。</p>}
+          {scopes(n).map((k) => (
             <Line
-              key={p.id}
-              title={p.name}
+              key={k}
+              title={scopeName(s, k)}
               sub={visible(n) ? '在拓扑图定位' : '历史归属'}
-              onClick={() => go(visible(n) ? 'map' : 'list', p.id, { env: n.env, focus: n.id })}
+              onClick={() => go(visible(n) ? 'map' : 'list', splitScope(k)[0], { env: splitScope(k)[1], focus: n.id })}
             />
           ))}
           {links.map((a) => (
@@ -316,7 +325,13 @@ export function Asset() {
             />
           ))}
           {edit && visible(n) && (
-            <button className="link" onClick={() => open('调整归属')}>
+            <button
+              className="link"
+              onClick={() => {
+                select(scopes(n))
+                open('调整归属')
+              }}
+            >
               调整归属
             </button>
           )}
@@ -362,24 +377,50 @@ export function Asset() {
       )}
       {dialog === '调整归属' && (
         <Modal title={dialog} close={close}>
-          <p>选择多个项目后将作为共享资源，保留同一份监控记录。</p>
-          {s.projects
-            .filter((p) => p.envs.includes(n.env))
-            .map((p) => (
-              <label className="line" key={p.id}>
-                {p.name}
-                <input
-                  type="checkbox"
-                  checked={ids.includes(p.id)}
-                  onChange={(e) => select(e.target.checked ? [...ids, p.id] : ids.filter((i) => i !== p.id))}
-                />
-              </label>
-            ))}
+          <p>{n.name} · 勾选它实际服务的环境。多选会共享同一份检查和历史。</p>
+          {s.projects.map((p) => (
+            <div className="line" key={p.id}>
+              <strong>{p.name}</strong>
+              <div className="actions">
+                {[...new Set(['生产', '测试', ...p.envs])].map((env) => {
+                  const key = p.id + '/' + env
+                  return (
+                    <label key={key}>
+                      <input
+                        type="checkbox"
+                        aria-label={p.name + ' ' + env}
+                        checked={ids.includes(key)}
+                        onChange={(e) => select(e.target.checked ? [...ids, key] : ids.filter((i) => i !== key))}
+                      />{' '}
+                      {env}
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+          {ids.length ? (
+            <div className="bindingNote">
+              <strong>{ids.length > 1 ? '共享 · ' + ids.length + ' 个归属' : scopeName(s, ids[0])}</strong>
+              <p>{ruleSummary(policyFor(s, assign({ ...n }, ids)))}</p>
+              <small>更新当前拓扑，历史事件保留原归属。复扫沿用本次确认。</small>
+            </div>
+          ) : (
+            <p className="warn">请选择至少一个环境。</p>
+          )}
           <button
             className="primary"
             disabled={!ids.length}
             onClick={() => {
-              save('已更新归属', (a) => (a.projects = ids))
+              save('已更新归属', (a, d) => {
+                assign(a, ids)
+                a.corrected = true
+                for (const key of ids) {
+                  const [pid, env] = splitScope(key)
+                  const p = d.projects.find((x) => x.id === pid)
+                  if (!p.envs.includes(env)) p.envs.push(env)
+                }
+              })
               close()
             }}
           >
@@ -390,12 +431,18 @@ export function Asset() {
       {actions[dialog] && (
         <Confirm title={dialog} action={dialog} close={close} onYes={() => save('已完成 · ' + dialog, actions[dialog])}>
           <p>
-            {n.name} · 会改变 {projects.map((a) => a.name).join('、')} 的监控状态。
+            {n.name} · 会改变{' '}
+            {scopes(n)
+              .map((k) => scopeName(s, k))
+              .join('、') || '此资源'}{' '}
+            的监控状态。
             {dialog === '移除资源'
               ? '将解除项目归属和探针绑定。'
               : dialog === '归档资源'
                 ? '将停止检查并解除关联依赖。' + (n.type === '任务' ? '原任务令牌也将失效。' : '')
                 : ''}
+            {dialog.startsWith('模拟') &&
+              '本次模拟达到告警阈值。' + ruleSummary(policy) + '，连续成功 ' + policy.recovery + ' 后恢复。'}
             历史记录保留，实际服务不受影响。
           </p>
         </Confirm>

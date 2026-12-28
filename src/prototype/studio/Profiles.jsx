@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useStudio, Trend, Line, Status, Select, icons } from './UI'
-import { reading, roles, policyFor, probeRows } from './model'
+import { scopes, envLabel, reading, roles, policyFor, probeRows } from './model'
 import { visible, levels } from '../workspace'
 import { wave } from '../Charts'
 
@@ -57,7 +57,13 @@ const result = (n) =>
 const receipt = (n) => reading(n, 'run')?.receipt || '未确认'
 const service = (s, n) => s.nodes.find((h) => h.id === n.host)?.name || '未关联'
 const linked = (s, n) =>
-  s.nodes.filter((a) => visible(a) && a.id !== n.id && s.edges.some((e) => e.includes(a.id) && e.includes(n.id)))
+  s.nodes.filter(
+    (a) =>
+      visible(a) &&
+      a.id !== n.id &&
+      scopes(a).some((k) => scopes(n).includes(k)) &&
+      s.edges.some((e) => e.includes(a.id) && e.includes(n.id)),
+  )
 const http = (s, n) => linked(s, n).find((a) => ['网站', '接口'].includes(a.type))
 const resolve = (s, n) => n.domain || http(s, n)?.url || http(s, n)?.name || '未关联'
 const due = (n, s) => {
@@ -147,7 +153,7 @@ export function resourceColumns(s, cat, embedded, owners) {
             {n.name}
             <small>
               {!embedded && n.type + ' · '}
-              {n.env}
+              {envLabel(n)}
               {n.type === '服务器' ? ' · ' + (n.group || '未分组') : ''}
             </small>
           </span>
@@ -416,7 +422,7 @@ export function Profile({ n }) {
               ['实例状态', result(n)],
               ['所在主机', service(s, n)],
               ['重启次数', val(n, 'restarts')],
-              ['环境', n.env],
+              ['环境', envLabel(n)],
             ]}
           />
           {host && (
