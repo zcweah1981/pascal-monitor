@@ -83,3 +83,74 @@ test('没有匹配域名时，不把多家云平台的不同应用直接归在�
   assert.equal(list.length, 3)
   assert.ok(list.every((g) => g.items.filter((n) => n.type === '托管应用').length === 1))
 })
+
+test('从网址开始再接入 DNS 和部署，既有检查与用户修正保留，同域不同入口不合并', () => {
+  const s = demoFindings()
+  const dns = s.dnsAccounts,
+    grants = s.grants
+  s.dnsAccounts = []
+  s.grants = {}
+  s.findHosts = {}
+  s.entries = ['https://www.shop.example.com/', 'https://other.example.com/']
+  const [site, other] = findings(s).list
+  assert.equal(site.items.length, 3)
+  assert.notEqual(site.key, other.key)
+  s.picks = { [site.key]: { name: '我的商城' } }
+  confirmFindings(s, [site.key])
+  const ids = s.nodes.map((x) => x.id)
+  s.dnsAccounts = dns
+  s.grants = grants
+  const { list } = findings(s)
+  const merged = list.find((g) => g.pid === site.pid)
+  assert.equal(merged.name, '我的商城')
+  assert.equal(merged.known.length, 3)
+  assert.equal(merged.fresh.length, 12)
+  assert.equal(list.length, 2)
+  confirmFindings(s, [merged.key])
+  assert.equal(s.nodes.length, 15)
+  assert.ok(ids.every((id) => s.nodes.filter((x) => x.id === id).length === 1))
+  assert.equal(s.projects.length, 1)
+})
+test('用户在拓扑预览取消连线后，确认和复扫均不能悄悄连回', () => {
+  const s = demoFindings()
+  const shop = findings(s).list[2]
+  const [a, b] = shop.path.find((e) => e[3] === '完整域名一致')
+  s.picks = { [shop.key]: { unlinked: [a + '|' + b] } }
+  assert.equal(s.nodes.length, 0)
+  confirmFindings(s, [shop.key])
+  s.expandedScan = true
+  confirmFindings(s, [shop.key])
+  assert.equal(s.edges.filter((e) => e[4] === '完整域名一致').length, 2)
+  assert.ok(!s.edges.some((e) => e[0] === a && e[1] === b))
+})
+test('手动网址补充已有 Caddy 入口不重复建项目和资源', () => {
+  const s = demoFindings()
+  s.entries = ['https://pine.example/']
+  const { list } = findings(s)
+  assert.equal(list.length, 3)
+  assert.equal(list[0].items.length, 5)
+  assert.ok(list[0].sources.includes('手动网址'))
+})
+
+test('先确认网址再安装 Agent，代理入口复用三项历史检查，复扫只新增服务', () => {
+  const s = demoFindings()
+  const hosts = s.findHosts
+  s.findHosts = {}
+  s.grants = {}
+  s.dnsAccounts = []
+  s.entries = ['https://pine.example/']
+  const [site] = findings(s).list
+  confirmFindings(s, [site.key])
+  s.findHosts = hosts
+  const [g] = findings(s).list
+  assert.equal(g.pid, site.pid)
+  assert.equal(g.known.length, 3)
+  assert.equal(g.fresh.length, 2)
+  s.picks[g.key] = { env: { [g.conflicts[0].id]: '生产' } }
+  confirmFindings(s, [g.key])
+  assert.equal(s.projects.length, 1)
+  assert.equal(s.nodes.length, 7)
+  const web = s.nodes.find((n) => n.type === '网站')
+  const proxy = s.nodes.find((n) => n.name === 'caddy-edge')
+  assert.ok(s.edges.some(([a, b]) => a === web.id && b === proxy.id))
+})

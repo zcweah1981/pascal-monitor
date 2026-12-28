@@ -2,6 +2,16 @@
 
 2026-12-28 · 本地浏览器演示。正式控制台、服务端与线上监控未变更。
 
+## 先发现再确认监控
+
+[连接来源](docs/design/qa/discover-start.png) · [项目建议](docs/design/qa/discover-groups.png) · [候选拓扑](docs/design/qa/discover-route.png) · [手机预览](docs/design/qa/discover-mobile.png) · [增量复扫](docs/design/qa/discover-changes.png) · [可点击原型](README.md#交互原型)
+
+- 入口从工作空间开始。首次可选 VPS、DNS、云平台或网址。用「添加来源」继续补充。「全部项目」以发现项目为主，手动创建仅作补充。
+- 空空间演示依次连接 VPS、Cloudflare DNS 和 Vercel 生产环境，核对归并的公网入口。预览复用项目工作台画布，可按环境和入口查看。切换视图仅筛选预览，确认范围按项目计算。点击节点可以查看依据、调整环境、跳过或恢复。排除连线不会删除节点。
+- 取消确认后检查项目列表仍为空。解决环境冲突并改名，刷新后批量接入，模拟首次检查后从项目拓扑反查。复扫区分已有项目的新资源和新项目，单项目确认不带入其他建议。
+- 单独连接 Supabase 只产生未归类资源，可以补充所属业务。独立网址无需 Agent。覆盖同一主域下的不同业务、网址与 Caddy 先后接入、重复确认和被排除的连线。
+- 仅验证模拟交互。样本中的 DNS 站点标签、Agent 路由和平台绑定是预置证据，未从真实账号获取。首次检查及一轮增量复扫由用户触发。
+
 ## 按项目确认发现结果
 
 [蓝白清单](docs/design/qa/findings.png) · [确认环境](docs/design/qa/findings-adjust.png) · [查看关联依据](docs/design/qa/findings-evidence.png) · [复扫增量](docs/design/qa/findings-increment.png) · [手机清单](docs/design/qa/findings-foundmobile.png) · [可点击原型](README.md#交互原型)

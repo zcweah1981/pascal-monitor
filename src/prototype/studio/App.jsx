@@ -58,6 +58,7 @@ const pages = {
 const initial = new URLSearchParams(location.search)
 const key =
   'pascal-studio-v1' +
+  (initial.has('discover') ? '-discover' : '') +
   (initial.has('find') ? '-find' : '') +
   (initial.has('quick') ? '-quick' : '') +
   (initial.has('linked') ? (initial.has('failure') ? '-failure' : '-linked') : initial.has('bridge') ? '-bridge' : '') +
@@ -104,7 +105,9 @@ const branchFor = (v) =>
     ? 'projects'
     : ['assets', 'asset', 'devices', 'probes'].includes(v)
       ? 'assets'
-      : ''
+      : v === 'install'
+        ? 'install'
+        : ''
 export function Studio() {
   const [db, set] = useState(load),
     [r, jump] = useState(route),
@@ -227,7 +230,7 @@ export function Studio() {
           title={name}
           aria-label={name}
           aria-expanded={opened}
-          onClick={() => expand(opened ? '' : id)}
+          onClick={() => (id === 'install' && v !== 'install' ? go('install') : expand(opened ? '' : id))}
         >
           <I />
           <span>{name}</span>
@@ -235,7 +238,23 @@ export function Studio() {
         </button>
         {opened && (
           <div className="leaves">
-            {id === 'projects' ? (
+            {id === 'install' ? (
+              <>
+                {entry('连接来源', Plugs, () => go('install'), !['connected', 'results', 'scan'].includes(r.mode))}
+                {entry(
+                  '发现结果',
+                  ListChecks,
+                  () => go('install', '', { mode: 'results' }),
+                  ['results', 'scan'].includes(r.mode),
+                )}
+                {entry(
+                  '已连接来源',
+                  HardDrives,
+                  () => go('install', '', { mode: 'connected' }),
+                  r.mode === 'connected',
+                )}
+              </>
+            ) : id === 'projects' ? (
               <>
                 {entry('全部项目', Stack, () => go('projects'), v === 'projects')}
 
@@ -433,7 +452,7 @@ export function Studio() {
                 {group('projects')}
                 {group('assets')}
                 {link('events')}
-                {edit && link('install')}
+                {edit && group('install')}
               </nav>
               <div>
                 {link('policy')}

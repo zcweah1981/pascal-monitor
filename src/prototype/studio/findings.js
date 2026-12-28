@@ -85,7 +85,12 @@ export function findings(s) {
   }
   const put = (g, n, source, why) => {
     g.sources.add(source)
-    if (!g.items.some((x) => x.id === n.id)) g.items.push({ ...n, why, source })
+    const item = g.items.find((x) => x.id === n.id)
+    if (!item) g.items.push({ ...n, why, source })
+    else if (item.source !== source) {
+      item.source += '、' + source
+      item.why += ' · ' + why
+    }
   }
   for (const { machine, label, limited, rows } of Object.values(s.findHosts || {})) {
     const host = current(machine)
@@ -136,25 +141,70 @@ export function findings(s) {
     infra.push(...shared)
   }
   const hosts = new Map()
+  // A host label or a parent zone cannot disambiguate two reverse proxies.
+  const routeGroups = new Map()
+  for (const g of groups.values())
+    for (const item of g.items) {
+      if (item.type !== '域名' || !item.route) continue
+      const host = item.name
+      routeGroups.set(host, routeGroups.has(host) ? null : g)
+    }
+  const rememberSite = (g, host, rows, source, proof, env) => {
+    const nodes = rows.map((n) => {
+      const same = (x) => x.type === n.type && (n.url ? x.url && new URL(x.url).href === n.url : x.name === host)
+      const route = g.items.find(
+        (x) =>
+          x.route &&
+          x.type === n.type &&
+          (n.type === '证书'
+            ? x.name === host + ' TLS'
+            : n.type === '网站' && n.url === 'https://' + host + '/' && x.name === host + ' /'),
+      )
+      const candidate = g.items.find(same) || route
+      const known = s.nodes.find(same)
+      // A Caddy snapshot can arrive after a standalone check. Reuse its identity in this preview only.
+      if (known && candidate?.route && candidate.id !== known.id && !current(candidate.id)) {
+        for (const edge of connections) {
+          if (edge[0] === candidate.id) edge[0] = known.id
+          if (edge[1] === candidate.id) edge[1] = known.id
+        }
+        candidate.id = known.id
+      }
+      const old = candidate || known
+      const item = old || { ...n, id: 'web/' + (n.url || host) + '/' + n.type, projects: [], env }
+      put(g, item, source, proof)
+      return item
+    })
+    connections.push([nodes[0].id, nodes[1].id, '关联', '同一网址'])
+    if (nodes[2]) connections.push([nodes[1].id, nodes[2].id, '关联', '同一网址'])
+  }
   for (const row of dns(s)) {
-    const g = group('dns/' + row.zone, row.zone === 'example.com' ? '星桥商城' : '星桥海外')
+    const g = group(
+      'dns/' + (row.site === 'shop.' + row.zone ? row.zone : row.host),
+      row.site ? (row.zone === 'example.com' ? '星桥商城' : '星桥海外') : row.host,
+    )
     hosts.set(row.host, g)
     if (row.duplicate) {
       g.warning = '已有归属冲突或归档记录，请先在资源页核对。'
       continue
     }
-    const nodes = website(row.host, '', row.env).map((n) => {
-      const old = row.resources.find((x) => x.type === n.type)
-      const item = old || { ...n, id: 'dns/' + row.host + '/' + n.type, projects: [] }
-      if (item.type === '域名' && !old) item.dns = '正常'
-      put(g, item, 'DNS', row.sources.map((x) => x.name + ' · ' + x.account).join('、') + ' · ' + row.types.join(' / '))
-      return item
-    })
-    connections.push([nodes[0].id, nodes[1].id, '关联', '同一网址'], [nodes[1].id, nodes[2].id, '关联', '同一网址'])
+    const proof = row.sources.map((x) => x.name + ' · ' + x.account).join('、') + ' · ' + row.types.join(' / ')
+    rememberSite(g, row.host, website(row.host, '', row.env), 'DNS', proof + ' · 站点标签 ' + row.site, row.env)
+  }
+  for (const url of s.entries || []) {
+    const host = new URL(url).hostname
+    const g = hosts.get(host) || routeGroups.get(host) || group('url/' + host, host)
+    if (routeGroups.get(host) === null) g.warning = '多台服务器提供同一入口，请先核对归属。'
+    hosts.set(host, g)
+    rememberSite(g, host, website(url, '', '生产'), '手动网址', url, suggestion(host).env || '生产')
   }
   for (const env of ['生产', '测试']) {
     for (const n of discover(s, env)) {
-      if (n.type === '网站' && hosts.has(new URL(n.url).hostname)) continue
+      if (
+        n.type === '网站' &&
+        hosts.get(new URL(n.url).hostname)?.items.some((x) => x.url && new URL(x.url).href === new URL(n.url).href)
+      )
+        continue
       if (n.provider === 'Supabase' || n.provider === 'VPS') {
         if (!current(n.id) || s.placement?.[n.id]) loose.push(n)
         continue
@@ -166,16 +216,23 @@ export function findings(s) {
         const site = g.items.find((x) => x.url && new URL(x.url).hostname === bound)
         if (site) connections.push([site.id, n.id, '关联', '完整域名一致'])
       }
-      put(g, n, n.provider || '公网探测', n.signal + ' · ' + bound)
+      put(g, n, n.provider || '公网探测', (n.signal || '已接入网站') + ' · ' + bound)
     }
   }
   for (const n of [...loose]) {
-    const g = groups.get(s.placement?.[n.id]?.key)
+    const placed = s.placement?.[n.id]
+    const existing = s.projects.find((p) => p.id === placed?.pid)
+    const g =
+      groups.get(placed?.key) ||
+      (placed?.key.startsWith('manual/') &&
+        (existing || placed.name) &&
+        group(placed.key, existing?.name || placed.name))
     if (!g) {
       if (current(n.id)) loose.splice(loose.indexOf(n), 1)
       continue
     }
-    const item = { ...n, env: s.placement[n.id].env, manual: !current(n.id) }
+    if (existing) g.saved = { ...g.saved, pid: existing.id }
+    const item = { ...n, env: placed.env, manual: !current(n.id) }
     put(g, item, n.provider || 'Docker', '手动指定归属 · ' + (n.proof || n.signal))
     if (n.host) g.shared = [...new Set([...(g.shared || []), ...infra.filter((x) => x.id === n.host)])]
     loose.splice(loose.indexOf(n), 1)
@@ -205,6 +262,17 @@ export function findings(s) {
     )
       g.warning = '共享资源已归档或移除，请先核对。'
     g.conflicts = g.fresh.filter((n) => !n.env && !saved.env?.[n.id])
+    g.path = [
+      ...connections,
+      ...g.items
+        .concat(g.shared || [])
+        .filter((n) => n.host)
+        .map((n) => [n.id, n.host, '承载', '主机只读快照']),
+    ].filter(
+      ([a, b], i, edges) =>
+        edges.findIndex((e) => e[0] === a && e[1] === b) === i &&
+        [a, b].every((id) => g.items.concat(g.shared || []).some((n) => n.id === id)),
+    )
     g.known = known
     g.sources = [...g.sources]
     const clash =
@@ -248,7 +316,8 @@ export function findings(s) {
 }
 
 export function confirmFindings(s, keys) {
-  const { list, connections } = findings(s)
+  const { list } = findings(s)
+  const connections = []
   const added = [],
     targets = new Set(),
     attached = new Set()
@@ -259,6 +328,7 @@ export function confirmFindings(s, keys) {
       s.projects.push(p)
     }
     s.picks = { ...s.picks, [g.key]: { ...g.saved, pid: p.id } }
+    connections.push(...g.path.filter(([a, b]) => !g.saved.unlinked?.includes(a + '|' + b)))
     for (const n of g.fresh) {
       const env = g.envFor(n),
         scope = p.id + '/' + env
@@ -279,7 +349,6 @@ export function confirmFindings(s, keys) {
           assign(node, [...scopes(node), scope])
           attached.add(node.id + ':' + scope)
         }
-        if (x.host) connections.push([x.id, x.host, '承载', '主机只读快照'])
       }
     }
   }

@@ -18,6 +18,7 @@ async (base) => {
     await main.locator('h1').waitFor()
   }
   const expect = async (yes, no) => {
+    await main.getByRole('heading', { name: '正在发现资源' }).waitFor({ state: 'hidden' })
     const t = await main.innerText()
     if (!t.includes(yes) || (no && t.includes(no))) throw Error(yes + ' / ' + no + ' ' + t.slice(0, 400))
     if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error('横向溢出 ' + yes)

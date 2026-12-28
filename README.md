@@ -28,6 +28,12 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 
 ## 交互原型
 
+**先发现、后归类、再确认监控**　[从空空间连接来源 · 蓝白](http://127.0.0.1:5206/?discover&empty&light&view=install) · [墨绿](http://127.0.0.1:5206/?discover&empty&night&view=install) · [查看设计与流程](design-qa.md#先发现再确认监控)
+
+1. 先选 VPS、DNS、云平台或直接输入网址。可从任一来源开始，不用建项目。只使用演示数据和模拟授权。
+2. 在发现结果页点「添加来源」继续连接。试用 Cloudflare DNS 默认账号与 Vercel 生产环境，打开星桥商城的「预览拓扑」，选择 www.shop.example.com，点击 Shop Web 核对域名绑定。可跳过节点、排除连线或调整环境。
+3. 确认单个项目或批量确认，再点「模拟首次检查」进入项目拓扑。在「安装与集成 → 发现结果」点「模拟复扫」查看变化。两套主题共用这个浏览器的演示进度。
+
 [按项目确认发现结果 · 蓝白](http://127.0.0.1:5206/?find&light&view=install&mode=results) · [墨绿](http://127.0.0.1:5206/?find&night&view=install&mode=results) · [交互与验收截图](design-qa.md#按项目确认发现结果)
 
 首次打开会看到三个候选项目。点击「4 个来源」查看星桥商城的关联依据。先「批量确认」蓝鲸相册和星桥商城，核对范围并模拟首次检查。再为松果文档点「去确认」，选择 pine-web 的环境或跳过该项。接入后点「模拟复扫」查看新增项目与新增资源。两套主题共用浏览器内的演示记录，可用新的浏览器上下文从头体验。服务器与 DNS 接入页保留「逐项核对」。
@@ -103,6 +109,7 @@ try {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/platforms.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/quick.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/findings.browser.js --raw
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/discover.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
 } finally {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check close

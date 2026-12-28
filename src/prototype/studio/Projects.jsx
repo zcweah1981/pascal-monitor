@@ -49,6 +49,7 @@ import {
 } from './model'
 import { Inventory } from './Resources'
 import { Plot } from '../Charts'
+import { findings } from './findings'
 import { use } from 'echarts/core'
 import { GraphicComponent } from 'echarts/components'
 use([GraphicComponent])
@@ -117,6 +118,8 @@ export function Dashboard() {
     x.nodes.find((a) => ['网站', '接口'].includes(a.type) && metric(a) != null) ||
     x.nodes.find((a) => metric(a) != null)
   const enabled = s.channels.filter((c) => c.enabled).length
+  const candidates = edit ? findings(s) : null
+  const actionable = candidates?.list.filter((g) => ['可直接监控', '需确认'].includes(g.state)).length
   return (
     <>
       <Header
@@ -132,21 +135,32 @@ export function Dashboard() {
           </>
         ) : (
           edit && (
-            <button className="primary" onClick={() => show(true)}>
-              <Plus />
-              创建项目
-            </button>
+            <div className="actions">
+              <button className="link" onClick={() => show(true)}>
+                手动创建项目
+              </button>
+              <button className="primary" onClick={() => go('install')}>
+                <Plus />
+                发现项目
+              </button>
+            </div>
           )
         )}
       </Header>
-      {edit && (s.findHosts || s.dnsAccounts?.length > 0 || Object.values(s.grants || {}).some(Boolean)) && (
-        <button className="link" onClick={() => go('install', '', { mode: 'results' })}>
-          查看发现结果 <ArrowRight />
-        </button>
+      {edit && (actionable > 0 || candidates.loose.length > 0) && (
+        <Line
+          title={actionable ? '有 ' + actionable + ' 组项目建议待核对' : '有未归类的资源'}
+          sub="先查看候选拓扑，确认后才会增加监控。"
+          onClick={() => go('install', '', { mode: 'results' })}
+        >
+          查看发现结果
+        </Line>
       )}
       {!projects.length ? (
-        <Hint title="还没有项目" action={edit ? '添加监控' : null} click={() => go('install')}>
-          {edit ? '输入网址，或安装 Agent 自动发现服务器上的项目。' : '请联系管理员接入第一个项目。'}
+        <Hint title="还没有监控中的项目" action={edit ? '连接来源' : null} click={() => go('install')}>
+          {edit
+            ? '从 VPS、DNS、云平台或网址开始。Pascal 会先发现资源，再帮你整理项目。'
+            : '请联系管理员接入第一个项目。'}
         </Hint>
       ) : (
         <>
@@ -258,19 +272,10 @@ export function Dashboard() {
     </>
   )
 }
-function Topology({ p, env, nodes, manage, show, graph, frame, events, open, live, index, seek, details, event }) {
-  const { s, r, go, edit, asset, night, change } = useStudio()
-  const [analysis, analyze] = useState(false)
-  const [editing, correct] = useState(null)
-  const [kind, setKind] = useState('依赖')
-  const [picked, pick] = useState(r.focus)
-  const [from, setFrom] = useState(nodes[0]?.id),
-    [to, setTo] = useState(nodes[1]?.id)
+export function Diagram({ nodes, edges, chosen, selectNode, affected = [], frame, preview = false }) {
+  const { night, r } = useStudio()
   const byId = (id) => nodes.find((n) => n.id === id)
-  const scope = p.id + '/' + env
-  const edges = graph.edges.filter((e) => byId(e[0]) && byId(e[1]) && edgeIn(e, scope))
-  const bridge = nodes.some((n) => n.upstream)
-  const chosen = byId(picked) || byId(event?.node) || nodes.find(isIssue) || nodes[0]
+  const bridge = preview || nodes.some((n) => n.upstream)
   const focus = useRef()
   useLayoutEffect(() => {
     const el = focus.current,
@@ -281,41 +286,8 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
       scroll.scrollTop = el.offsetTop - scroll.clientHeight / 2
     }
   }, [chosen?.id])
-  if (!chosen)
-    return (
-      <Hint
-        title={frame ? '此时没有可回看的节点' : '还没有可显示的节点'}
-        action={frame ? '返回实时' : edit ? '添加监控' : null}
-        click={frame ? live : () => go('install', p.id, { env })}
-      >
-        确认资源后，可从这里查看各环节的检查结果。
-      </Hint>
-    )
   const { layout, cols, height } = layoutGraph(nodes, edges)
   const near = edges.filter((edge) => edge.slice(0, 2).includes(chosen.id)).flat()
-  const issue = isIssue(chosen) ? chosen : nodes.find(isIssue)
-  const affected = bridge && issue ? impact(nodes, edges, issue.id) : []
-  const entry = nodes.find((n) => n.type === '网站') || nodes.find((n) => n.type === '接口')
-  const probes = frame ? [] : s.probes.filter((probe) => byId(probe.target))
-  const historyEvents = events.filter((e) => e.frames?.length)
-  const summary =
-    [
-      entry &&
-        '公网入口' +
-          (entry.state === 'ok'
-            ? '可访问'
-            : ' · ' + (entry.state === 'down' && frame ? entry.detail : levels[entry.state])),
-      issue && issue !== entry && issue.name + ' · ' + levels[issue.state],
-      !issue && nodes.filter((n) => n.state !== 'ok').length > 0 ? '部分检查未就绪' : null,
-    ]
-      .filter(Boolean)
-      .join('，') || '已监控的节点运行正常'
-  function selectNode(id) {
-    pick(id)
-    const q = new URLSearchParams(location.hash.slice(1) || location.search)
-    q.set('focus', id)
-    history.replaceState(history.state, '', '#' + q)
-  }
   const color = night ? '#59edc7' : '#1855fc'
   function connections(w, h) {
     const point = (id) => {
@@ -365,6 +337,111 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
       }),
     }
   }
+  return (
+    <div className="canvasScroll">
+      <div
+        className={bridge ? 'canvas platformMap' : 'canvas'}
+        style={{
+          height: frame && height <= 370 ? 315 : height,
+          minWidth: cols * (bridge ? 154 : 186),
+          '--node-width': 79 / cols + '%',
+        }}
+      >
+        <Plot className="wires" make={connections} />
+        {nodes.map((n, i) => {
+          const I = n.name === 'Vercel' ? Triangle : n.name === 'Supabase' ? Lightning : icons[n.type] || Cube
+          return (
+            <button
+              className={'graphItem ' + (chosen === n ? 'selected ' : '') + n.state}
+              aria-pressed={chosen === n}
+              data-neighbor={near.includes(n.id)}
+              data-impact={affected.some((path) => path[0] === n.id)}
+              ref={chosen === n ? focus : null}
+              key={n.id}
+              title={n.name}
+              style={{ left: layout[i][0] + '%', top: layout[i][1] + '%' }}
+              onClick={() => selectNode(n.id)}
+            >
+              <I />
+              <span>
+                <small>{n.upstream ? n.provider || n.source : n.type}</small>
+                <b>{n.name}</b>
+                <small>
+                  {preview
+                    ? n.badge
+                    : n.state !== 'ok'
+                      ? levels[n.state]
+                      : ['证书', '域名'].includes(n.type) && reading(n, 'days') != null
+                        ? '剩余 ' + reading(n, 'days') + ' 天'
+                        : reading(n, 'cpu') != null
+                          ? 'CPU ' + reading(n, 'cpu') + '%'
+                          : reading(n, 'ms') != null
+                            ? (n.detail.match(/^HTTP (\d{3})/)?.[1] ? n.detail.slice(5, 8) + ' · ' : '') +
+                              reading(n, 'ms') +
+                              ' ms'
+                            : n.detail}
+                </small>
+              </span>
+              {!preview && n.state === 'ok' && <CheckCircle weight="fill" />}
+            </button>
+          )
+        })}
+      </div>
+      <small className="legend">
+        <ArrowRight />{' '}
+        {preview ? '实线为路由依赖，虚线为承载或绑定。只展示有依据的连线。' : '实线为依赖，虚线为承载或关联'}
+        {affected.length > 0 ? ' · 橙线为潜在影响' : ''}
+      </small>
+    </div>
+  )
+}
+
+function Topology({ p, env, nodes, manage, show, graph, frame, events, open, live, index, seek, details, event }) {
+  const { s, r, go, edit, asset, change } = useStudio()
+  const [analysis, analyze] = useState(false)
+  const [editing, correct] = useState(null)
+  const [kind, setKind] = useState('依赖')
+  const [picked, pick] = useState(r.focus)
+  const [from, setFrom] = useState(nodes[0]?.id),
+    [to, setTo] = useState(nodes[1]?.id)
+  const byId = (id) => nodes.find((n) => n.id === id)
+  const scope = p.id + '/' + env
+  const edges = graph.edges.filter((e) => byId(e[0]) && byId(e[1]) && edgeIn(e, scope))
+  const bridge = nodes.some((n) => n.upstream)
+  const chosen = byId(picked) || byId(event?.node) || nodes.find(isIssue) || nodes[0]
+  if (!chosen)
+    return (
+      <Hint
+        title={frame ? '此时没有可回看的节点' : '还没有可显示的节点'}
+        action={frame ? '返回实时' : edit ? '添加监控' : null}
+        click={frame ? live : () => go('install', p.id, { env })}
+      >
+        确认资源后，可从这里查看各环节的检查结果。
+      </Hint>
+    )
+  const issue = isIssue(chosen) ? chosen : nodes.find(isIssue)
+  const affected = bridge && issue ? impact(nodes, edges, issue.id) : []
+  const entry = nodes.find((n) => n.type === '网站') || nodes.find((n) => n.type === '接口')
+  const probes = frame ? [] : s.probes.filter((probe) => byId(probe.target))
+  const historyEvents = events.filter((e) => e.frames?.length)
+  const summary =
+    [
+      entry &&
+        '公网入口' +
+          (entry.state === 'ok'
+            ? '可访问'
+            : ' · ' + (entry.state === 'down' && frame ? entry.detail : levels[entry.state])),
+      issue && issue !== entry && issue.name + ' · ' + levels[issue.state],
+      !issue && nodes.filter((n) => n.state !== 'ok').length > 0 ? '部分检查未就绪' : null,
+    ]
+      .filter(Boolean)
+      .join('，') || '已监控的节点运行正常'
+  function selectNode(id) {
+    pick(id)
+    const q = new URLSearchParams(location.hash.slice(1) || location.search)
+    q.set('focus', id)
+    history.replaceState(history.state, '', '#' + q)
+  }
   const close = () => {
     correct(null)
     show(false)
@@ -397,57 +474,7 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
       </div>
       <div className="topo boardMap">
         <div className="scopeGraph">
-          <div className="canvasScroll">
-            <div
-              className={bridge ? 'canvas platformMap' : 'canvas'}
-              style={{
-                height: frame && height <= 370 ? 315 : height,
-                minWidth: cols * (bridge ? 154 : 186),
-                '--node-width': 79 / cols + '%',
-              }}
-            >
-              <Plot className="wires" make={connections} />
-              {nodes.map((n, i) => {
-                const I = n.name === 'Vercel' ? Triangle : n.name === 'Supabase' ? Lightning : icons[n.type] || Cube
-                return (
-                  <button
-                    className={'graphItem ' + (chosen === n ? 'selected ' : '') + n.state}
-                    aria-pressed={chosen === n}
-                    data-neighbor={near.includes(n.id)}
-                    data-impact={affected.some((path) => path[0] === n.id)}
-                    ref={chosen === n ? focus : null}
-                    key={n.id}
-                    title={n.name}
-                    style={{ left: layout[i][0] + '%', top: layout[i][1] + '%' }}
-                    onClick={() => selectNode(n.id)}
-                  >
-                    <I />
-                    <span>
-                      <small>{n.upstream ? n.provider || n.source : n.type}</small>
-                      <b>{n.name}</b>
-                      <small>
-                        {n.state !== 'ok'
-                          ? levels[n.state]
-                          : ['证书', '域名'].includes(n.type) && reading(n, 'days') != null
-                            ? '剩余 ' + reading(n, 'days') + ' 天'
-                            : reading(n, 'cpu') != null
-                              ? 'CPU ' + reading(n, 'cpu') + '%'
-                              : reading(n, 'ms') != null
-                                ? (n.detail.match(/^HTTP (\d{3})/)?.[1] ? n.detail.slice(5, 8) + ' · ' : '') +
-                                  reading(n, 'ms') +
-                                  ' ms'
-                                : n.detail}
-                      </small>
-                    </span>
-                    {n.state === 'ok' && <CheckCircle weight="fill" />}
-                  </button>
-                )
-              })}
-            </div>
-            <small className="legend">
-              <ArrowRight /> 实线为依赖，虚线为承载或关联{affected.length > 0 ? ' · 橙线为潜在影响' : ''}
-            </small>
-          </div>
+          <Diagram {...{ nodes, edges, chosen, selectNode, affected, frame }} />
           {event ? (
             <Timeline {...{ events, event, index, seek, open, details }} />
           ) : (
@@ -528,7 +555,7 @@ function Topology({ p, env, nodes, manage, show, graph, frame, events, open, liv
                 </Line>
               )
             })}
-          {!near.length && <p>未确认上下游关系</p>}
+          {!edges.some((e) => e[0] === chosen.id || e[1] === chosen.id) && <p>未确认上下游关系</p>}
           {chosen.state === 'late' && <p>{describe(chosen)[0]}</p>}
           {scopes(chosen).length > 1 && (
             <p>

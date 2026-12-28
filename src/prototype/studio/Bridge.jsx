@@ -18,7 +18,7 @@ import { providers, sources, discover, allowed, recommend, authorize, propose, c
 import './bridge.css'
 
 const icons = { Vercel: Triangle, Railway: Train, Cloudflare: Cloud, Supabase: Database, VPS: HardDrives }
-function Brand({ name }) {
+export function Brand({ name }) {
   const I = icons[name] || Globe
   return (
     <span className="sourceMark">
@@ -28,7 +28,7 @@ function Brand({ name }) {
   )
 }
 
-function Grant({ name, close }) {
+export function Grant({ name, close, connected = close }) {
   const { s, change } = useStudio()
   const [method, scope, reads, tip] = sources[name]
   const [result, set] = useState('正常')
@@ -108,7 +108,7 @@ function Grant({ name, close }) {
             className="primary"
             onClick={() => {
               change('已验证 ' + name + ' 只读接入', (d) => authorize(d, name, true, range))
-              close()
+              connected()
             }}
           >
             确认只读接入

@@ -1,0 +1,181 @@
+.studio .sourceHub {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(285px, 1fr);
+  gap: clamp(25px, 4vw, 66px);
+  align-items: start;
+  margin-top: 36px;
+}
+.studio .sourceChoice {
+  display: grid;
+  grid-template-columns: 48px 1fr auto;
+  gap: 18px;
+  align-items: center;
+  padding: 26px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.studio .sourceChoice:first-child {
+  padding-top: 12px;
+}
+.studio .sourceChoice .foundIcon {
+  width: 48px;
+  height: 48px;
+}
+.studio .sourceChoice :is(h3, p) {
+  margin: 0;
+}
+.studio .sourceChoice h3 small {
+  margin-left: 8px;
+}
+.studio .sourceChoice p {
+  font-size: 14px;
+  margin-top: 5px;
+}
+.studio .sourceChoice button {
+  min-width: 144px;
+}
+.studio .sourceHub summary {
+  margin-top: 18px;
+  color: var(--sub);
+}
+.studio .sourceSteps {
+  padding: 26px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.studio .sourceSteps h2 {
+  font-size: 20px;
+}
+.studio .sourceSteps > div {
+  display: flex;
+  gap: 14px;
+  padding: 22px 0 0;
+  align-items: flex-start;
+}
+.studio .sourceSteps svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.studio .sourceSteps div small {
+  display: block;
+  margin-top: 5px;
+  font-size: 14px;
+}
+.studio .sourceSteps > small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin-top: 22px;
+}
+.studio .sourceSteps .primary {
+  margin-top: 24px;
+  width: 100%;
+}
+.studio .sourceSteps .primary svg {
+  color: inherit;
+}
+.studio .sourceList .providerList:empty {
+  display: none;
+}
+@container studio (max-width:940px) {
+  .studio .sourceHub {
+    grid-template-columns: 1fr;
+    margin-top: 24px;
+  }
+}
+@container studio (max-width:580px) {
+  .studio .sourceChoice {
+    grid-template-columns: 40px 1fr;
+    gap: 8px 14px;
+    padding: 16px 0;
+  }
+  .studio .sourceChoice .foundIcon {
+    display: grid;
+    width: 40px;
+    height: 40px;
+  }
+  .studio .sourceChoice button {
+    grid-column: 2;
+    justify-self: start;
+    border: none;
+    color: var(--accent);
+    padding: 0;
+    min-width: 0;
+    min-height: 32px;
+  }
+}
+.studio button.draftOpen {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 14px;
+  gap: 5px;
+  font-size: 14px;
+  padding: 4px;
+}
+.studio .connect.singleAgent {
+  display: block;
+  max-width: 780px;
+  margin: 30px auto;
+}
+.studio .connect.singleAgent > section {
+  padding: 0;
+  border: 0;
+}
+.studio .draftOpen svg {
+  width: 17px;
+  height: 17px;
+}
+.studio .draftMap .graphItem.candidate {
+  color: var(--ink);
+  border-color: var(--line);
+}
+.studio .draftMap .graphItem.candidate :is(small, svg) {
+  color: var(--sub);
+}
+.studio .draftMap .graphItem.candidate:is(:hover, .selected) {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.studio .draftMap .graphItem.candidate.selected svg {
+  color: var(--accent);
+}
+.studio .draftMap .inspector h2 {
+  overflow-wrap: anywhere;
+}
+.studio .draftMap .draftProof {
+  display: grid;
+  gap: 5px;
+  margin: 18px 0;
+  padding: 13px 0;
+  border-block: 1px solid var(--line);
+}
+.studio .draftMap .draftLink {
+  margin-top: 12px;
+}
+.studio .draftMap .draftLink .line {
+  padding-bottom: 6px;
+}
+.studio .draftMap .draftLink button.link {
+  font-size: 14px;
+}
+.studio .draftMap .canvasScroll {
+  max-height: 540px;
+}
+@container studio (max-width:650px) {
+  .studio button.draftOpen {
+    font-size: 13px;
+    margin-left: 6px;
+    padding: 1px;
+  }
+  .studio button.draftOpen svg {
+    display: none;
+  }
+  .studio .draftMap .canvasScroll {
+    max-height: 330px;
+  }
+  .studio .draftMap .inspector {
+    display: block;
+  }
+}

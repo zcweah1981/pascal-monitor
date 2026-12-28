@@ -41,6 +41,8 @@ export function candidates(s) {
           keys.length === 1 ? keys[0] : apps.length === 1 && scopes(apps[0]).length === 1 ? scopes(apps[0])[0] : null
         byName.set(host, {
           host,
+          // The demo zone has an explicit site tag on these aliases. A DNS zone alone isn't a project.
+          site: 'shop.' + suffix,
           zone: suffix,
           types: [],
           sources: [],

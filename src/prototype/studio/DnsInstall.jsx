@@ -59,7 +59,7 @@ export function DnsInstall() {
   const sources = s.dnsAccounts || []
   const [vendor, open] = useState(null),
     [drop, disconnect] = useState(null),
-    [review, show] = useState(!!sources.length),
+    [review, show] = useState(!!sources.length && r.mode !== 'dns-add'),
     [done, finish] = useState([])
   const [fresh] = useState(() => zones.map((zone, i) => ({ id: uid(), name: i ? '星桥海外' : '星桥商城', zone })))
   const [edits, modify] = useState({}),
@@ -87,15 +87,14 @@ export function DnsInstall() {
     window.scrollTo(0, 0)
   }
   const [advanced, detail] = useState(false)
-  if (review && sources.length && !done.length && !advanced)
-    return <Findings advanced={() => detail(true)} back={() => next(false)} />
-  const back = () => go('install', r.id || '', { mode: 'web' })
+  if (review && sources.length && !done.length && !advanced) return <Findings scanning advanced={() => detail(true)} />
+  const back = () => go('install')
   return (
     <>
       <Header title="从 DNS 发现网站" sub="连接一个或多个账号，统一核对网站、解析和证书。">
         <button className="outline" onClick={back}>
           <ArrowLeft />
-          网站与域名
+          连接来源
         </button>
       </Header>
       <section className="bridge dnsPane">
@@ -246,12 +245,18 @@ export function DnsInstall() {
               <ShieldCheck />
               仅模拟读取公开区域的 A、AAAA 和 CNAME 记录，不连接真实账号。
             </p>
-            <button className="link" onClick={back}>
+            <button className="link" onClick={() => go('install', '', { mode: 'address' })}>
               没有找到服务商？直接输入网址 <ArrowRight />
             </button>
           </>
         )}
-        {vendor && <Connect vendor={vendor} close={() => open(null)} connected={() => next(true)} />}
+        {vendor && (
+          <Connect
+            vendor={vendor}
+            close={() => open(null)}
+            connected={() => (r.mode === 'dns-add' ? go('install', '', { mode: 'scan' }) : next(true))}
+          />
+        )}
         {drop && (
           <Confirm
             title="断开 DNS 账号"

@@ -20,6 +20,7 @@ import './quick.css'
 import { hostRows, saveScan } from './findings'
 import { Findings } from './Findings.jsx'
 import { Bridge } from './Bridge'
+import { Sources } from './Sources'
 import { NewProject } from './Projects'
 import { uid, resource, website, visible, names } from '../workspace'
 import { splitScope, assign, scopes, belongs, envLabel } from './model'
@@ -45,13 +46,15 @@ const services = {
 
 export function Install() {
   const { r } = useStudio()
-  if (r.mode === 'results') return <Findings />
-  if (r.mode === 'dns') return <DnsInstall />
+  if ((!r.mode && !r.id) || ['providers', 'connected', 'address'].includes(r.mode)) return <Sources />
+  if (r.mode === 'results' || r.mode === 'scan') return <Findings scanning={r.mode === 'scan'} />
+  if (r.mode === 'dns' || r.mode === 'dns-add') return <DnsInstall />
   return r.mode === 'links' ? <Bridge /> : <SingleInstall />
 }
 function SingleInstall() {
   const { s, r, go, node, change, asset, owner } = useStudio()
-  const mode = Object.hasOwn(methods, r.mode) ? r.mode : 'web'
+  const agent = r.mode === 'agent'
+  const mode = agent ? 'host' : Object.hasOwn(methods, r.mode) ? r.mode : 'web'
   const [advanced, detail] = useState(false)
   const [pid, setId] = useState(s.projects.find((p) => p.id === r.id)?.id || s.projects[0]?.id)
   const p = s.projects.find((x) => x.id === pid)
@@ -151,9 +154,16 @@ function SingleInstall() {
       choices = hostRows(s, existing, machine, label, limited, groups, owner)
       detail(limited === '仅主机' || limited === '容器权限不足')
       change('完成只读发现', (d) => saveScan(d, machine, label.trim(), limited, choices))
+      if (agent && !['仅主机', '容器权限不足'].includes(limited)) return go('install', '', { mode: 'scan' })
     } else if (mode === 'web') {
       choices = website(url.trim(), pid, env)
       if (!choices.length) return warn('请填写完整的公开网址，不包含账号、参数或锚点。')
+      if (!p) {
+        change('已识别网址', (d) => {
+          d.entries = [...new Set([...(d.entries || []), choices[1].url])]
+        })
+        return go('install', '', { mode: 'scan' })
+      }
     } else if (mode === 'cloud') {
       if (remembered && !belongs(remembered, pid, env))
         return warn('此部署已有监控。请在已有资源详情中调整归属，避免重复。')
@@ -303,6 +313,7 @@ function SingleInstall() {
   if (host && step === 1 && !advanced)
     return (
       <Findings
+        scanning
         advanced={() => {
           set(
             hostRows(
@@ -317,14 +328,19 @@ function SingleInstall() {
           )
           detail(true)
         }}
-        back={() => next(0)}
       />
     )
   const samples = chosen.map((n) => node(n.id)).filter(Boolean)
   return (
     <>
+      {agent && !step && (
+        <button className="crumb" onClick={() => go('install')}>
+          <ArrowLeft />
+          返回连接来源
+        </button>
+      )}
       <Header
-        title="安装与集成"
+        title={agent ? '连接 VPS 服务器' : '安装与集成'}
         sub={host ? '连接服务器后自动发现网站和容器，无需先建项目。' : '先选择要监控的对象，再确认检查范围。'}
       >
         {!step && (s.findHosts || s.dnsAccounts?.length > 0 || Object.values(s.grants || {}).some(Boolean)) && (
@@ -360,24 +376,26 @@ function SingleInstall() {
       )}
       {!step ? (
         <>
-          <h2>你想监控什么？</h2>
-          <div className="connect">
-            <div>
-              {Object.entries(methods).map(([key, [I, title, sub]]) => (
-                <button
-                  key={key}
-                  aria-current={key === mode ? 'page' : undefined}
-                  onClick={() => go('install', pid, { mode: key, env: r.env })}
-                >
-                  <I />
-                  <span>
-                    {title}
-                    <small>{sub}</small>
-                  </span>
-                  <ArrowRight />
-                </button>
-              ))}
-            </div>
+          {!agent && <h2>你想监控什么？</h2>}
+          <div className={agent ? 'connect singleAgent' : 'connect'}>
+            {!agent && (
+              <div>
+                {Object.entries(methods).map(([key, [I, title, sub]]) => (
+                  <button
+                    key={key}
+                    aria-current={key === mode ? 'page' : undefined}
+                    onClick={() => go('install', pid, { mode: key, env: r.env })}
+                  >
+                    <I />
+                    <span>
+                      {title}
+                      <small>{sub}</small>
+                    </span>
+                    <ArrowRight />
+                  </button>
+                ))}
+              </div>
+            )}
             <section>
               <h2>{methods[mode][3]}</h2>
               {!host && <p>确认后才会开始检测。</p>}
@@ -387,9 +405,12 @@ function SingleInstall() {
                   <ArrowRight />
                 </button>
               )}
-              {!host && !p ? (
-                <button className="primary" onClick={() => show(true)}>
-                  创建第一个项目
+              {!host && !p && mode !== 'web' ? (
+                <button
+                  className="primary"
+                  onClick={() => go('install', '', { mode: mode === 'cloud' ? 'providers' : undefined })}
+                >
+                  {mode === 'cloud' ? '连接云平台' : '先发现任务所属的项目'}
                 </button>
               ) : (
                 <form
@@ -554,17 +575,19 @@ function SingleInstall() {
               )}
             </section>
           </div>
-          <details>
-            <summary>
-              <Question />
-              如何选择接入方式？
-              <CaretDown />
-            </summary>
-            <p>
-              只关心访问和到期时间，直接添加网站。查看主机和容器，请安装
-              Agent。了解托管部署状态，选择云平台。核对执行结果和收件，请接入任务。
-            </p>
-          </details>
+          {!agent && (
+            <details>
+              <summary>
+                <Question />
+                如何选择接入方式？
+                <CaretDown />
+              </summary>
+              <p>
+                只关心访问和到期时间，直接添加网站。查看主机和容器，请安装
+                Agent。了解托管部署状态，选择云平台。核对执行结果和收件，请接入任务。
+              </p>
+            </details>
+          )}
           {mode === 'cloud' &&
             s.nodes
               .filter((n) => n.provider)

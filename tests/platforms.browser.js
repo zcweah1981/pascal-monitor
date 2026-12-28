@@ -37,6 +37,7 @@ async (base) => {
   }
   try {
     await go('bridge&light&view=install')
+    await main.getByText('更多接入方式').click()
     await click('跨平台关联')
     await expect('连接平台')
     await shot('connect')
