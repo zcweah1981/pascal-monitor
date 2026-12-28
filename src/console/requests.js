@@ -1,6 +1,4 @@
-// Keep the trace local. Never retain URLs, headers, tokens or response bodies.
-export function requestPairs(har, nodes, catalog, project, now = Date.now()) {
-  if (!Array.isArray(har?.log?.entries)) throw Error()
+function platformTargets(nodes,catalog,project) {
   const targets = new Map()
   const stage = project.stage === 'testing' ? 'preview' : project.stage ? 'production' : ''
   for (const app of catalog.hosted || []) {
@@ -15,6 +13,37 @@ export function requestPairs(har, nodes, catalog, project, now = Date.now()) {
       else targets.set(host,node)
     }
   }
+  return targets
+}
+
+// Response headers can be forwarded by proxies. Require an independent
+// exact binding and keep the result separate from confirmed dependencies.
+export function observedRoutes(nodes,catalog,project) {
+  const targets = platformTargets(nodes,catalog,project)
+  const routes = []
+  for (const left of nodes) {
+    const sample = left.latest
+    if (left.kind !== 'site' || (left.protocol || 'https') !== 'https' || !sample?.At) continue
+    const host = left.name.split('/')[0].toLowerCase()
+    const rule = left.assertion
+    const target = rule?.Contains?.split(' 307 ')[0]
+    const dest = target?.startsWith('https://') && URL.canParse(target) ? new URL(target) : null
+    const redirect = dest && dest.hostname !== host && [301,307,308].includes(rule.Status) &&
+      sample.State === 'ok' && sample.Code === rule.Status
+    const right = targets.get(redirect ? dest.hostname : host)
+    if (!right || right.provider === 'supabase_public' && (!redirect || !/^\/(auth|rest)\/v1\//.test(dest.pathname))) continue
+    const via = ['pages','workers'].includes(right.provider) ? 'cloudflare' : right.provider
+    if (!redirect && (!via || via !== sample.ResponseVia)) continue
+    routes.push({left,right,type:redirect ? '实测 HTTPS ' + sample.Code + ' 跳转至 ' + dest.hostname :
+      'HTTPS 响应含 ' + via + ' 标记，域名绑定一致'})
+  }
+  return routes
+}
+
+// Keep the trace local. Never retain URLs, headers, tokens or response bodies.
+export function requestPairs(har, nodes, catalog, project, now = Date.now()) {
+  if (!Array.isArray(har?.log?.entries)) throw Error()
+  const targets = platformTargets(nodes,catalog,project)
   const matches = new Map()
   for (const e of har.log.entries) {
     const req = e?.request

@@ -8,6 +8,17 @@ import (
 	"testing"
 )
 
+func TestResponseVia(t *testing.T) {
+	h := http.Header{"X-Vercel-Id": {"private"}}
+	if responseVia(h) != "vercel" {
+		t.Fatal("not recognized")
+	}
+	h.Set("CF-Ray", "other")
+	if responseVia(h) != "" {
+		t.Fatal("ambiguous")
+	}
+}
+
 func TestRedirectPathOnly(t *testing.T) {
 	for _, loc := range []string{"/login?next=/", "//elsewhere.example/login", "/admin", "/login#fragment", "https://elsewhere.example/login"} {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

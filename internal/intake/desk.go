@@ -227,6 +227,26 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 			if _, e := tx.Exec("RELEASE SAVEPOINT desk_trial"); e != nil {
 				return e
 			}
+			// Persist only explicit edits targeting existing projects. Recheck
+			// source evidence and IDs outside the rolled-back trial.
+			if len(in.Resources) > 0 {
+				keys := map[string]bool{}
+				for _, key := range in.Resources {
+					keys[key] = true
+				}
+				var edited deskDraft
+				for _, p := range d.Draft.Picks {
+					if keys[p.Key] {
+						edited.Picks = append(edited.Picks, p)
+					}
+				}
+				if len(edited.Picks) != len(in.Resources) {
+					return conflict
+				}
+				if e := o.reviewCandidate(tx, input{Operation: "assign", Draft: &edited}, now); e != nil {
+					return e
+				}
+			}
 			d.PreviewID = secret()
 			d.Expires = now + 600
 		}

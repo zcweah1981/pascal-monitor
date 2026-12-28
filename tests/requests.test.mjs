@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { requestPairs } from '../src/console/requests.js'
+import { observedRoutes, requestPairs } from '../src/console/requests.js'
 
 const project = {id:'p',stage:'production'}
 const right = {key:'@web/platform/api',kind:'platform',provider:'supabase_public'}
@@ -11,6 +11,23 @@ const event = {_resourceType:'fetch',startedDateTime:'2026-01-02T00:00:00Z',requ
   url:'https://shop.supabase.co/auth/v1/authorize?secret=private'},response:{status:302}}
 const match = (entries, nodes=[left,right], hosted=[app]) =>
   requestPairs({log:{entries}},nodes,{hosted},project,Date.parse('2026-01-02T01:00:00Z'))
+test('平台响应标记需有效同项目绑定，实测跳转优先，无法匹配时不给建议',()=>{
+  const n={...left,latest:{At:100,State:'ok',Code:200,ResponseVia:'vercel'}}
+  const target={...right,provider:'vercel'}
+  const binding={...app,Provider:'vercel',Snapshot:{ID:'v',Domains:[n.name,'www.shop.example']}}
+  const find=()=>observedRoutes([n,target],{hosted:[binding],edges:[]},project)
+  assert.equal(find()[0].right,target)
+  n.latest.ResponseVia='railway'
+  assert.deepEqual(find(),[])
+  n.assertion={Status:308,Contains:'https://www.shop.example/'}
+  n.latest.Code=308
+  assert.match(find()[0].type,/308/)
+  n.latest.State='unknown'
+  assert.deepEqual(find(),[])
+  n.latest.State='ok'
+  binding.Issue='revoked'
+  assert.deepEqual(find(),[])
+})
 test('请求只保留节点、时间、次数与状态，不保留查询参数，失败响应仍是调用线索', () => {
   const pairs = match([{...event,response:{status:502},startedDateTime:'2026-01-02T00:01:00Z'},event])
   assert.equal(pairs[0].status,502)

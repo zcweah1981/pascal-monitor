@@ -32,6 +32,7 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
+	ResponseVia                      string              `json:",omitempty"`
 	Options                          []agent.Endpoint    `json:",omitempty"`
 	Results                          []agent.ProbeResult `json:",omitempty"`
 	Task                             *discovery.TaskRun  `json:",omitempty"`

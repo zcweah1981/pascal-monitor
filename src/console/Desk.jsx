@@ -116,7 +116,7 @@ function Trial({ catalog, titles, sources, pending, options, rows, draft, busy, 
           同时调整同入口的{editing.related.map(n => kinds[n.kind]).join('、')}
         </label>}
         <small>选择已有项目或输入新项目名称。{editing.items[0].host ? '多个项目用顿号分隔，共用一份检查。' : '此来源只可指定一个项目。'}
-          调整后会重新预览，失去归属的草稿依赖或环境配对将取消。</small>
+          更新拓扑后会记住你选择的已有项目，新项目在确认后生效。失效的草稿依赖和环境配对将取消。</small>
         <div className="row">
           <button type="button" onClick={() => edit(null)}>取消修改</button>
           <button className="primary" disabled={busy || !owners.length || (!editing.items[0].host && owners.length > 1)}>更新拓扑</button>
@@ -282,7 +282,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
       Links: links.filter((l) => ![l.From, l.To].some((k) => keys.has(k) && !parse(value).includes(l.Project))),
     })
   }
-  async function run(action, { source, operation, node, proposal } = {}) {
+  async function run(action, { source, operation, node, proposal, remember } = {}) {
     if (busy) return
     lock(true)
     warn('')
@@ -296,7 +296,7 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
         version: local && action !== 'load' ? editing : desk.Version,
         source,
         operation,
-        resources: action === 'seen' ? hashes : undefined,
+        resources: action === 'seen' ? hashes : remember,
         draft: node
           ? {
               Picks: [
@@ -504,7 +504,9 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
             <>
               <Trial catalog={trial} {...{ titles, sources, options, rows, draft }} pending={uncertain}
                 busy={busy || !!lost.length} back={() => preview(null)} confirm={() => run('confirm')}
-                revise={(items,owners,edge,remove) => run('preview', { proposal: edge
+                revise={(items,owners,edge,remove) => run('preview', {
+                  remember: items && owners.length && owners.length <= 32 && owners.every(t=>catalog.projects.some(p=>p.title===t))
+                    ? items.map(n=>n.key) : undefined, proposal: edge
                   ? {...draft, Links:remove ? links.filter(l => l !== edge) : [...links,edge]}
                   : reviseDraft(draft,items,owners,catalog) })} />
             </>

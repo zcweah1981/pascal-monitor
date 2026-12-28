@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { observedRoutes } from './requests.js'
 import { Requests } from './Requests.jsx'
 import { dependencyHints } from './business.js'
 import { kinds, origin, envName } from './discovery.js'
@@ -14,7 +15,12 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
     (e) => e.evidence.startsWith('manual:') && nodes.has(e.from) && nodes.has(e.to),
   )
   const sources = list.filter(n => ['site', 'container', 'systemd', 'database', 'job', 'platform'].includes(n.kind))
-  const suggestions = dependencyHints(list, catalog, project)
+  const observed = observedRoutes(list,catalog,project)
+  const suggestions = dependencyHints(list, catalog, project).filter(h=>!observed.some(r=>r.left===h.left))
+  for (const r of observed) {
+    if (!catalog.edges.some(e=>e.from===r.left.key && e.to===r.right.key) &&
+        !catalog.dismissed?.some(([a,b])=>a===r.left.key && b===r.right.key)) suggestions.unshift(r)
+  }
   const mode = editing?.mode
   const sharing = mode === 'share' || mode === 'unshare'
   const options = catalog.resources.filter(n => n.kind !== 'host' && (mode === 'share'
@@ -75,7 +81,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
       {!!suggestions.length && (
         <details>
           <summary>待确认依赖 · {suggestions.length}</summary>
-          <small>按平台绑定与网站域名精确匹配，请核对重定向和实际流量再确认。忽略后仍可通过管理依赖手动关联。</small>
+          <small>优先参考已验证跳转和响应标记。代理可能转发标记，不能证明内部调用。确认后才计入影响范围。</small>
           {suggestions.map(({left, right, type}) => (
             <div key={left.key} className="row">
               <span>{type} · {left.name} → {right.name}</span>

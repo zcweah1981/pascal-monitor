@@ -213,8 +213,16 @@ func TestDiscoveryDeskAccounts(t *testing.T) {
 	if len(run("desk-seen").Desk.Seen) != 1 {
 		t.Fatal("baseline")
 	}
+	if _, err := db.Exec("INSERT INTO projects VALUES('a','existing','A')"); err != nil {
+		t.Fatal(err)
+	}
+	in.Resources = []string{"https://first.example"}
 	in.Draft = &deskDraft{Picks: []deskPick{{Key: "https://first.example", Projects: []string{"A"}}, {Key: "https://second.example", Projects: []string{"B"}}}}
 	in.PreviewID = run("desk-preview").Desk.PreviewID
+	if v := run("desk-load").Desk.Decisions["https://first.example"]; v.Mode != "assign" || len(v.Projects) != 1 || v.Projects[0] != "existing" {
+		t.Fatal("missing correction")
+	}
+	in.Resources = nil
 	run("desk-forget")
 	if _, e := db.manage("desk-confirm", "admin", in); e == nil {
 		t.Fatal("stale confirm")

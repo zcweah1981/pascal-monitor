@@ -12,6 +12,8 @@ import { Lifecycle } from './Lifecycle.jsx'
 import { Asset, WebsiteRule } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
+import { observedRoutes } from './requests.js'
+import { previewCoverage } from './desk.js'
 import { Links } from './Links.jsx'
 import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
@@ -453,6 +455,8 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const model = routes(scan.graph, '')
   const proofs = graph && project ? bindingProofs(model.nodes, catalog.hosted, project.id)
     .filter(p => matches([p.left.name, p.right.name, p.type, p.left.provider, p.right.provider], query)) : []
+  const missing = project && graph ? previewCoverage(list).missing : null
+  const observed = project && graph ? observedRoutes(model.nodes,catalog,project) : []
   const health = project && graph ? projectHealth(model.nodes, catalog.events) : null
   const node = model.nodes.find((n) => n.key === key) || health?.issues[0] || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
@@ -680,12 +684,12 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
             )}
             </div>
           )}
-          {!!proofs.length && (
+          {!!(proofs.length || observed.length) && (
             <details>
-              <summary>平台关联证据 · {proofs.length}</summary>
+              <summary>平台关联证据 · {proofs.length}{!!observed.length && ` · 实测入口 ${observed.length}`}</summary>
               <small>来自当前项目的有效平台快照。绑定和同环境关系不参与故障传播。点击节点查看详情。</small>
-              {proofs.map(({left, right, type}) => (
-                <div className="row scanGroups" key={JSON.stringify([left.key, right.key])}>
+              {[...observed,...proofs].map(({left, right, type}) => (
+                <div className="row scanGroups" key={JSON.stringify([left.key, right.key,type])}>
                   <strong>{type}</strong>
                   {[left, right].map(n => <button key={n.key} onClick={() => select(n.key)}>
                     {origin(n)} · {n.name}
@@ -694,6 +698,13 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               ))}
             </details>
           )}
+          {!!missing?.size && <details className="scanGroups">
+            <summary className="warn">入口检查未配齐 · {missing.size}</summary>
+            <small>按整个项目核对 DNS、HTTP 和 HTTPS 证书。缺少检查不代表故障，点击入口查看补充建议。</small>
+            {list.filter(n=>missing.has(n.key)).map(n=><div key={n.key}>
+              <button onClick={()=>{filter('');select(n.key)}}>{n.name} · {missing.get(n.key)} →</button>
+            </div>)}
+          </details>}
           {health && <CoverageBar key={current} health={health} count={model.nodes.length} locate={select} />}
           {graph && node ? (
             <Topology

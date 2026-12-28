@@ -71,8 +71,23 @@ type Result struct {
 	Outcome        string
 	Code           int
 	MS, Days       *int
+	ResponseVia    string `json:"-"` // local hint only, never retain header values
 	redirectStatus int
 	TLSExpires     int64 `json:"-"` // local TLS evidence only, never accepted from a reporter
+}
+
+func responseVia(h http.Header) string {
+	via := ""
+	for key, provider := range map[string]string{"X-Vercel-Id": "vercel", "X-Railway-Request-Id": "railway", "Cf-Ray": "cloudflare"} {
+		if h.Get(key) == "" {
+			continue
+		}
+		if via != "" {
+			return ""
+		}
+		via = provider
+	}
+	return via
 }
 
 func (r Result) Valid(q Target) bool {
@@ -230,6 +245,9 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 		p.Days = &days
 		p.TLSExpires = expiry.Unix()
 	}
+	if q.Kind == "http" && q.Scheme == "https" && resp.TLS != nil {
+		p.ResponseVia = responseVia(resp.Header)
+	}
 	if q.Kind == "http" && a.redirect() {
 		p.Code, p.Outcome = resp.StatusCode, "location"
 		locations := resp.Header.Values("Location")
@@ -269,7 +287,7 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 		return p
 	}
 	if q.Kind == "http" && resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != 304 {
-		return Result{Outcome: "blocked", redirectStatus: resp.StatusCode}
+		return Result{Outcome: "blocked", redirectStatus: resp.StatusCode, ResponseVia: p.ResponseVia}
 	}
 	p.Code = resp.StatusCode
 	p.Outcome = "http"

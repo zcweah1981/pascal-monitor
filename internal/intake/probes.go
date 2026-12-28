@@ -55,7 +55,7 @@ type probe struct {
 
 func webPoint(q webprobe.Target, r webprobe.Result, at int64) point {
 	state, text := r.Describe(q)
-	return point{At: at, State: state, Text: text, Code: r.Code, MS: r.MS, Days: r.Days, TLSExpires: r.TLSExpires}
+	return point{ResponseVia: r.ResponseVia, At: at, State: state, Text: text, Code: r.Code, MS: r.MS, Days: r.Days, TLSExpires: r.TLSExpires}
 }
 
 // Keep the correlated lookup on (space, resource, at). SQLite otherwise
