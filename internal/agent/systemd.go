@@ -59,11 +59,18 @@ func singleRunUnits(units []string) ([]string, map[string]discovery.TaskRun) {
 		return nil, nil
 	}
 	// Without --all the wildcard silently omits completed inactive services.
-	rows, e := readSystemctl(context.Background(), "show", "--all", "--no-pager", "--property=Id,Type,ActiveState,Result,ExecMainExitTimestamp", "*.service")
+	rows, e := readSystemctl(context.Background(), "show", "--all", "--no-pager", "--property=Id,Type,ActiveState,Result,ExecMainStartTimestamp,TimeoutStartUSec,ExecMainExitTimestamp", "*.service")
 	if e != nil {
 		return nil, nil
 	}
-	return parseSingleRun(rows, units)
+	found, runs := parseSingleRun(rows, units)
+	if len(found) > 0 {
+		timers, err := readSystemctl(context.Background(), "show", "--all", "--no-pager", "--property=Unit,ActiveState,LastTriggerUSec,NextElapseUSecRealtime", "*.timer")
+		if err == nil {
+			addTimers(runs, timers)
+		}
+	}
+	return found, runs
 }
 func parseSingleRun(rows string, units []string) ([]string, map[string]discovery.TaskRun) {
 	var found []string
@@ -86,6 +93,11 @@ func parseSingleRun(rows string, units []string) ([]string, map[string]discovery
 		switch fields["ActiveState"] {
 		case "activating", "reloading", "deactivating":
 			run.State = "running"
+			run.Started = unitTime(fields["ExecMainStartTimestamp"])
+			limit := strings.ReplaceAll(strings.ReplaceAll(fields["TimeoutStartUSec"], "min", "m"), " ", "")
+			if d, e := time.ParseDuration(limit); e == nil && d > 0 && d <= 365*24*time.Hour {
+				run.Timeout = int64(d / time.Second)
+			}
 		case "active", "inactive", "failed":
 			if err == nil && fields["Result"] != "" {
 				run.State, run.Ended = "failed", end.Unix()
@@ -102,6 +114,35 @@ func parseSingleRun(rows string, units []string) ([]string, map[string]discovery
 	slices.Sort(found)
 	return slices.Compact(found), runs
 }
+func unitTime(value string) int64 {
+	t, e := time.Parse("Mon 2006-01-02 15:04:05 UTC", value)
+	if e != nil || t.Unix() <= 0 {
+		return 0
+	}
+	return t.Unix()
+}
+
+// Only join an active timer by systemd's explicit service reference.
+func addTimers(runs map[string]discovery.TaskRun, rows string) {
+	for _, block := range strings.Split(rows, "\n\n") {
+		fields := map[string]string{}
+		for _, line := range strings.Split(block, "\n") {
+			k, v, _ := strings.Cut(line, "=")
+			fields[k] = v
+		}
+		name := fields["Unit"]
+		r, ok := runs[name]
+		if !ok || fields["ActiveState"] != "active" {
+			continue
+		}
+		r.Trigger = max(r.Trigger, unitTime(fields["LastTriggerUSec"]))
+		if next := unitTime(fields["NextElapseUSecRealtime"]); next > 0 && (r.Next == 0 || next < r.Next) {
+			r.Next = next
+		}
+		runs[name] = r
+	}
+}
+
 func nativeInventory() (string, []string, map[string]string) {
 	rows, err := systemList(context.Background(), false)
 	if err != nil {

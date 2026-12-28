@@ -207,7 +207,8 @@ export function deskRows(catalog, scans, sources, desk = {}) {
 
 export function runLabel(run) {
   const time = run?.ended ? ' · ' + new Date(run.ended * 1000).toLocaleString('zh-CN', { hour12: false }) : ''
-  return ({ success: '上次成功', failed: '上次失败', running: '执行中' }[run?.state] || '暂无执行结果') + time
+  return ({ success: '上次成功', failed: '上次失败', running: '执行中' }[run?.state] || '暂无执行结果') + time +
+    (run?.next ? ' · 计划触发 ' + new Date(run.next * 1000).toLocaleString('zh-CN', { hour12: false }) : '')
 }
 
 // Ignore snapshot revision, collection time and replaceable container IDs.

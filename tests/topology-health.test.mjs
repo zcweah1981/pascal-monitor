@@ -1,7 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectHealth, nodeImpact } from '../src/console/topologyHealth.js'
+import { projectHealth, nodeImpact, inventoryHint } from '../src/console/topologyHealth.js'
 import { deskRows, signature, runLabel } from '../src/console/desk.js'
+
+test('仅登记节点只匹配同项目同类型的唯一公网检查，包括其他主机发现的入口', () => {
+  const n = { ...resource('a','site','shop'), checks: [] }
+  const publicSite = { ...n, key:'b', host:'', checks:[{kind:'http'}] }
+  const hint = (...resources) => inventoryHint(n, {resources})
+  assert.equal(hint(publicSite).peer, publicSite)
+  assert.equal(hint({...publicSite,host:'other'}).peer.host,'other')
+  for (const alt of [{kind:'domain'}, {projects:['other']}, {checks:[{kind:'tls'}]}, {checks:[]}])
+    assert.equal(hint({...publicSite,...alt}).peer, undefined)
+  assert.equal(hint(publicSite, {...publicSite,key:'c'}).peer, undefined)
+  n.projects = []
+  assert.equal(hint().title,'需核对归属')
+  n.evidence = 'proxy-routes'
+  assert.equal(hint().title,'共享依赖')
+  assert.match(runLabel({state:'success',next:100}), /计划触发/)
+})
 
 const resource = (key, kind, project) => ({ key, name: key, kind, projects: [project], checks: [{}], host: 'h' })
 test('拓扑按资源键去重，分开登记、缺读数、告警和恢复', () => {

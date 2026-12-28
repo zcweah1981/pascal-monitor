@@ -25,7 +25,7 @@ func (db *Store) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /ready", ready)
 	consoleRoutes(db, mux, ready)
-	for _, action := range []string{"pair", "heartbeat", "snapshots", "disconnect", "health", "tasks", "probe-pair", "probe-pull", "probe-report", "receipt", "relay"} {
+	for _, action := range []string{"pair", "heartbeat", "snapshots", "disconnect", "health", "health-history", "tasks", "probe-pair", "probe-pull", "probe-report", "receipt", "relay"} {
 		mux.HandleFunc("POST /api/pascal/v1/"+action, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
@@ -73,7 +73,7 @@ func (db *Store) handle(action, token string, body io.Reader) (any, error) {
 		return db.receipt(token, body)
 	case "probe-pair", "probe-pull", "probe-report":
 		return db.probeExchange(action, token, body)
-	case "health", "tasks":
+	case "health", "health-history", "tasks":
 		return db.deviceExchange(action, token, body)
 	case "pair":
 		var request struct {

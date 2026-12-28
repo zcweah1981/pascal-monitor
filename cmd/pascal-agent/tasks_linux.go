@@ -98,10 +98,9 @@ func (m *processMeter) read() *operations.ProcessCost {
 	return &operations.ProcessCost{RSS: pages * int64(os.Getpagesize()), CPU: 100 * delta.Seconds() / span, Span: span}
 }
 
-func reportHealth(ctx context.Context, c *uplink.Client, path string) {
+func reportHealth(ctx context.Context, c *uplink.Client, path string, watch []string) {
 	start := time.Now()
 	h := operations.Health{Arch: runtime.GOARCH, Version: version("/proc/self/exe")}
-	var watch []string
 	var meter processMeter
 	support := false
 	interval := 30

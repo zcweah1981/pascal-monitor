@@ -66,7 +66,18 @@ func managed(ctx context.Context, args []string, out io.Writer) error {
 		}
 		ctx, stop := context.WithCancel(ctx)
 		defer stop()
-		go reportHealth(ctx, client, args[2])
+		var watch []string
+		if state := os.Getenv("STATE_DIRECTORY"); state != "" {
+			dir := state + "/queue"
+			if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {
+				return fmt.Errorf("agent state directory unavailable")
+			}
+			watch, err = client.Resume(dir)
+			if err != nil {
+				return fmt.Errorf("cannot open agent sample queue")
+			}
+		}
+		go reportHealth(ctx, client, args[2], watch)
 		var available bool
 		return client.RunReady(ctx, func() discovery.Snapshot { s, ok := readFeed(client.Host(), args[2]); available = ok; return s }, out, func() {
 			if !available {

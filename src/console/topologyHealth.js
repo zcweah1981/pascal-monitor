@@ -1,6 +1,27 @@
 import { coverageLabel } from './briefing.js'
 import { incidentScope, rankCauses } from './impact.js'
 
+export function inventoryHint(n, catalog) {
+  if (n.checks.length) return null
+  if (['site', 'domain', 'certificate'].includes(n.kind)) {
+    const check = { site: 'http', domain: 'dns', certificate: 'tls' }[n.kind]
+    const peers = catalog.resources.filter(r => r.key !== n.key &&
+      r.kind === n.kind && r.name === n.name && r.checks.some(c => c.kind === check) &&
+      r.projects.some(t => n.projects.includes(t)))
+    if (peers.length === 1) return {
+      title: '同项目已有公网检查', peer: peers[0],
+      text: '同名入口已从公网检测。请核对协议和路径，公网可达不能证明每台源站都正常。',
+    }
+  }
+  if (n.evidence === 'proxy-routes' || n.projects.length > 1) return {
+    title: '共享依赖', text: '先核对承载的项目。相同资源只需检查一次，关联项目可共同查看影响。',
+  }
+  if (!n.projects.length && n.kind !== 'host') return {
+    title: '需核对归属', text: '独立工具可保持仅登记。如属业务依赖，先选择项目再预览检查。',
+  }
+  return { title: '可核对监控', text: '当前仅保存依赖关系，没有健康检查。请先预览检测范围。' }
+}
+
 export function projectHealth(nodes, events) {
   const active = new Map()
   const keys = new Set(nodes.map((n) => n.key))

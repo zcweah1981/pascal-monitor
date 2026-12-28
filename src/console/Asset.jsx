@@ -14,6 +14,13 @@ function readings(n, device) {
   const v = n.latest || {}
   switch (n.kind) {
     case 'systemd':
+      if (v.Task || n.evidence === 'systemd-task') return [
+        ['最近结果', v.Text || '等待首次采样'],
+        ['最近触发', v.Task?.trigger ? when(v.Task.trigger) : '未取得定时器记录'],
+        ['最近完成', v.TaskEnded ? when(v.TaskEnded) : '尚无完成时间'],
+        ['计划触发', v.Task?.next ? when(v.Task.next) : '未取得固定计划'],
+        ['判断范围', '按每次执行的结果判断。同一次失败只计一次，未取得计划时不按间隔推测漏跑。'],
+      ]
       return [
         ['服务单元', n.name],
         ['激活状态', v.Text || '待验证'],

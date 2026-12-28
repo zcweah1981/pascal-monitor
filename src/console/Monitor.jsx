@@ -219,7 +219,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0 }
           {rows.some(p => p.Job?.Received) && <small>包含离线补传读数，按采样时间显示。历史补传不会触发或解除当前告警。</small>}
           {high && <small>实测峰值 {fixed(high.Value / (fields[selected][2] || 1))} {fields[selected][1]} · {when(high.At)}{high.Instance && ' · 实例 ' + high.Instance.slice(0,12)}</small>}
           {rows.some(p => p.Signals?.Partial) && <small>部分旧汇总未记录峰值，无法还原完整范围。</small>}
-          {fault && <small className="warn">{cursor ? '距告警最近的异常' : '最近异常'} · {when(fault.At)} · {fault.Text}{fault.Instance && ' · 实例 ' + fault.Instance.slice(0,12)}</small>}
+          {fault && <small className="warn">{cursor ? '距告警最近的异常' : '最近异常'} · {when(fault.At)} · {fault.Text}{fault.Replayed && ' · 断网补传'}{fault.Instance && ' · 实例 ' + fault.Instance.slice(0,12)}</small>}
           {expanded && (
             <div className="split policyGrid">
               {available

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zcweah1981/pascal-monitor/internal/agent"
+	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 	"github.com/zcweah1981/pascal-monitor/internal/operations"
 )
 
@@ -31,13 +32,17 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
-	TaskEnded                        int64        `json:",omitempty"`
-	DockerState                      string       `json:",omitempty"`
-	Job                              *jobEvidence `json:",omitempty"`
-	RXRate, TXRate                   *float64     `json:",omitempty"`
-	RestartDelta                     *uint64      `json:",omitempty"`
-	Signals                          *signals     `json:",omitempty"`
-	Seconds                          int64        `json:",omitempty"`
+	Task                             *discovery.TaskRun `json:",omitempty"`
+	TaskFailures                     int                `json:",omitempty"`
+	TaskLast                         int64              `json:",omitempty"`
+	Replayed                         bool               `json:",omitempty"`
+	TaskEnded                        int64              `json:",omitempty"`
+	DockerState                      string             `json:",omitempty"`
+	Job                              *jobEvidence       `json:",omitempty"`
+	RXRate, TXRate                   *float64           `json:",omitempty"`
+	RestartDelta                     *uint64            `json:",omitempty"`
+	Signals                          *signals           `json:",omitempty"`
+	Seconds                          int64              `json:",omitempty"`
 	At                               int64
 	State, Text                      string
 	CPU, Memory, Disk                *float64
@@ -79,15 +84,19 @@ func lastPoint(tx *sql.Tx, space, key string, since int64) (point, error) {
 	return p, err
 }
 
-func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.Health) ([]string, error) {
+func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.Health, history bool) ([]string, error) {
 	if h.At == 0 {
 		h.At = now
 	}
-	if h.At > now+20 || h.At < now-90 || len(h.Containers) > 1024 {
+	if h.At > now+20 || (!history && h.At < now-90) || len(h.Containers) > 1024 {
 		return nil, badBody
 	}
 	if v := h.Metrics.CPUPercent; v != nil && (*v < 0 || *v > 100) {
 		return nil, badBody
+	}
+	since := now
+	if history {
+		since = h.At
 	}
 	rules := map[string]string{}
 	tasks := map[string]bool{}
@@ -110,7 +119,7 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 			watch = append(watch, key)
 		}
 		return nil
-	}, space, host, now)
+	}, space, host, since)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +162,7 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 			}
 			switch v.State {
 			case "task":
+				p.Task = v.Run
 				p.TaskEnded = v.Run.Ended
 				switch v.Run.State {
 				case "success":
@@ -199,11 +209,64 @@ func (db *Store) ingest(tx *sql.Tx, space, host string, now int64, h operations.
 				p.Text = "容器停止"
 			}
 		}
-		if err = db.record(tx, space, key, p, now); err != nil {
+		if history {
+			err = storeHistoricalPoint(tx, space, key, p, now)
+		} else {
+			err = db.record(tx, space, key, p, now)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
 	return watch, nil
+}
+
+// Compare executions, not scrapes. A late older success must not close a
+// newer failure. No inferred frequency for a boot or manual job.
+func (p *point) taskHealth(prev point, seconds int64) {
+	p.TaskLast, p.TaskFailures = max(prev.TaskLast, prev.TaskEnded), prev.TaskFailures
+	if prev.TaskLast == 0 && prev.TaskEnded > 0 && prev.State == "bad" {
+		p.TaskFailures = 1 // v6 samples did not include a failure count.
+	}
+	r := p.Task
+	if r == nil {
+		return
+	}
+	grace := max(120, 2*seconds)
+	if r.State == "running" {
+		if r.Timeout > 0 && r.Started > 0 && p.At > r.Started+r.Timeout {
+			p.State, p.Text = "bad", "单次任务 · 已超过服务执行时限"
+		}
+		return
+	}
+	if r.Trigger > 0 && r.Trigger > r.Ended+5 && p.At > r.Trigger+grace {
+		p.State, p.Text = "bad", "单次任务 · 已触发但未见本次完成"
+		p.TaskLast = max(p.TaskLast, r.Trigger-1)
+		return
+	}
+	if r.Next > 0 && p.At > r.Next+grace && r.Next > max(r.Trigger, r.Ended) {
+		p.State, p.Text = "bad", "单次任务 · 已到计划时间，未见触发"
+		p.TaskLast = max(p.TaskLast, r.Next-1)
+		return
+	}
+	if r.Ended == 0 {
+		return
+	}
+	if r.Ended < p.TaskLast || (r.Ended == p.TaskLast && (r.State == "success") != (p.TaskFailures == 0)) {
+		p.State, p.Text = "unknown", "单次任务 · 结果过旧或冲突，等待新执行"
+		return
+	}
+	if r.Ended > p.TaskLast {
+		p.TaskLast = r.Ended
+		if r.State == "failed" {
+			p.TaskFailures++
+		} else {
+			p.TaskFailures = 0
+		}
+	}
+	if p.TaskFailures > 1 {
+		p.Text = fmt.Sprintf("单次任务 · 连续观察到 %d 次失败", p.TaskFailures)
+	}
 }
 
 func applyThresholds(p *point, pol policy) {
@@ -299,6 +362,9 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if p.At <= prev.At || p.At-prev.At < seconds-min(3, seconds/4) {
 		return nil
 	}
+	if kind == "systemd" {
+		p.taskHealth(prev, seconds)
+	}
 	p.deltas(prev, seconds)
 	pol, e := effective(tx, space, key)
 	if e != nil {
@@ -353,7 +419,7 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 		return nil
 	}
 	// A completed run is a discrete result. A second scrape is not a second execution.
-	if kind == "systemd" && p.TaskEnded > 0 {
+	if kind == "systemd" && p.Task != nil && (p.TaskEnded > 0 || p.State == "bad") {
 		return db.incident(tx, space, key, "check", p.State == "bad", p.Text, now)
 	}
 	need := pol.Failures

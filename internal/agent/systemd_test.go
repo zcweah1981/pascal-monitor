@@ -68,3 +68,12 @@ func TestTaskResults(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorizedTimers(t *testing.T) {
+	_, runs := parseSingleRun("Type=oneshot\nId=sync.service\nActiveState=activating\nExecMainStartTimestamp=Mon 2026-12-28 00:00:00 UTC\nTimeoutStartUSec=1min 30s", []string{"sync.service"})
+	addTimers(runs, "Unit=sync.service\nActiveState=active\nLastTriggerUSec=Mon 2026-12-28 00:00:00 UTC\nNextElapseUSecRealtime=Mon 2026-12-28 01:00:00 UTC\n\nUnit=private.service\nActiveState=active")
+	r := runs["sync.service"]
+	if len(runs) != 1 || r.Trigger != r.Started || r.Next-r.Trigger != 3600 || r.Timeout != 90 {
+		t.Fatal(runs)
+	}
+}

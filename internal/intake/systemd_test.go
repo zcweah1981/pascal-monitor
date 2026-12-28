@@ -89,3 +89,30 @@ func TestTaskHealthJourney(t *testing.T) {
 		t.Fatal("outcome changed inventory")
 	}
 }
+
+func TestTaskSchedule(t *testing.T) {
+	prev := point{}
+	for _, v := range []struct {
+		run   discovery.TaskRun
+		want  string
+		count int
+	}{
+		{discovery.TaskRun{State: "failed", Ended: 100}, "bad", 1},
+		{discovery.TaskRun{State: "failed", Ended: 100}, "bad", 1},
+		{discovery.TaskRun{State: "failed", Ended: 200}, "bad", 2},
+		{discovery.TaskRun{State: "success", Ended: 110}, "unknown", 2},
+		{discovery.TaskRun{State: "unknown"}, "unknown", 2},
+		{discovery.TaskRun{State: "running", Started: 850, Timeout: 90}, "bad", 2},
+		{discovery.TaskRun{State: "success", Ended: 700, Trigger: 810}, "bad", 2},
+		{discovery.TaskRun{State: "success", Ended: 840}, "ok", 0},
+		{discovery.TaskRun{State: "success", Ended: 840, Next: 860}, "bad", 0},
+		{discovery.TaskRun{State: "success", Ended: 970, Trigger: 965, Next: 2000}, "ok", 0},
+	} {
+		p := point{At: 1000, Task: &v.run, TaskEnded: v.run.Ended, State: map[string]string{"failed": "bad", "unknown": "unknown", "success": "ok", "running": "unknown"}[v.run.State]}
+		p.taskHealth(prev, 30)
+		if p.State != v.want || p.TaskFailures != v.count {
+			t.Fatal(v, p)
+		}
+		prev = p
+	}
+}

@@ -13,11 +13,18 @@ import (
 
 // TaskRun records only the latest systemd outcome. Never accept free-form output.
 type TaskRun struct {
-	State string `json:"state"`
-	Ended int64  `json:"ended,omitempty"`
+	Trigger int64  `json:"trigger,omitempty"`
+	Next    int64  `json:"next,omitempty"`
+	Started int64  `json:"started,omitempty"`
+	Timeout int64  `json:"timeout,omitempty"`
+	State   string `json:"state"`
+	Ended   int64  `json:"ended,omitempty"`
 }
 
 func (r TaskRun) Valid(now int64) bool {
+	if r.Trigger < 0 || r.Trigger > now+20 || r.Next < 0 || r.Next > 253402300799 || r.Started < 0 || r.Started > now+20 || r.Timeout < 0 || r.Timeout > 365*86400 || (r.Started != 0 || r.Timeout != 0) && r.State != "running" {
+		return false
+	}
 	switch r.State {
 	case "success", "failed":
 		return r.Ended > 0 && r.Ended <= now+20
@@ -131,15 +138,15 @@ func (s Snapshot) valid() bool {
 		}
 		single[name] = true
 	}
-	if s.Version == 6 && len(s.Runs) != len(single) {
+	if s.Version >= 6 && len(s.Runs) != len(single) {
 		return false
 	}
 	for name, r := range s.Runs {
-		if !single[name] || !r.Valid(s.CollectedAt.Unix()) {
+		if s.Version < 7 && (r.Trigger != 0 || r.Next != 0 || r.Started != 0 || r.Timeout != 0) || !single[name] || !r.Valid(s.CollectedAt.Unix()) {
 			return false
 		}
 	}
-	if s.Version < 1 || s.Version > 6 || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
+	if s.Version < 1 || s.Version > 7 || !identifier.MatchString(s.Host) || s.CollectedAt.IsZero() ||
 		!moduleValid(s.Docker, len(s.Services)) || !moduleValid(s.Proxy, len(s.Routes)) {
 		return false
 	}

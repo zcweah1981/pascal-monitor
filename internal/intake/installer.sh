@@ -52,8 +52,17 @@ disable_tasks() {
  rm -f -- "$private/approval"
  systemctl daemon-reload
 }
+check_state_path() {
+ for dir in "/var/lib/$name-samples" "/var/lib/private/$name-samples"; do
+   [ ! -e "$dir" ] && [ ! -L "$dir" ] || fail "采样目录已存在，未接管"
+ done
+}
 remove_install() {
  systemctl disable --now "$unit" "$socket"
+ if grep -Fxq "StateDirectory=$name-samples" "$private/$unit"; then
+   [ "$(systemctl show "$unit" --property StateDirectory --value)" = "$name-samples" ] || fail "采样目录存在额外配置，未清理"
+   systemctl clean --what=state "$unit" || fail "请核对本机采样缓存"
+ fi
  systemctl reset-failed "$unit" "$socket" 2>/dev/null || true
  rm -- "$units/$unit" "$units/$socket" "$units/$reader"
  systemctl daemon-reload
@@ -158,30 +167,46 @@ EOF
    exit 0 ;;
  upgrade)
    current=$(sha256sum "$bin" | cut -d' ' -f1)
-   if [ "$current" = "$sha" ]; then echo "已是当前版本"; exit 0; fi
+   if [ "$current" = "$sha" ] && grep -Fxq "StateDirectory=$name-samples" "$private/$unit"; then echo "已是当前版本"; exit 0; fi
    stage=$(mktemp -d "$base/.upgrade.XXXXXXXX")
    swapped=0
    finish_upgrade() {
+     if [ -f "$stage/unit.old" ] && [ "$swapped" = 1 ]; then
+       cp "$stage/unit.old" "$private/$unit"
+       cp "$stage/unit.old" "$units/$unit"
+       systemctl daemon-reload
+     fi
      if [ "$swapped" = 1 ] && [ -f "$stage/previous" ]; then
-       mv -T "$stage/previous" "$bin"
+       [ "$stage/previous" -ef "$bin" ] || mv -T "$stage/previous" "$bin"
        systemctl reset-failed "$unit" 2>/dev/null || true
        systemctl restart "$unit" || fail "已恢复原文件，服务尚未就绪"
        echo "已回退到上一个版本" >&2
      fi
-     rm -f -- "$stage/agent" "$stage/previous"
+     rm -f -- "$stage/agent" "$stage/previous" "$stage/unit.old" "$stage/unit.new"
      rmdir "$stage"
    }
    trap finish_upgrade EXIT
    download "$stage/agent"
    preflight "$stage/agent" "$(cat "$private/scope")"
+   if ! grep -Fxq "StateDirectory=$name-samples" "$private/$unit"; then
+     check_state_path
+     cp "$private/$unit" "$stage/unit.old"
+     sed "/^DynamicUser=yes$/a StateDirectory=$name-samples\\nStateDirectoryMode=0700" "$stage/unit.old" > "$stage/unit.new"
+     grep -Fxq "StateDirectory=$name-samples" "$stage/unit.new"
+   fi
    ln "$bin" "$stage/previous"
    swapped=1
+   if [ -f "$stage/unit.new" ]; then
+     cp "$stage/unit.new" "$private/$unit"
+     cp "$stage/unit.new" "$units/$unit"
+     systemctl daemon-reload
+   fi
    mv -T "$stage/agent" "$bin"
    if ! systemctl restart "$unit" || ! systemctl is-active --quiet "$unit"; then
      fail "启动失败，正在恢复"
    fi
    swapped=0
-   echo "升级完成，已重新上报快照"
+   echo "升级完成，请在控制台核对最新快照"
    ;;
  esac
  exit 0
@@ -190,6 +215,7 @@ fi
 for f in "$unit" "$socket" "$reader"; do
  [ ! -e "$units/$f" ] && [ ! -L "$units/$f" ] && [ "$(systemctl show "${f/@./@probe.}" -p LoadState --value)" = not-found ] || fail "存在同名服务，已停止安装"
 done
+check_state_path
 if getent passwd "$name" >/dev/null || getent group "$name" >/dev/null; then fail "动态身份名称冲突"; fi
 mkdir -m 755 "$base"
 created=()
@@ -242,6 +268,8 @@ After=$socket network.target
 [Service]
 Type=notify
 DynamicUser=yes
+StateDirectory=$name-samples
+StateDirectoryMode=0700
 User=$name
 LoadCredential=device.json:$private/device.json
 BindReadOnlyPaths=$private/reader:/run/pascal-reader

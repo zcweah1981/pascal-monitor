@@ -216,6 +216,10 @@
 .scanGroups select { max-width: 100%; min-width: 0; }
 .scanDetail .impactList {display:grid; gap:6px;}
 .scanDetail .impactList button {white-space: normal;}
+.scanNode[data-related='true']:not([aria-pressed='true']) {
+  border-color: var(--accent);
+  border-style: dashed;
+}
 .scanNode:has(.signal-bad) {border-color:var(--bad);}
 .scanNode:has(.signal-warn) {border-color:var(--warn);}
 .scanNode b {

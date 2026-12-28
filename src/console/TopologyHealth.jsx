@@ -1,7 +1,18 @@
 import React, { useState } from 'react'
 import { coverageLabel } from './briefing.js'
 import { describe, kinds } from './discovery.js'
-import { nodeImpact } from './topologyHealth.js'
+import { inventoryHint, nodeImpact } from './topologyHealth.js'
+
+export function CoverageAdvice({ node, catalog, go, review }) {
+  const hint = inventoryHint(node, catalog)
+  if (!hint) return null
+  return <div className="impactList">
+    <b>{hint.title}</b>
+    <small>{hint.text}</small>
+    {hint.peer && <button className="border" onClick={() => go('resources', hint.peer.key)}>查看公网检查 · {describe(hint.peer)}</button>}
+    {review && node.host && !node.excluded && <button className="border" onClick={() => review(node)}>核对监控范围</button>}
+  </div>
+}
 
 export function CoverageBar({ health, count, locate }) {
   const [filter, set] = useState('')
@@ -56,7 +67,7 @@ export function CoverageBar({ health, count, locate }) {
   )
 }
 
-export function NodeImpact({ node, catalog, event, go, locate, detail }) {
+export function NodeImpact({ node, catalog, event, go, locate, detail, review }) {
   const { paths, projects, causes } = nodeImpact(node, catalog, event)
   return (
     <>
@@ -64,7 +75,7 @@ export function NodeImpact({ node, catalog, event, go, locate, detail }) {
         {coverageLabel(node)}
         {node.latest?.At ? ' · 最近检查 ' + new Date(node.latest.At * 1000).toLocaleString('zh-CN') : ''}
       </small>
-      {!node.checks.length && <small>此节点只登记了依赖关系，不会触发健康告警。</small>}
+      <CoverageAdvice node={node} catalog={catalog} go={go} review={review} />
       {event && (
         <button className="border" onClick={() => go('events', event.ID)}>
           查看事件 · {event.Message}

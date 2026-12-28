@@ -1,5 +1,5 @@
-import { CoverageBar, NodeImpact } from './TopologyHealth.jsx'
-import { projectHealth } from './topologyHealth.js'
+import { CoverageBar, NodeImpact, CoverageAdvice } from './TopologyHealth.jsx'
+import { projectHealth, inventoryHint } from './topologyHealth.js'
 import { coverageLabel } from './briefing.js'
 import { Environments, Deployments } from './Environments.jsx'
 import { bindingProofs, classifyBusinesses, scopeLabel } from './business.js'
@@ -80,7 +80,8 @@ function Assign({ row, names, save, close, Modal }) {
   )
 }
 
-function Initialize({ scan, catalog: initial, request, data, query, exit, go, Modal }) {
+function Initialize({ scan, catalog: initial, request, data, query: search, exit, go, Modal }) {
+  const query = scan.focusKey ? '' : search
   const [catalog] = useState(initial)
   const { host } = scan.graph
   const [review] = useState(() => reviewScan(scan, catalog))
@@ -94,7 +95,8 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       return { ...r, projects: [...new Set([...r.prior.projects, title])] }
     }))
   }
-  const [rows, update] = useState(review.rows)
+  const [rows, update] = useState(() => !scan.focusKey ? review.rows : review.rows.map(r =>
+    r.key === scan.focusKey ? { ...r, mode: 'monitor' } : { ...r, mode: 'defer' }))
   const [editing, edit] = useState(null)
   const [plan, preview] = useState(null)
   const [error, warn] = useState('')
@@ -134,7 +136,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
         preview((await request(op, { ...args, choices, generation: catalog.generation })).Plan)
       } else {
         await request(op, { ...args, previewId: plan.id })
-        if (op === 'confirm') go('projects')
+        if (op === 'confirm') go(scan.focusKey ? 'resources' : 'projects')
         else preview(null)
       }
     } catch (e) {
@@ -199,6 +201,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
       {rows.some((r) => r.lifecycle) && (
         <p>已归档和已移除的资源默认保留原状态。设备在线且有更新的快照时才能重新选择。已移除项仅所有者可操作。</p>
       )}
+      {scan.focusKey && <p>点击资源名称核对项目归属。确认后只更新该资源，其他资源保留原配置。</p>}
       {review.absent.length > 0 && <p className="warn">本轮未采集到的 {review.absent.length} 项已登记资源保持原配置与历史。</p>}
       {changed && !error && <p className="warn">设备或快照已变化，请重新核对最新发现。</p>}
       {waiting && <p className="warn">正在复扫，结果返回后才能提交。</p>}
@@ -223,16 +226,16 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
           </>}
           <Table
             key={'review' + query}
-            items={plan.rows.filter((r) => (!scan.business || included(r)) && matches(details(r), query))}
+            items={plan.rows.filter((r) => (!scan.focusKey || r.key === scan.focusKey) && (!scan.business || included(r)) && matches(details(r), query))}
             columns={['资源名称', '类型', '处理方式', '项目归属', '计划频率']}
             values={details}
           />
         </>
       ) : (
         <>
-          <small>
+          {!scan.focusKey && <small>
             主机可独立监控。独立基础设施只登记新资源，不创建项目或检查。点击名称修改归属。选择「仅登记」暂停检查，选择「纳入监控」恢复检查，预览确认后生效。跳过会记住未入库项，稍后确认不会写入选择。两者都保留已入库配置。筛选只影响显示。
-          </small>
+          </small>}
           {scan.business && (
             <div className="row scanGroups">
               <small>{scan.hint}</small>
@@ -246,7 +249,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
                   ? { ...r, projects: [], mode: 'infrastructure' } : { ...r, mode: 'defer' }))}>仅登记为基础设施</button>
             </div>
           )}
-          {!!catalog.projects.length && (
+          {!scan.focusKey && !!catalog.projects.length && (
             <div className="row scanGroups">
               <label>将已选新资源归入
                 <select value="" disabled={busy || !active.some(r => !r.prior && !r.lifecycle)}
@@ -264,7 +267,7 @@ function Initialize({ scan, catalog: initial, request, data, query, exit, go, Mo
           {!!missing.length && <p className="warn">{missing.length} 项需要指定有效项目，请点击资源名称修改。</p>}
           <Table
             key={'choose' + query}
-            items={rows.filter((r) => (!scan.business || r.node.kind === 'host' || r.node.projects.includes(scan.business)) && matches(values(r), query))}
+            items={rows.filter((r) => (!scan.focusKey || r.key === scan.focusKey) && (!scan.business || r.node.kind === 'host' || r.node.projects.includes(scan.business)) && matches(values(r), query))}
             columns={['资源名称', '类型', review.initial ? '采集时状态' : '复扫变化与状态', '项目归属', '处理方式']}
             values={values}
             select={edit}
@@ -418,6 +421,23 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const [error, warn] = useState('')
   const [busy, lock] = useState(false)
   const [merge, setMerge] = useState(null)
+  const [reviewError, setReviewError] = useState('')
+  const focusReview = data.Role === 'viewer' ? null : async (n) => {
+    if (busy) return
+    const d = data.Devices.find(d => d.Host === n.host)
+    setReviewError('')
+    if (!d || d.State !== 'online' || d.AwaitingScan) return setReviewError('设备暂无可用快照，请在安装与集成中重新发现。')
+    lock(true)
+    try {
+      const {Scan} = await request('discovery', {space:data.Space, host:d.Host, revision:d.Revision})
+      const row = reviewScan(Scan,catalog).rows.find(r => r.key === n.key)
+      if (!row?.prior || row.prior.checks.length || row.node.excluded || row.lifecycle || row.change === '证据不完整' ||
+        row.node.evidence === 'systemd-oneshot' || row.node.evidence !== n.evidence || Date.now()/1000-Scan.received>900)
+        return setReviewError('快照过期、证据不足或资源已变化。请在安装与集成中重新发现并核对。')
+      startReview({...Scan,focusKey:n.key})
+    } catch { setReviewError('未能取得最新发现，请刷新重试。') }
+    finally { lock(false) }
+  }
   const project = projects.find((p) => p.id === id)
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
   const list = project ? members(project) : groups[stage]
@@ -499,7 +519,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     kinds[n.kind],
     n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '独立基础设施'),
     origin(n),
-    describe(n),
+    n.checks.length ? describe(n) : '仅登记 · ' + inventoryHint(n, catalog).title,
     schedule(n.checks),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
   ]
@@ -507,7 +527,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     (!kind || n.kind === kind) &&
     inGroup(n, owner) &&
     (!status || summary([n]) === status) &&
-    (!coverage || coverageLabel(n) === coverage) &&
+    (!coverage || coverageLabel(n) === coverage || inventoryHint(n,catalog)?.title === coverage) &&
     matches(values(n), query),
   )
   const totals = {}
@@ -515,12 +535,15 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     for (const n of model.nodes) {
       const label = coverageLabel(n)
       totals[label] = (totals[label] || 0) + 1
+      const hint = inventoryHint(n, catalog)
+      if (hint) totals[hint.title] = (totals[hint.title] || 0) + 1
     }
   }
   const selected = visible.find((n) => n.key === key)
   const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '仅登记']
   return (
     <section className="scanPage">
+      {reviewError && <p role="alert">{reviewError}</p>}
       {page === 'resources' && (
         <>
           <div className="scanTabs" role="group" aria-label="资源生命周期">
@@ -657,7 +680,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               set={select}
               detail={health ? undefined : () => openView('明细表', node)}
             >
-              {health && <NodeImpact node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
+              {health && <NodeImpact review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
                 detail={() => { select(node.key); openView('明细表') }}
                 locate={k => {
                   if (list.some(n => n.key === k)) { filter(''); select(k) }
@@ -680,6 +703,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               {selected && (
                 <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
+                  {!selected.lifecycle && <CoverageAdvice node={selected} catalog={catalog} go={go} review={focusReview} />}
                   {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
                     changed={(next) => {
                       resetFilters()
@@ -797,7 +821,7 @@ export function CatalogPage(props) {
       go={(p) => { start(null); set(null); props.go(p); props.reloadDevices() }}
       catalog={catalog}
       exit={() => {
-        if (page !== 'projects') props.go('discovery', scan.graph.host)
+        if (page !== 'projects' && !scan.focusKey) props.go('discovery', scan.graph.host)
         props.reloadDevices()
         set(null)
         start(null)

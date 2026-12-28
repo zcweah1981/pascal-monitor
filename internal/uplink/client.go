@@ -34,9 +34,10 @@ type Identity struct {
 }
 
 type Client struct {
-	id     Identity
-	http   *http.Client
-	health []queuedSample
+	id      Identity
+	http    *http.Client
+	health  []queuedSample
+	journal *journal
 }
 
 var invalid = errors.New("invalid agent configuration")
@@ -150,6 +151,9 @@ func (c *Client) Health(ctx context.Context, data any) ([]string, int, bool, err
 	raw, err := json.Marshal(data)
 	if err != nil || len(raw) >= 2<<20 {
 		return nil, 0, false, rejected
+	}
+	if c.journal != nil {
+		return c.persistentHealth(ctx, raw)
 	}
 	// Only the resident sampling loop uses this queue. Retain the original At
 	// and instance IDs across a brief cutover, never replay a maintenance request.
@@ -280,6 +284,7 @@ func (c *Client) RunReady(ctx context.Context, scan func() discovery.Snapshot, l
 	var next time.Time
 	delay := time.Second
 	offline := false
+	resumed := c.journal != nil && private(c.journal.path("watch"), false)
 	for ctx.Err() == nil {
 		var ack struct{ OK, Rescan bool }
 		err := c.post(ctx, "heartbeat", struct{}{}, &ack)
@@ -320,6 +325,12 @@ func (c *Client) RunReady(ctx context.Context, scan func() discovery.Snapshot, l
 			delay = time.Second
 		case retry:
 			if !offline {
+				// A previously paired machine may restart while disconnected.
+				if resumed && ready != nil {
+					if s := scan(); s.Host == c.id.Host && s.Validate() == nil {
+						ready()
+					}
+				}
 				io.WriteString(log, "connection unavailable, retrying\n")
 			}
 			offline = true

@@ -152,7 +152,7 @@ func (o *overview) taskAction(tx *sql.Tx, op string, in input, now int64) error 
 
 func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 	limit := int64(64 << 10)
-	if op == "health" {
+	if op != "tasks" {
 		limit = 2 << 20
 	}
 	raw, err := io.ReadAll(io.LimitReader(body, limit))
@@ -163,14 +163,17 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 	dec.DisallowUnknownFields()
 	var health operations.Health
 	var pull operations.Pull
+	var history []operations.Health
 	var request any = &pull
-	if op == "health" {
+	if op == "health-history" {
+		request = &history
+	} else if op == "health" {
 		request = &health
 	}
 	if dec.Decode(request) != nil || dec.Decode(new(any)) != io.EOF {
 		return nil, badBody
 	}
-	tx, err := db.beginWrite(op == "health")
+	tx, err := db.beginWrite(op != "tasks")
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +183,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 	var space, host string
 	var beat int64
 	lookup := "SELECT workspace,host,coalesce(heartbeat,0) FROM devices WHERE credential=?"
-	if db.postgres && op == "health" {
+	if db.postgres && op != "tasks" {
 		lookup += " FOR UPDATE"
 	}
 	if err = tx.QueryRow(lookup, key).Scan(&space, &host, &beat); err != nil {
@@ -190,7 +193,7 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if !operations.Hash(health.Version) || (health.Arch != "amd64" && health.Arch != "arm64") || health.Seconds < 0 {
 			return nil, badBody
 		}
-		watch, e := db.ingest(tx, space, host, now, health)
+		watch, e := db.ingest(tx, space, host, now, health, false)
 		if e != nil {
 			return nil, e
 		}
@@ -213,7 +216,35 @@ func (db *Store) deviceExchange(op, token string, body io.Reader) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		return map[string]any{"ok": true, "Watch": watch, "Interval": pol.Interval, "ProcessCost": true}, tx.Commit()
+		return map[string]any{"ok": true, "Watch": watch, "Interval": pol.Interval, "ProcessCost": true, "History": true}, tx.Commit()
+	}
+	if op == "health-history" {
+		if len(history) == 0 || len(history) > 12 {
+			return nil, badBody
+		}
+		pol, e := getPolicy(tx, space)
+		if e != nil {
+			return nil, e
+		}
+		var paired int64
+		if e = tx.QueryRow("SELECT paired FROM devices WHERE credential=?", key).Scan(&paired); e != nil {
+			return nil, e
+		}
+		cutoff := max(paired, now-min(2, int64(pol.RawDays))*86400)
+		var last int64
+		for _, sample := range history {
+			if sample.At <= last || sample.At > now+20 || !operations.Hash(sample.Version) || (sample.Arch != "amd64" && sample.Arch != "arm64") {
+				return nil, badBody
+			}
+			last = sample.At
+			if sample.At < cutoff {
+				continue
+			}
+			if _, e = db.ingest(tx, space, host, now, sample, true); e != nil {
+				return nil, e
+			}
+		}
+		return map[string]bool{"ok": true}, tx.Commit()
 	}
 	if err = expireJobs(tx, space, host, now); err != nil {
 		return nil, err

@@ -96,6 +96,13 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
 
 export function Topology({ scan, model, query, node, set, detail, children }) {
   const panel = useRef()
+  const canvas = useRef()
+  const previous = useRef(node.key)
+  useEffect(() => {
+    if (node.key !== previous.current && node.checks && getComputedStyle(panel.current).position !== 'static')
+      canvas.current.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest', inline:'nearest'})
+    previous.current = node.key
+  }, [node.key])
   function inspect(key) {
     set(key)
     if (getComputedStyle(panel.current).position === 'static') panel.current.scrollIntoView({ block: 'nearest' })
@@ -118,6 +125,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         key={n.key}
         title={n.name}
         className="scanNode"
+        data-related={node.checks && connections.some(c => c.key === n.key)}
         aria-pressed={node.key === n.key}
         onClick={() => inspect(n.key)}
       >
@@ -152,7 +160,7 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
   }
   return (
     <div className="scanGrid">
-      <div className="scanCanvas">
+      <div className="scanCanvas" ref={canvas}>
         {links.map(path)}
         {lanes.map(({ name, host, paths, other }) => (
           <section className="hostLane" key={name || 'scan'}>
@@ -185,6 +193,9 @@ export function Topology({ scan, model, query, node, set, detail, children }) {
         <strong className={node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
           {describe(node, scan)}
         </strong>
+        {node.checks && !!connections.length && <small>虚线框标出直接相连的 {connections.length} 个节点</small>}
+        {!!node.latest?.Task?.trigger && <small>最近触发 · {new Date(node.latest.Task.trigger*1000).toLocaleString('zh-CN')}</small>}
+        {!!node.latest?.Task?.next && <small>计划触发 · {new Date(node.latest.Task.next*1000).toLocaleString('zh-CN')}</small>}
         {!!node.latest?.TaskEnded && <small>最近完成 · {new Date(node.latest.TaskEnded*1000).toLocaleString('zh-CN')}</small>}
         {children}
         <p>{scan.trial && (node.provider || node.evidence === 'public-url') ? '本次预览包含的' + (node.provider || '公网') + '资源' : evidence(node)}</p>
