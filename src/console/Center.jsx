@@ -1,3 +1,4 @@
+import { ProjectEffects } from './TopologyHealth.jsx'
 import { origin, incidentScope, rankCauses } from './discovery.js'
 import React, { useState, useEffect } from 'react'
 
@@ -419,12 +420,12 @@ export function Impact({ event, catalog, go }) {
     <section className="event impactPanel">
       <div className="between">
         <h2>故障影响分析</h2>
-        <button className="border" onClick={() => go('projects', event.Key)}>
+        {!!target?.projects.length && <button className="border" onClick={() => go('projects', event.Key)}>
           定位拓扑
-        </button>
+        </button>}
       </div>
       <p>
-        可能影响 {projects.size} 个项目 · {[...projects].join('、') || '未归属'}
+        {event.Rule === 'offline' ? '采集中断涉及' : '可能影响'} {projects.size} 个项目或环境
         {active.length > 1 ? ' · 已合并 ' + active.length + ' 条关联告警' : ''}
       </p>
       <small>
@@ -436,6 +437,7 @@ export function Impact({ event, catalog, go }) {
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
             : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
+      <ProjectEffects node={target} {...{event,catalog,go}} />
       {target?.job && <div>
         <b>{event.Message}</b>
         <p>{event.Message === '超过采样期限'

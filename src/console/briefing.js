@@ -58,6 +58,7 @@ export function briefing(catalog, now) {
   const covered = new Set(monitored.flatMap(n => n.projects))
   return {
     pending, monitored: monitored.length, covered: covered.size,
+    waiting: monitored.filter(n => coverageLabel(n) === '按需等待').length,
     unknown: monitored.filter(n => !n.latest?.At || n.latest.State === 'unknown').length,
     opened: b?.Opened ?? opened, recovered: b?.Recovered ?? recovered,
     ongoing: b?.Ongoing ?? ongoing, expiry: b?.Expiry ?? expiry,

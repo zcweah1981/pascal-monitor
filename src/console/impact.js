@@ -56,14 +56,24 @@ export function incidentScope(event, catalog, nodes) {
   const incoming = impactPaths(edges.filter(e => !['route-domain', 'tls-domain', 'tls-site'].includes(e.evidence)), event.Key, true)
   const target = nodes.get(event.Key)
   const { context, affected } = websiteSignals(edges, event.Key)
+  // Host pressure affects workloads, not every DNS record discovered there.
+  // A missing heartbeat only removes confidence in local readings.
+  const internal = ['host', 'container', 'systemd', 'database']
+  const hostScope = target?.host && (event.Rule === 'offline' || target.kind === 'host')
+  if (hostScope && event.Rule !== 'offline') {
+    for (const edge of edges) {
+      const site = nodes.get(edge.from)
+      const upstream = nodes.get(edge.to)
+      if (site?.kind === 'site' && upstream?.host === target.host && internal.includes(upstream.kind) &&
+          edge.evidence.startsWith('route:')) {
+        incoming.set(edge.from, [event.Key,edge.to,edge.from])
+      }
+    }
+  }
   const impacted =
-    target && (event.Rule === 'offline' || target.kind === 'host')
-      ? resources.filter(
-          (n) =>
-            n.host === target?.host &&
-            n.key !== event.Key &&
-            (event.Rule !== 'offline' || ['host', 'container', 'systemd', 'database'].includes(n.kind)),
-        )
+    hostScope
+      ? resources.filter(n => n.key !== event.Key &&
+          (n.host === target.host && internal.includes(n.kind) || incoming.has(n.key) && event.Rule !== 'offline'))
       : [...new Set([...affected, ...incoming.keys()])].map((k) => nodes.get(k)).filter(n => n !== undefined)
   // A route through a shared proxy implicates the matched sites, not every tenant of the proxy.
   const sharedHops = new Set(edges.filter(e => e.evidence.startsWith('route:') &&

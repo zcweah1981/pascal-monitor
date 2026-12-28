@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectHealth, nodeImpact, inventoryHint } from '../src/console/topologyHealth.js'
+import { projectHealth, nodeImpact, inventoryHint, coverageMap, projectEffects } from '../src/console/topologyHealth.js'
 import { deskRows, signature, runLabel } from '../src/console/desk.js'
 
 test('仅登记节点只匹配同项目同类型的唯一公网检查，包括其他主机发现的入口', () => {
@@ -9,7 +9,7 @@ test('仅登记节点只匹配同项目同类型的唯一公网检查，包括�
   const hint = (...resources) => inventoryHint(n, {resources})
   assert.equal(hint(publicSite).peer, publicSite)
   assert.equal(hint({...publicSite,host:'other'}).peer.host,'other')
-  for (const alt of [{kind:'domain'}, {projects:['other']}, {checks:[{kind:'tls'}]}, {checks:[]}])
+  for (const alt of [{kind:'domain'}, {protocol:'http'}, {projects:['other']}, {checks:[{kind:'tls'}]}, {checks:[]}])
     assert.equal(hint({...publicSite,...alt}).peer, undefined)
   assert.equal(hint(publicSite, {...publicSite,key:'c'}).peer, undefined)
   n.projects = []
@@ -85,4 +85,52 @@ test('任务状态与资源变化分别计算，升级不重复提醒已核对�
   assert.match(n.reason, /上次失败/)
   assert.equal(signature(n), signature(row('systemd-local')))
   assert.equal(runLabel({ state: 'unknown' }), '暂无执行结果')
+})
+
+test('覆盖以完整路由分组，分开工具、未检查入口、按需等待和失效的可复用检查', () => {
+  const n = (name, kind) => ({ ...resource(name, kind, ''), checks: [], projects: [] })
+  const proxy = {...n('router','container'), evidence:'proxy-routes'}
+  const web = n('web','site'), app = n('app','container'), domain = n('name','domain')
+  const other = n('other','container')
+  const task = {...resource('task','job','test'), latest:{At:2,State:'unknown',Text:'按需任务'}}
+  const entry = {...resource('a','site','test'), checks:[{kind:'http'}]}
+  const alias = {...entry, key:'alias',checks:[]}
+  const catalog = {resources:[proxy,web,app,domain,other,entry,alias,task],edges:[
+    {from:'name',to:'web',evidence:'route-domain'},
+    {from:'web',to:'router',evidence:'route:a'},
+    {from:'router',to:'app',evidence:'route:a'},
+    {from:'router',to:'other',evidence:'route:b'},
+  ]}
+  const map = coverageMap(catalog)
+  for (const k of ['web','app','name']) {
+    assert.equal(map.get(k).group,'监控盲区')
+    assert.deepEqual(map.get(k).route.map(n=>n.key),['name','web','app'])
+  }
+  assert.equal(map.get('other').group,'待定范围')
+  assert.equal(map.get('router').group,'监控盲区')
+  assert.equal(map.get('task').group,'按需等待')
+  assert.equal(map.get('alias').group,'监控盲区')
+  entry.latest={State:'bad',At:1}
+  assert.equal(coverageMap(catalog).get('alias').group,'可复用检查')
+  assert.equal(coverageMap(catalog).get('a').group,'有检测结果')
+})
+
+test('项目影响仅统计匹配路径的公网证据，离线与入口异常分开', () => {
+  const host = resource('host','host','P'), site = resource('site','site','P')
+  const unrelated = resource('other','site','Q'), app = resource('app','container','P')
+  const db = resource('db','database','P')
+  db.projects.push('测试')
+  site.latest = {At:3,State:'ok'}
+  unrelated.latest={At:2,State:'bad'}
+  const catalog={resources:[host,site,unrelated,app,db],edges:[
+    {from:'site',to:'app',evidence:'route:direct'},
+    {from:'app',to:'db',evidence:'manual:source:production'}
+  ]}
+  const effects = projectEffects(db,catalog)
+  assert.equal(effects[1].key,db.key)
+  assert.deepEqual(effects.map(x=>[x.title,x.status]),[['P','关联入口正常'],['测试','暂无关联入口']])
+  assert.equal(projectEffects(host,catalog,{Key:'host',Rule:'offline'}).find(x=>x.title==='P').status,'关联入口正常')
+  assert(!nodeImpact(host,catalog).projects.includes('Q'))
+  site.latest.State='bad'
+  assert.equal(projectEffects(db,catalog)[0].status,'关联入口异常')
 })

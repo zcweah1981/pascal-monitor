@@ -278,14 +278,17 @@ export function summary(nodes) {
   if (active.some((n) => n.latest?.State === 'bad')) return '异常'
   if (active.some((n) => n.vantages?.some((v) => v.State === 'online' && v.Latest?.State === 'bad'))) return '外部异常'
   if (active.some((n) => n.latest?.State === 'warn')) return '有风险'
-  if (active.some((n) => n.latest?.State === 'unknown')) return '状态未知'
+  if (active.some((n) => n.latest?.State === 'unknown' && coverageLabel(n) !== '按需等待')) return '状态未知'
+  if (active.every(n => coverageLabel(n) === '按需等待')) return '按需等待'
   return active.every((n) => n.latest) ? '正常' : '待验证'
 }
 const tone = (text) =>
   text === '正常' ? 'good' : text === '异常' || text === '外部异常' ? 'red' : text === '有风险' ? 'warn' : 'unknown'
 
 import { useTable } from '../prototype/Table.jsx'
-import { briefing } from './briefing.js'
+import { incidentScope } from './impact.js'
+import { coverageMap } from './topologyHealth.js'
+import { briefing, coverageLabel } from './briefing.js'
 
 export function Filter({ label, value, options, change }) {
   return (
@@ -305,11 +308,17 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
     [error, warn] = useState(''),
     [busy, wait] = useState(false)
   const time = Date.now() / 1000
+  const scopes = new Map()
+  const affected = e => {
+    const key = JSON.stringify([e.Key,e.Rule])
+    if (!scopes.has(key)) scopes.set(key,incidentScope(e,catalog,index).projects)
+    return scopes.get(key)
+  }
   const values = (e) => [
     e.Message,
     phase[e.Phase],
     index.get(e.Key)?.name || e.Key,
-    index.get(e.Key)?.projects.join('、') || '—',
+    [...affected(e)].join('、') || '—',
     when(e.Opened),
     e.Ended ? when(e.Ended) : Math.max(0, Math.floor((time - e.Opened) / 60)) + ' 分钟',
   ]
@@ -317,10 +326,10 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const [project, setProject] = useState('')
   const projectLabels = Object.fromEntries(projects.map(p => [p.id, scopeLabel(p)]))
   const projectNames = Object.fromEntries(projects.map((p) => [p.id, p.title]))
-  const list = events.filter((e) =>
+  const list = page !== 'events' ? [] : events.filter((e) =>
     (!status || e.Phase === status) &&
-    (!project || index.get(e.Key)?.projects.includes(projectNames[project])) &&
-    search(values(e), query),
+    (!project || affected(e).has(projectNames[project])) &&
+    (!query || search(values(e), query)),
   )
   const event = chosen ? list.find((e) => e.ID === chosen) : list[0]
   const item = index.get(event?.Key)
@@ -353,7 +362,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
                 {item?.name} · {event.Message}
               </h2>
               <p>
-                {item?.projects.join('、')} · {item?.host} {event.Actor && ' · 已由 ' + event.Actor + ' 确认'}
+                {[...affected(event)].join('、') || '未关联项目'} · {item?.host} {event.Actor && ' · 已由 ' + event.Actor + ' 确认'}
               </p>
               {event.Muted > time && !event.Ended && <small>同组通知静默至 {when(event.Muted)}</small>}
               {error && <span role="alert">{error}</span>}
@@ -393,7 +402,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             <Filter label="所属项目" value={project} change={setProject}
               options={project && !projectNames[project] ? { ...projectLabels, [project]: '项目已不可用' } : projectLabels} />
           </>}
-          columns={['事件', '状态', '资源', '项目', '首次发生', '结束或持续时间']}
+          columns={['事件', '状态', '资源', '可能涉及项目', '首次发生', '结束或持续时间']}
           values={values}
           select={(e) => go('events', e.ID)}
         />
@@ -407,6 +416,9 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const lead = pending[0]?.event
   const target = index.get(lead?.Key)
   const count = monitored - unknown
+  const blind = [...coverageMap(catalog).values()].filter(v=>v.group==='监控盲区').length
+  const coverageText = [count+' 项有近期读数', daily.waiting && daily.waiting+' 项按需等待',
+    unknown > daily.waiting && (unknown-daily.waiting)+' 项缺少有效读数'].filter(Boolean).join('，')
   const external = probeOverview(catalog.probes)
   return (
     <div className="dailyMonitor">
@@ -427,9 +439,8 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             {lead
               ? '可能影响 ' + pending[0].projects.size + ' 个项目 · ' + when(lead.Opened)
               : !projects.length
-                ? resources.length ? count + ' 项资源有近期读数，' + unknown + ' 项待验证或状态未知。' : '输入公网网址，或安装 Agent 发现服务。'
-                : count +
-                  ' 项监控资源有近期读数，' + unknown + ' 项待验证或状态未知。'}
+                ? resources.length ? coverageText : '输入公网网址，或安装 Agent 发现服务。'
+                : coverageText}
           </p>
         </div>
         <button
@@ -457,6 +468,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       </details>}
       {projects.length > 0 && <div className="between row">
         <button onClick={() => go('projects')}>已设监控 · {covered}/{projects.length} {projects.some(p => p.stage) ? '个环境' : '个项目'} · {monitored}/{resources.length} 项资源 <ArrowRight /></button>
+        {blind > 0 && <button className="warn" onClick={() => go('resources','@coverage/gaps')}>查看监控盲区 · {blind} 项 <ArrowRight /></button>}
         {coverage && <button onClick={() => go('notifications')}>
           {coverage.Enabled ? '已启用 ' + coverage.Enabled + ' 个通知渠道' : '未启用可用渠道 · 配置通知'}
           {coverage.Unavailable > 0 && ' · 配置异常 ' + coverage.Unavailable + ' 个'}
@@ -481,7 +493,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
                 <span>
                   <b>{scopeLabel(p)}</b>
                   <small>
-                    {nodes.length} 个资源 · {nodes.filter((n) => n.checks.length).length} 项监控 · {nodes.filter((n) => n.checks.length && n.latest?.At).length} 项有读数
+                    {nodes.length} 个资源 · {nodes.filter((n) => n.checks.length).length} 项监控 · {nodes.filter((n) => coverageLabel(n) === "有检测结果").length} 项有读数
                   </small>
                 </span>
                 <ProjectTrend nodes={nodes} request={request} space={data.Space} />

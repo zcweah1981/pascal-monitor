@@ -214,8 +214,8 @@
   font-size: 13px;
 }
 .scanGroups select { max-width: 100%; min-width: 0; }
-.scanDetail .impactList {display:grid; gap:6px;}
-.scanDetail .impactList button {white-space: normal;}
+.scanPage .impactList {display:grid; gap:6px; min-width:0; overflow-wrap:anywhere;}
+.scanPage .impactList button {white-space:normal; max-width:100%; overflow-wrap:anywhere;}
 .scanNode[data-related='true']:not([aria-pressed='true']) {
   border-color: var(--accent);
   border-style: dashed;

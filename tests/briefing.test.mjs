@@ -75,6 +75,8 @@ test('跨越明细上限的组先合并再排名，同主机离线与性能告�
   const resources = [
     {key:'h', kind:'host', host:'vps', projects:['主机']},
     {key:'s', kind:'site', host:'vps', projects:['网站']},
+    {key:'app', kind:'container', host:'vps', projects:[]},
+    {key:'unlinked', kind:'site', host:'vps', projects:['同机但无依赖']},
     {key:'j', kind:'job', projects:['任务']},
   ]
   const events = Array.from({length:1001}, (_, i) => ({
@@ -82,7 +84,7 @@ test('跨越明细上限的组先合并再排名，同主机离线与性能告�
   }))
   events.push({ID:'old', Key:'j', Rule:'check', Phase:'open', Opened:1, Cluster:'shared'},
     {ID:'lost', Key:'h', Rule:'offline', Phase:'open', Opened:2})
-  const {pending} = briefing({resources,events}, 3000)
+  const {pending} = briefing({resources,events,edges:[{from:'s',to:'app',evidence:'route:confirmed'}]}, 3000)
   assert.equal(pending.length,1002)
   assert.equal(pending[0].event.ID,'old')
   assert.equal(pending[0].count,2)

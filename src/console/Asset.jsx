@@ -351,11 +351,13 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
         {catalog.projects
           .filter((p) => n.projects.includes(p.title))
           .map((p) => (
-            <button key={p.id} className="border" onClick={() => go('projects', p.id)}>
+            <button key={p.id} className="border" onClick={() => go('projects', '@impact/'+p.id+'/'+n.key)}>
               {p.title}
             </button>
           ))}
-        {!n.lifecycle && <button onClick={locate}>定位拓扑</button>}
+        {!n.lifecycle && (n.projects.length
+          ? <button onClick={locate}>定位拓扑</button>
+          : <span>{n.kind === 'host' ? '独立主机' : '尚未关联项目'}</span>)}
         {n.lifecycle && !n.projects.length && <span>已解除归属</span>}
       </div>
       {children}

@@ -7,6 +7,7 @@ export function inventoryHint(n, catalog) {
     const check = { site: 'http', domain: 'dns', certificate: 'tls' }[n.kind]
     const peers = catalog.resources.filter(r => r.key !== n.key &&
       r.kind === n.kind && r.name === n.name && r.checks.some(c => c.kind === check) &&
+      (n.kind !== 'site' || (r.protocol || 'https') === (n.protocol || 'https')) &&
       r.projects.some(t => n.projects.includes(t)))
     if (peers.length === 1) return {
       title: '同项目已有公网检查', peer: peers[0],
@@ -22,6 +23,78 @@ export function inventoryHint(n, catalog) {
   return { title: '可核对监控', text: '当前仅保存依赖关系，没有健康检查。请先预览检测范围。' }
 }
 
+// Keep ownership separate from technical proximity. Only join the two
+// halves of a proxy route when they share the very same proof.
+export function coverageMap(catalog) {
+  const nodes = new Map(catalog.resources.map(n => [n.key,n]))
+  const links = new Map()
+  const domains = new Map()
+  for (const e of catalog.edges || []) {
+    if (e.evidence === 'route-domain') domains.set(e.to, nodes.get(e.from))
+    if (!e.evidence.startsWith('route:')) continue
+    if (!links.has(e.from)) links.set(e.from, [])
+    links.get(e.from).push(e)
+  }
+  const routes = new Map()
+  for (const site of nodes.values()) {
+    if (site.kind !== 'site') continue
+    for (const edge of links.get(site.key) || []) {
+      const via = nodes.get(edge.to)
+      if (!via || via.host !== site.host) continue
+      const next = (links.get(via.key) || []).filter(e => e.evidence === edge.evidence)
+      const app = next.length === 1 ? nodes.get(next[0].to) : via
+      if (!app || app.host !== site.host || next.length > 1 || app.evidence === 'proxy-routes') continue
+      const domain = domains.get(site.key)
+      const route = [domain?.host === site.host && domain, site, app].filter(Boolean)
+      for (const n of route) {
+        // Do not pick an arbitrary entry when multiple paths converge.
+        routes.set(n.key, routes.has(n.key) ? null : route)
+      }
+    }
+  }
+  const map = new Map()
+  for (const n of nodes.values()) {
+    const label = coverageLabel(n)
+    const hint = inventoryHint(n,catalog)
+    const route = routes.get(n.key)
+    let group = '监控盲区'
+    if (label === '有检测结果' || label === '按需等待') group = label
+    else if (hint?.peer) {
+      if (coverageLabel(hint.peer) === '有检测结果') group = '可复用检查'
+      else hint.text = '已有同类检查，但当前没有有效结果。先排查原检查，避免重复开启。'
+    } else if (hint && !n.projects.length && n.evidence !== 'proxy-routes') {
+      if (route || n.kind === 'site' || n.kind === 'domain' || n.kind === 'certificate') {
+        hint.title = '入口未监控'
+        hint.text = '已登记入口，尚未检查此环节。先核对公开范围和项目归属，管理页面不要直接作为探测目标。'
+      } else if (n.kind !== 'host') {
+        group = '待定范围'
+        hint.text = '没有已确认的项目依赖。工具可保持仅登记，同机或同组不能证明被项目使用。'
+      }
+    }
+    map.set(n.key,{label,group,hint,route})
+  }
+  return map
+}
+
+export function projectEffects(node, catalog, event) {
+  const index = new Map(catalog.resources.map(n => [n.key,n]))
+  const { impacted, projects } = incidentScope(event || {Key:node.key,Rule:'check'},catalog,index)
+  const sites = [node,...impacted].filter(n => n.kind === 'site')
+  if (event?.Rule === 'offline' && node.host)
+    sites.push(...catalog.resources.filter(n => n.kind === 'site' && n.host === node.host))
+  return [...projects].map(title => {
+    const entries = sites.filter(n => n.projects.includes(title))
+    const status = !entries.length ? '暂无关联入口'
+      : entries.some(n => n.latest?.State === 'bad' && n.checks.length) ? '关联入口异常'
+      : entries.some(n => n.vantages?.some(v=>v.State === 'online' && v.Latest?.State === 'bad')) ? '外部探测异常'
+      : entries.some(n => n.latest?.State === 'warn' && n.checks.length) ? '关联入口有风险'
+      : entries.every(n => n.checks.length && n.latest?.At && n.latest.State === 'ok') ? '关联入口正常'
+      : '入口读数不足'
+    const focus = [node,...impacted].find(n => n.projects.includes(title))
+    return { title, status, key: focus?.key }
+  })
+}
+
 export function projectHealth(nodes, events) {
   const active = new Map()
   const keys = new Set(nodes.map((n) => n.key))
@@ -29,14 +102,16 @@ export function projectHealth(nodes, events) {
     if (!e.Ended && keys.has(e.Key) && (!active.has(e.Key) || e.Rule === 'offline')) active.set(e.Key, e)
   }
   const issues = [],
+    waiting = [],
     gaps = [],
     inventory = []
   for (const n of nodes) {
     if (!n.checks.length) inventory.push(n)
+    else if (coverageLabel(n) === '按需等待') waiting.push(n)
     else if (coverageLabel(n) !== '有检测结果') gaps.push(n)
     if (active.has(n.key) || ['bad', 'warn'].includes(n.latest?.State)) issues.push(n)
   }
-  return { active, issues, gaps, inventory, checked: nodes.length - inventory.length - gaps.length }
+  return { active, issues, gaps, inventory, waiting, checked: nodes.length - waiting.length - inventory.length - gaps.length }
 }
 
 export function nodeImpact(node, catalog, event) {

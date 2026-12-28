@@ -1,6 +1,5 @@
-import { CoverageBar, NodeImpact, CoverageAdvice } from './TopologyHealth.jsx'
-import { projectHealth, inventoryHint } from './topologyHealth.js'
-import { coverageLabel } from './briefing.js'
+import { CoverageBar, NodeImpact, CoverageAdvice, CoverageSummary, ProjectEffects } from './TopologyHealth.jsx'
+import { projectHealth, coverageMap } from './topologyHealth.js'
 import { Environments, Deployments } from './Environments.jsx'
 import { bindingProofs, classifyBusinesses, scopeLabel } from './business.js'
 import { JobStatus } from '../Jobs'
@@ -380,7 +379,11 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
 
 function Library({ rescan, startReview, catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
   const { resources, projects, edges, generation, inactive = [] } = catalog
-  const focus = resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
+  const link = page === 'projects' && /^@impact\/([^/]+)\/(.+)$/.exec(initial)
+  const linkedProject = link && projects.find(p => p.id === link[1])
+  const focus = link
+    ? resources.find(r => r.key === link[2] && linkedProject && r.projects.includes(linkedProject.title))
+    : resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
   const [stage, showStage] = useState(focus?.lifecycle?.Status || 'active')
   const dormant = new Set(data.Devices?.filter((d) => d.Dormant).map((d) => d.Host))
   const groups = {
@@ -391,14 +394,15 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   }
   const archived = stage === 'archived' || stage === 'removed'
   const start =
-    page === 'projects' ? projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
+    page === 'projects' ? linkedProject || projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
   const id = start?.id || ''
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
   const [key, select] = useState(focus?.key || '')
   const [view, switchView] = useState(page === 'projects' ? '拓扑图' : '明细表')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
-  const [coverage, setCoverage] = useState('')
+  const [coverage, setCoverage] = useState(initial === '@coverage/gaps' ? '监控盲区' : '')
+  const coverageByKey = React.useMemo(() => coverageMap(catalog), [catalog])
   const [owner, setOwner] = useState('')
   function resetFilters() {
     setKind('')
@@ -517,30 +521,32 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   ] : [
     n.name,
     kinds[n.kind],
-    n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '独立基础设施'),
+    n.projects.join('、') || (n.kind === 'host' ? '独立主机' : '尚未关联项目'),
     origin(n),
-    n.checks.length ? describe(n) : '仅登记 · ' + inventoryHint(n, catalog).title,
+    n.checks.length ? describe(n) : '仅登记 · ' + coverageByKey.get(n.key).hint.title,
     schedule(n.checks),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
   ]
+  const coverageLabels = (n) => {
+    if (archived) return []
+    const { label, group, hint } = coverageByKey.get(n.key)
+    return new Set([label,group,hint?.title].filter(Boolean))
+  }
   const visible = view !== '明细表' ? [] : model.nodes.filter((n) =>
     (!kind || n.kind === kind) &&
     inGroup(n, owner) &&
     (!status || summary([n]) === status) &&
-    (!coverage || coverageLabel(n) === coverage || inventoryHint(n,catalog)?.title === coverage) &&
+    (!coverage || coverageLabels(n).has(coverage)) &&
     matches(values(n), query),
   )
   const totals = {}
   if (!archived && view === '明细表') {
     for (const n of model.nodes) {
-      const label = coverageLabel(n)
-      totals[label] = (totals[label] || 0) + 1
-      const hint = inventoryHint(n, catalog)
-      if (hint) totals[hint.title] = (totals[hint.title] || 0) + 1
+      for (const label of coverageLabels(n)) totals[label] = (totals[label] || 0) + 1
     }
   }
   const selected = visible.find((n) => n.key === key)
-  const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '仅登记']
+  const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '按需等待', '仅登记']
   return (
     <section className="scanPage">
       {reviewError && <p role="alert">{reviewError}</p>}
@@ -680,7 +686,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               set={select}
               detail={health ? undefined : () => openView('明细表', node)}
             >
-              {health && <NodeImpact review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
+              {health && <NodeImpact info={coverageByKey.get(node.key)} review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
                 detail={() => { select(node.key); openView('明细表') }}
                 locate={k => {
                   if (list.some(n => n.key === k)) { filter(''); select(k) }
@@ -703,7 +709,9 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               {selected && (
                 <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
                   locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
-                  {!selected.lifecycle && <CoverageAdvice node={selected} catalog={catalog} go={go} review={focusReview} />}
+                  {!selected.lifecycle && <CoverageAdvice node={selected} info={coverageByKey.get(selected.key)} go={go} review={focusReview} />}
+                  {!selected.lifecycle && (['warn','bad'].includes(selected.latest?.State) || catalog.events?.some(e => e.Key === selected.key && !e.Ended)) &&
+                    <ProjectEffects node={selected} catalog={catalog} go={go} event={catalog.events?.find(e => e.Key === selected.key && !e.Ended)} />}
                   {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
                     changed={(next) => {
                       resetFilters()
@@ -747,7 +755,8 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                   )}
                 </Asset>
               )}
-              {!archived && <small>当前范围 · {model.nodes.length} 项资源 · 已设检查 {model.nodes.length - (totals['仅登记'] || 0)} 项 · 仅登记 {totals['仅登记'] || 0} 项。可按监控覆盖筛选，状态列显示原因。</small>}
+              {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
+                change={value => { resetFilters(); select(''); setCoverage(value) }} />}
               <Table
                 items={visible}
                 filterKey={JSON.stringify([stage, query, current, kind, owner, status, coverage])}
