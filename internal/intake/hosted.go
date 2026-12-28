@@ -169,6 +169,9 @@ func (db *Store) fetchHosted(ctx context.Context, space, op string, in input) *h
 		}
 	}
 	v.Issue = hostedIssue(e)
+	if e == hosting.Timeout {
+		v.Issue = "timeout"
+	}
 	return v
 }
 func (db *Store) bindHosted(tx *sql.Tx, o *overview, op string, in input, v *hostedPreview, now int64) error {

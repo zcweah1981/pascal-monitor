@@ -68,10 +68,11 @@ func (q Target) Valid() bool {
 
 // A reporter cannot supply a URL, an event text, a status verdict or a timestamp.
 type Result struct {
-	Outcome    string
-	Code       int
-	MS, Days   *int
-	TLSExpires int64 `json:"-"` // local TLS evidence only, never accepted from a reporter
+	Outcome        string
+	Code           int
+	MS, Days       *int
+	redirectStatus int
+	TLSExpires     int64 `json:"-"` // local TLS evidence only, never accepted from a reporter
 }
 
 func (r Result) Valid(q Target) bool {
@@ -97,6 +98,9 @@ func (r Result) Describe(q Target) (string, string) {
 	case "dns-ok":
 		return "ok", "DNS 正常"
 	case "blocked":
+		if r.redirectStatus != 0 {
+			return "unknown", fmt.Sprintf("HTTP %d · 未跟随跳转，请核对最终网址或设置跳转断言", r.redirectStatus)
+		}
 		return "unknown", "已阻止非公网地址或跳转"
 	case "connect":
 		return "bad", "连接失败"
@@ -265,7 +269,7 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 		return p
 	}
 	if q.Kind == "http" && resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != 304 {
-		return Result{Outcome: "blocked"}
+		return Result{Outcome: "blocked", redirectStatus: resp.StatusCode}
 	}
 	p.Code = resp.StatusCode
 	p.Outcome = "http"

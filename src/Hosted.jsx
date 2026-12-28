@@ -20,7 +20,8 @@ const issues = {
   denied: '授权失效或权限不足，请核对令牌范围',
   limited: '请求受限，请稍后再试',
   missing: '项目或环境已不可用',
-  unavailable: '平台读取失败，请核对授权和网络',
+  timeout: '连接平台超时，尚未确认权限。请重试，若仍超时请检查 Pascal 服务器的外网连接，无需先换令牌',
+  unavailable: '暂时读不到平台数据，请稍后重试。这不代表网站停服或授权被撤销',
   stale: '平台读数已过期',
 }
 const date = value => value ? new Date(value).toLocaleString() : '未知'
@@ -199,6 +200,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <label>{connect?.provider === 'dns' ? 'DNS 区域' : '平台项目 / 服务'}<select value={selected.ID} onChange={e => choose(choices.find(x => x.ID === e.target.value))}>
           {[...new Map(choices.map(c => [c.ID,c])).values()].map(c => <option key={c.ID} value={c.ID}>{c.Name}</option>)}
         </select></label>
+        {provider === 'vercel' && <small>查看线上网站请选择生产。预览部署单独检查，下一步可核对绑定域名和项目归属。</small>}
         <label>环境<select value={selected.Env} onChange={e => choose(choices.find(x => x.ID === selected.ID && x.Env === e.target.value))}>
           {choices.filter(c => c.ID === selected.ID).map(c => <option key={c.Env} value={c.Env}>{c.Label}</option>)}
         </select></label>

@@ -72,8 +72,13 @@ func TestPublicPathNoRedirect(t *testing.T) {
 	q := Target{"http", "http", strings.TrimPrefix(receiver.URL, "http://")}
 	client := receiver.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if r := webCheck(context.Background(), q, client, "/ready"); r.Outcome != "blocked" {
-		t.Fatal(r)
+	r := webCheck(context.Background(), q, client, "/ready")
+	state, text := r.Describe(q)
+	if r.Outcome != "blocked" || !r.Valid(q) || state != "unknown" || !strings.Contains(text, "HTTP 302") || strings.Contains(text, "private") {
+		t.Fatal(r, text)
+	}
+	if _, previous := (Result{Outcome: "blocked"}).Describe(q); strings.Contains(previous, "302") {
+		t.Fatal("remote result inferred local evidence")
 	}
 }
 func TestHTTPSAndHTTPFailure(t *testing.T) {

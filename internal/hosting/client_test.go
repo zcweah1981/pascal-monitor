@@ -13,6 +13,19 @@ type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestVercelTimeoutIsNotRevocation(t *testing.T) {
+	c := Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Query().Get("teamId") != "team" {
+			t.Fatal("missing scope")
+		}
+		return nil, context.DeadlineExceeded
+	})}
+	_, err := c.Open(t.Context(), Access{"vercel", "team", "fixture-only"}).List()
+	if err != Timeout {
+		t.Fatalf("unexpected issue %v", err)
+	}
+}
+
 func TestCloudflarePartialAccess(t *testing.T) {
 	c := Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodGet || r.URL.Host != "api.cloudflare.com" {

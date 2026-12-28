@@ -110,6 +110,23 @@ function Spark({ points: rows, metric, small }) {
     </svg>
   )
 }
+function SiteChanges({ rows }) {
+  const changes = []
+  for (const p of rows) {
+    const reason = p.Text?.replace(/ · \d+ ms$/, '') || '缺少检查说明'
+    const last = changes.at(-1)
+    if (last && last.reason === reason && last.state === p.State) last.count++
+    else changes.push({ at: p.At, state: p.State, reason, count: 1 })
+  }
+  return <section aria-label="网站检查变化">
+    <b>网站检查变化</b>
+    <small>按采样时间合并相邻的相同结果。HTTP 200 也要满足内容要求，告警和恢复以策略判定为准。</small>
+    {changes.map(c => <p key={c.at} className={c.state === 'bad' ? 'warn' : ''}>
+      {when(c.at)} · {c.reason}{c.count > 1 && ' × ' + c.count}
+    </p>)}
+  </section>
+}
+
 export function Trend({ resource, space, request, expanded = false, cursor = 0, recent, shared }) {
   const [localResolution, precision] = useState(''),
     [localPeriod, localRange] = useState(1),
@@ -225,6 +242,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
             ))}
           </select>
           <Spark points={rows} metric={selected} />
+          {!!cursor && resource.kind === 'site' && <SiteChanges rows={rows} />}
           {rows.some(p => p.Job?.Received) && <small>包含离线补传读数，按采样时间显示。历史补传不会触发或解除当前告警。</small>}
           {high && <small>实测峰值 {fixed(high.Value / (fields[selected][2] || 1))} {fields[selected][1]} · {when(high.At)}{high.Instance && ' · 实例 ' + high.Instance.slice(0,12)}</small>}
           {rows.some(p => p.Signals?.Partial) && <small>部分旧汇总未记录峰值，无法还原完整范围。</small>}

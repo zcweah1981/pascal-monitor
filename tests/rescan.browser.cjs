@@ -438,6 +438,7 @@ async function flow(browser) {
       await button(page,'确认告警').waitFor({state:'hidden'})
     }
     if (siteFlow) {
+      const address = process.env.PM_SITE_SEQUENCE === '1' ? 'shop.example.com/ready' : 'www.biztint.com/ready'
       stage = 'site setup'
       await nav(page, '监控策略')
       const settings = page.locator('.policyPage')
@@ -448,7 +449,7 @@ async function flow(browser) {
       await page.getByText(/策略已保存/).waitFor()
       await nav(page, '今日简报')
       await click('监控网址')
-      await page.getByLabel('公开网址').fill('https://www.biztint.com/ready')
+      await page.getByLabel('公开网址').fill('https://' + address)
       await click('识别网址')
       await page.getByLabel('新项目名称').fill('独立官网')
       await click('预览拓扑')
@@ -466,7 +467,7 @@ async function flow(browser) {
       const read = async (predicate) => {
         for (let i=0; i<55; i++) {
           const c = (await post('catalog',{operation:'daily'})).Catalog
-          const site = c.resources.find(n=>n.kind==='site' && n.name==='www.biztint.com/ready')
+          const site = c.resources.find(n=>n.kind==='site' && n.name===address)
           const incident = c.events?.find(e=>e.Key===site?.key && e.Rule==='check')
           if (predicate(site?.latest,incident)) return {site,incident}
           await page.waitForTimeout(2000)
@@ -476,7 +477,7 @@ async function flow(browser) {
       const rule = async text => {
         await nav(page,'资源')
         await page.locator('tr').filter({has:page.getByText('网站',{exact:true})})
-          .getByRole('button',{name:'www.biztint.com/ready',exact:true}).click()
+          .getByRole('button',{name:address,exact:true}).click()
         await page.getByText('网站断言',{exact:false}).first().click()
         await page.getByLabel('期望状态码').fill('200')
         await page.getByLabel('响应包含').fill(text)
@@ -493,11 +494,30 @@ async function flow(browser) {
       const failed = await read((p,e)=>p?.State==='bad' && p.Code===200 && e?.Phase==='open')
       await deliver('告警')
       await acknowledge()
+      if (process.env.PM_SITE_SEQUENCE === '1') {
+        for (const text of ['503', '超时']) {
+          stage = 'same incident ' + text
+          const step = await read((p,e)=>p?.State==='bad' && p.Text.includes(text) && e?.Phase==='ack')
+          assert.equal(step.incident.ID,failed.incident.ID)
+          assert.equal((await post('notifications')).Notify.Log.length,2)
+        }
+      }
       stage = 'content recovery'
       await rule('ready')
       const recovered = await read((p,e)=>p?.State==='ok' && e?.Phase==='resolved')
       assert.equal(recovered.incident.ID,failed.incident.ID)
       await deliver('恢复')
+      stage = 'HTTP timeline'
+      await nav(page,'事件')
+      await page.locator('summary').filter({hasText:'查看告警时段趋势'}).first().click()
+      const changes = page.getByLabel('网站检查变化')
+      await changes.getByText(/内容断言失败/).first().waitFor()
+      await changes.getByText(/断言通过/).first().waitFor()
+      if (process.env.PM_SITE_SEQUENCE === '1') {
+        const timeline = await changes.locator('p').allTextContents()
+        console.log('sample order', timeline.map(t=>t.match(/内容断言失败|503|超时|断言通过/)?.[0] || 'other'))
+        assert.match(timeline.join(' '), /内容断言失败[\s\S]+503[\s\S]+超时[\s\S]+断言通过/)
+      }
       stage = 'HTTP replay'
       await nav(page,'项目')
       await click('打开项目 独立官网')

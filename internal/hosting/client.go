@@ -40,6 +40,7 @@ var token = regexp.MustCompile("^[!-~]{8,}$")
 var Denied = errors.New("denied")
 var Limited = errors.New("limited")
 var Missing = errors.New("missing")
+var Timeout = errors.New("provider timeout")
 var Unavailable = errors.New("unavailable")
 
 func (a Access) railwayProject() bool {
@@ -103,6 +104,9 @@ func (p *api) read(path string, query any, out any) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, e := p.client.Do(req)
+	if errors.Is(e, context.DeadlineExceeded) {
+		return Timeout
+	}
 	if e != nil {
 		return Unavailable
 	}
@@ -119,6 +123,9 @@ func (p *api) read(path string, query any, out any) error {
 		return Unavailable
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
+	if errors.Is(e, context.DeadlineExceeded) {
+		return Timeout
+	}
 	if e != nil || len(b) > 4<<20 {
 		return Unavailable
 	}

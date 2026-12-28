@@ -147,7 +147,9 @@ export function Review({
             generation: review.generation,
             digest: hosted.Digest,
           })
-          if (Hosted.Issue) return warn('平台暂时无法验证，请返回核对授权。未变更监控。')
+          if (Hosted.Issue) return warn(Hosted.Issue === 'timeout'
+            ? '平台响应超时，尚未更改监控。请重试确认，无需先换令牌。'
+            : '平台暂时无法验证，请返回核对授权。未变更监控。')
         } else await request('web-confirm', { space, previewId })
         done(review.name)
       }

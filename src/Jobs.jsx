@@ -29,7 +29,9 @@ export function JobEvidence({ job }) {
     {(['hermes','openclaw','n8n'].includes(job.Source) || job.Model || job.Tool || job.Channel) && <>
       <b>{job.Channel === 'failed' ? '任务消息发送失败' : job.Channel === 'ok'
         ? '任务报告渠道成功，最终收件待核对' : '最终收件未知 · 缺少消息回执'}</b>
-      <small>以下是执行端上报的结果。请在任务的接收端核对最终消息。Pascal 的告警投递单独记录。</small>
+      <small>{job.Model === 'failed' ? '先检查模型服务是否可用。心跳正常只表示执行端在线。'
+        : job.Channel === 'failed' ? '请核对发送渠道的授权和接收地址。模型执行成功也可能发送失败。'
+        : '请按下方任务开始时间，在接收端核对最终消息。'} Pascal 的告警投递单独记录。</small>
     </>}
     <small>最近成功 {job.LastSuccess ? time(job.LastSuccess) : '暂无记录'}</small>
     <small>{job.Run ? time(job.Run) + ' 开始的任务 · ' : ''}模型 {flag(job.Model)} · 工具 {flag(job.Tool)} · 渠道 {flag(job.Channel)}</small>
