@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deskRows, savedSources, signature, stamp, recommendedDraft, previewCoverage } from '../src/console/desk.js'
+import { deskRows, savedSources, signature, stamp, recommendedDraft, previewCoverage, reviseDraft } from '../src/console/desk.js'
 
 const catalog = { projects: [], resources: [], ignored: [] }
 const fixture = (id, name, env, domains, provider = 'vercel') => ({
@@ -18,6 +18,34 @@ const scanFor = (host, title, site) => ({
   })) } },
 })
 const discover = (sources, scans = [], c = catalog) => deskRows(c, scans, savedSources({ Sources: sources }, 1000000))
+test('图上调整同入口归属只清除失效依赖，移除最后一个测试节点时取消草稿配对', () => {
+  const items = [{key:'west/site',host:'west',revision:7},{key:'west/domain',host:'west',revision:7}]
+  const draft = {
+    Picks:[...items.map(n=>({Key:n.key,Projects:['测试']})),{Key:'east/app',Projects:['生产']}],
+    Links:[{From:'west/site',To:'db',Project:'测试'},{From:'east/app',To:'db',Project:'生产'}],
+    Parents:{测试:'生产'},
+  }
+  const c = {projects:[],resources:[{key:'db',projects:['生产','测试']}]}
+  const moved = reviseDraft(draft,items,['独立站'],c)
+  assert.deepEqual(moved.Links,[draft.Links[1]])
+  assert.deepEqual(moved.Parents,{})
+  assert.equal(moved.Picks.filter(p=>p.Host==='west' && p.Revision===7 && p.Projects[0]==='独立站').length,2)
+  assert.deepEqual(reviseDraft(draft,items,[],c).Picks,[draft.Picks[2]])
+  assert.equal(draft.Links.length,2)
+})
+test('跳转别名按已确认的同主机目标成组核对，冲突或跨主机不推荐', () => {
+  const alias = scanFor('west','web','www.shop.example')
+  alias.scan.graph.candidates = alias.scan.graph.candidates.slice(0,2).map(n => ({
+    ...n, evidence:'redirect-to:shop.example', recommended:false,
+  }))
+  const site = {kind:'site',name:'shop.example',host:'west',projects:['商城'],checks:[]}
+  const run = resources => discover([], [alias], {...catalog,resources,projects:[{title:'商城',id:'a'}]})
+  const rows = run([site])
+  assert(rows.every(n => n.hint === '商城' && n.bucket === '待核对'))
+  assert.equal(recommendedDraft(rows,catalog,true).Picks.length,0)
+  assert(run([{...site,host:'east'}]).every(n => !n.hint))
+  assert(run([site,{...site,projects:['其他']}]).every(n => !n.hint))
+})
 test('双向匹配完整入口，已确认的云归属贯穿代理、主机和服务，不按组件名建新项目', () => {
   const app = { ...fixture('one', 'frontend', 'production', ['www.shop.example']), Project: 'shop' }
   const c = { ...catalog, projects: [{ id: 'shop', title: '商城' }], hosted: [app] }

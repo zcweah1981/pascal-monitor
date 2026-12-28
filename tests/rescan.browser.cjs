@@ -402,6 +402,21 @@ async function flow(browser) {
         await layout(page)
       }
     }
+    stage = 'desk · generated URL group'
+    await page.locator('.desk summary').filter({hasText:'组归属待核对'}).click()
+    const domain = await page.getByLabel('选择待核对资源').evaluate(el=>el.selectedOptions[0].textContent.split(' · ')[0].trim())
+    assert.match(domain,/\.example$/)
+    await click('指定归属')
+    const previewTitle = await select.locator('option').evaluateAll(opts=>opts.find(o=>o.innerText.includes('测试'))?.value)
+    assert(previewTitle)
+    await page.getByLabel('图上项目归属').fill(previewTitle)
+    await click('更新拓扑')
+    const branch = page.locator('.desk .scanNode').filter({hasText:domain})
+    await branch.filter({hasText:'域名'}).first().click()
+    await page.getByText(/网址、域名和证书由同一入口生成/).waitFor()
+    await click('本次不监控')
+    await branch.first().waitFor({state:'detached'})
+    assert.equal((await catalog()).projects.length,0)
     stage = 'desk · correction'
     await click('返回纠正')
     await page.locator('.desk summary').filter({hasText:/^photos/}).click()
@@ -409,6 +424,34 @@ async function flow(browser) {
     await page.getByLabel('west-gallery 项目归属').fill('photos')
     await click('批量预览拓扑')
     await select.waitFor()
+    stage = 'desk · inline ownership'
+    await select.selectOption('photos')
+    await click('纠正归属')
+    assert(await button(page,'确认批量监控').isDisabled())
+    assert(await page.getByRole('checkbox',{name:/同时调整同入口/}).isChecked())
+    await page.getByLabel('图上项目归属').fill('shop')
+    await click('更新拓扑')
+    await page.locator('.desk .scanNode').filter({hasText:'photos.example'}).first().waitFor()
+    await page.locator('.desk .scanNode').filter({hasText:'pine.example'}).first().waitFor()
+    assert.equal(await select.inputValue(),'shop')
+    await page.locator('.desk .scanNode').filter({hasText:'photos.example'}).nth(2).waitFor()
+    assert.equal((await catalog()).projects.length,0)
+    stage = 'desk · request'
+    const har = {log:{entries:[{_resourceType:'fetch',startedDateTime:new Date().toISOString(),
+      request:{url:'https://pine.example/auth?private=fixture',method:'GET',
+        headers:[{name:'Referer',value:'https://photos.example/'}]},response:{status:302}}]}}
+    const sent = []
+    page.on('request',r=>{ if (r.postData()?.includes('private=fixture')) sent.push(true) })
+    await page.locator('.desk summary').filter({hasText:'核对实际请求'}).click()
+    await page.getByLabel('选择本地请求记录').setInputFiles({name:'local.har',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(har))})
+    await page.getByText(/1 次 · 最近 .*HTTP 302/).waitFor()
+    await page.setViewportSize({width:390,height:844})
+    await layout(page)
+    await page.setViewportSize({width:1440,height:900})
+    await click('核对并关联')
+    await page.locator('.desk .scanRoute').filter({hasText:'预览关系'}).waitFor()
+    assert.equal((await catalog()).resources.length,0)
+    await layout(page)
     stage = 'desk · commit'
     await click('确认批量监控')
     await page.getByText(/已确认监控。首次读数/).waitFor()
@@ -422,7 +465,11 @@ async function flow(browser) {
     await page.getByText(/仅解析记录 · 1/).first().waitFor()
     await page.getByText(/只看待核对 · 1/).waitFor()
     assert.equal(await button(page,'预览推荐方案').count(),0)
-    assert.equal(c.edges.filter(e => e.evidence.startsWith('manual:')).length,0)
+    const links = c.edges.filter(e => e.evidence.startsWith('manual:'))
+    assert.equal(links.length,1)
+    assert.equal(c.resources.find(n => n.key===links[0].from).name,'photos.example')
+    assert.equal(c.resources.find(n => n.key===links[0].to).provider,'vercel')
+    assert.deepEqual(sent,[])
     assert.deepEqual(errors,[])
     console.log('PASS desk: DNS, shared VPS, two cloud environments, evidence, correction, confirmation and refresh')
     return

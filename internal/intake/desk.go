@@ -218,7 +218,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 			if _, e := tx.Exec("SAVEPOINT desk_trial"); e != nil {
 				return e
 			}
-			if e := db.applyDesk(tx, o, now); e != nil {
+			if e := db.applyDesk(tx, o, now, true); e != nil {
 				return e
 			}
 			if _, e := tx.Exec("ROLLBACK TO SAVEPOINT desk_trial"); e != nil {
@@ -242,7 +242,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 				d.Sources[i].Snapshot = *v.Snapshot
 			}
 		}
-		if e := db.applyDesk(tx, o, now); e != nil {
+		if e := db.applyDesk(tx, o, now, false); e != nil {
 			return e
 		}
 		pol, e := getPolicy(tx, o.Space)
@@ -289,7 +289,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 
 // A batch only adds candidates. Existing memberships, suspended checks and archived resources
 // are managed separately, never overwritten by an old discovery snapshot.
-func (db *Store) applyDesk(tx *sql.Tx, o *overview, now int64) error {
+func (db *Store) applyDesk(tx *sql.Tx, o *overview, now int64, preview bool) error {
 	d := o.Desk
 	c, e := readCatalog(tx, o.Space)
 	if e != nil {
@@ -536,6 +536,15 @@ func (db *Store) applyDesk(tx *sql.Tx, o *overview, now int64) error {
 	}
 	if e = o.Catalog.readEnvironments(tx, o.Space); e != nil {
 		return e
+	}
+	if preview {
+		// Hosted IDs are generated anew during confirmation. Only the candidate keys are stable.
+		o.Catalog.PreviewKeys = make(map[string]string, len(selected))
+		for key := range selected {
+			if target := aliases[key]; target != "" {
+				o.Catalog.PreviewKeys[key] = target
+			}
+		}
 	}
 	return readHosted(tx, o.Space, o.Catalog, now)
 }

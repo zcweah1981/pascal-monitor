@@ -85,6 +85,11 @@ func TestDiscoveryDesk(t *testing.T) {
 	}
 	in.Draft.Links[0].To = "cloud:" + id
 	preview := run("desk-preview", in)
+	if preview.Catalog.PreviewKeys["cloud:"+id] != platformPrefix+preview.Catalog.Hosted[0].ID ||
+		preview.Catalog.PreviewKeys["https://pine.example"] != "@web/site/https/pine.example" ||
+		len(preview.Catalog.PreviewKeys) != len(in.Draft.Picks) {
+		t.Fatal("missing preview key mapping")
+	}
 	if len(preview.Catalog.Resources) != 8 {
 		t.Fatal("preview", len(preview.Catalog.Resources))
 	}
@@ -102,6 +107,9 @@ func TestDiscoveryDesk(t *testing.T) {
 	scanCount(t, db, 0, "SELECT count(*) FROM resources")
 	client.status = 200
 	actual := run("desk-confirm", confirm)
+	if actual.Catalog.PreviewKeys != nil {
+		t.Fatal("draft keys leaked after confirmation")
+	}
 	if len(actual.Catalog.Resources) != 8 || len(actual.Desk.Sources) != 0 {
 		t.Fatal("commit")
 	}

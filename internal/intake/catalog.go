@@ -69,17 +69,18 @@ type resource struct {
 	Checks   []check `json:"checks"`
 }
 type catalog struct {
-	Dismissed  [][2]string      `json:"dismissed,omitempty"`
-	Brief      *dailyBrief      `json:"brief,omitempty"`
-	Hosted     []hostedApp      `json:"hosted,omitempty"`
-	Inactive   []*resource      `json:"inactive,omitempty"`
-	Probes     []observer       `json:"probes,omitempty"`
-	Events     []incident       `json:"events"`
-	Generation int64            `json:"generation"`
-	Projects   []project        `json:"projects"`
-	Resources  []*resource      `json:"resources"`
-	Edges      []discovery.Edge `json:"edges"`
-	Ignored    []string         `json:"ignored"`
+	PreviewKeys map[string]string `json:"previewKeys,omitempty"`
+	Dismissed   [][2]string       `json:"dismissed,omitempty"`
+	Brief       *dailyBrief       `json:"brief,omitempty"`
+	Hosted      []hostedApp       `json:"hosted,omitempty"`
+	Inactive    []*resource       `json:"inactive,omitempty"`
+	Probes      []observer        `json:"probes,omitempty"`
+	Events      []incident        `json:"events"`
+	Generation  int64             `json:"generation"`
+	Projects    []project         `json:"projects"`
+	Resources   []*resource       `json:"resources"`
+	Edges       []discovery.Edge  `json:"edges"`
+	Ignored     []string          `json:"ignored"`
 }
 
 func readCatalog(tx *sql.Tx, space string) (*catalog, error) {

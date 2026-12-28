@@ -234,6 +234,18 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     const helper =
       (unit && /^(?:pascal-[a-f0-9]{16}|tat_agent)\.service$/.test(n.name)) ||
       (n.kind === 'container' && /^pascal-(?:observer-|self-)/.test(n.name))
+    if (n.host && n.evidence?.startsWith('redirect-to:') && !n.memory) {
+      const target = n.evidence.slice(12)
+      const sites = catalog.resources.filter(r => r.kind === 'site' && r.name === target)
+      const owners = distinct([...sites.flatMap(r => r.projects), ...(claims.get(n.name) || []),
+        ...(claims.get(target) || []), ...n.titles.filter(t => catalog.projects.some(p => p.title === t))])
+      n.titles = []
+      if (sites.some(r => r.host === n.host && r.projects.length === 1) && owners.length === 1)
+        n.hint = owners[0]
+      n.problem = '跳转至 ' + target + (n.hint ? ' · 目标归属 ' + n.hint : ' · 请核对目标归属') +
+        '。主站正常不能证明别名可用。'
+      n.aliasGroup = JSON.stringify([n.host,n.name,target])
+    }
     if (unit && !helper) {
       const hints = (titlesByHost.get(n.host) || []).filter((t) => {
         const prefix = t.toLowerCase().split(/[ .]/)[0]
@@ -280,7 +292,7 @@ export function deskRows(catalog, scans, sources, desk = {}) {
                   : unit
                     ? [
                         taskHint ? '可能是定时任务，请核对运行方式' : '服务归属未确认',
-                        n.hint && '名称与 ' + n.hint + ' 相似，仅作参考',
+                        n.hint ? '同机有 ' + n.hint + '，请确认是否共用此服务' : '可选已有项目或单独命名',
                       ]
                         .filter(Boolean)
                         .join(' · ')
@@ -347,6 +359,22 @@ export function recommendedDraft(rows, catalog, owner) {
   }
   const unique = pairs.filter(([t,p]) => !pairs.some(([a,b]) => a === p || b === t || (a === t && b !== p) || (b === p && a !== t)))
   return { Picks, Parents: Object.fromEntries(unique), Links: [] }
+}
+
+// Rebuild the preview after an edit. Keep only links and environment pairs
+// whose endpoints still belong to the selected projects.
+export function reviseDraft(draft, items, projects, catalog) {
+  const keys = new Set(items.map(n => n.key))
+  const Picks = draft.Picks.filter(p => !keys.has(p.Key))
+  if (projects.length) for (const n of items)
+    Picks.push({ Key:n.key, Host:n.host || '', Revision:n.revision || 0, Projects:projects })
+  const keep = new Set(Picks.flatMap(p => p.Projects))
+  const member = (key,title) => Picks.some(p => p.Key === key && p.Projects.includes(title)) ||
+    catalog.resources.some(n => n.key === key && n.projects.includes(title))
+  const Links = (draft.Links || []).filter(l => keep.has(l.Project) && member(l.From,l.Project) && member(l.To,l.Project))
+  const Parents = Object.fromEntries(Object.entries(draft.Parents || {}).filter(([test,prod]) =>
+    keep.has(test) && (keep.has(prod) || catalog.projects.some(p => p.title === prod))))
+  return { Picks, Links, Parents }
 }
 
 export function runLabel(run) {

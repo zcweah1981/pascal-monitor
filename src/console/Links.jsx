@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { Requests } from './Requests.jsx'
 import { dependencyHints } from './business.js'
 import { kinds, origin, envName } from './discovery.js'
 
@@ -64,6 +65,12 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
       <button className="border" onClick={() => start()}>
         管理依赖 · {links.length}
       </button>
+      <Requests key={JSON.stringify([space,project.id,catalog.generation,catalog.hosted?.map(h=>[h.ID,h.Issue,h.Snapshot.Domains])])}
+        nodes={list} catalog={catalog} project={project} focus={showAll} busy={busy}
+        review={(left,right) => {
+          edit({mode:'link',source:left.key,target:right.key,env:project.stage === 'testing' ? 'preview' : 'production',generation:catalog.generation})
+          warn('')
+        }} />
       {!editing && error && <span role="alert" className="red">{error}</span>}
       {!!suggestions.length && (
         <details>

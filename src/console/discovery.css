@@ -46,6 +46,10 @@
 .desk details + details { border-top: 1px solid var(--line); }
 .desk .between > *, .desk .row > * { min-width: 0; max-width: 100%; }
 .desk .between { padding-block: 6px; }
+.requestProof, .requestProof input, .desk .fields input[list] { min-width: 0; max-width: 100%; }
+.requestProof[open] { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.requestProof .row { flex-wrap: wrap; }
+.requestProof .row > * { min-width: 0; max-width: 100%; white-space: normal; }
 .desk .reviewList input[list] { width: min(230px, 100%); }
 .reviewFlow, .reviewPaths, .reviewFlow label {
   display: grid;
