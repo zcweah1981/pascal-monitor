@@ -799,11 +799,16 @@ export function CatalogPage(props) {
     if ((['projects','discovery'].includes(page) && scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
     const scope = page === 'daily' ? { operation: 'daily' }
+      : page === 'resources' && props.initial ? { operation: 'detail', target: props.initial }
       : page === 'events' && props.initial ? { operation: 'incident', target: props.initial } : {}
     request('catalog', { space: data.Space, ...scope })
       .then((r) => {
         if (!canceled) {
           if (page === 'daily' && !r.Catalog.resources.length && !catalog) setOnboarding(true)
+          if (scope.operation === 'detail' && r.Asset) {
+            const node = r.Catalog.resources.find(n => n.key === scope.target)
+            if (node) node.detail = { Asset: r.Asset, History: r.History || [] }
+          }
           set(r.Catalog)
           warn(false)
         }

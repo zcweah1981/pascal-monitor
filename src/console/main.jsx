@@ -734,7 +734,8 @@ function App() {
     }
   }
   useEffect(() => {
-    refresh(sessionStorage.getItem('pm-space') || '', false, true)
+    if (document.documentElement.hasAttribute('data-guest')) reset()
+    else refresh(sessionStorage.getItem('pm-space') || '', false, true)
   }, [])
   useEffect(() => {
     function restore() {

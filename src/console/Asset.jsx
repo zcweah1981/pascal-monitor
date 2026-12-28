@@ -34,7 +34,7 @@ function readings(n, device) {
         ['部署实例', v.Instance || '未提供'],
       ]
     case 'job':
-      if (['health_http', 'health_tcp', 'postgres', 'redis', 'queue', 'worker_stats', 'pg_worker', 'pg_queue', 'pg_sync'].includes(n.job?.Source)) return [
+      if (['health_http', 'health_tcp', 'health_udp', 'postgres', 'redis', 'queue', 'worker_stats', 'pg_worker', 'pg_queue', 'pg_sync'].includes(n.job?.Source)) return [
         ['检查结果', v.Text || '待验证'],
         ...(n.job.Buffer ? [['采样连续性', <ReceiptHealth job={n.job} />]] : []),
         ['最近正常', n.job.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],
@@ -310,7 +310,8 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
 }
 
 export function Asset({ node: n, data, catalog, go, request, close, locate, schedule, children }) {
-  const [info, set] = useState(null)
+  const [info, set] = useState(n.detail?.Asset || null)
+  const [recent, setRecent] = useState(n.detail?.History || null)
   const [history, expand] = useState(false)
   const [failed, warn] = useState(false)
   const ref = useRef()
@@ -319,10 +320,16 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
   }, [])
   useEffect(() => {
     let current = true
-    request('resource', { space: data.Space, target: n.key, operation: history ? 'instances' : '' })
-      .then(({ Asset }) => {
+    const base = n.detail ? Promise.resolve(n.detail)
+      : request('resource', { space: data.Space, target: n.key, operation: 'detail' })
+    base.then(async ({Asset, History}) => {
         if (!current) return
-        set(Asset)
+        setRecent(History || [])
+        if (history) {
+          const r = await request('resource', { space: data.Space, target: n.key, operation: 'instances' })
+          if (!current) return
+          set(r.Asset)
+        } else set(Asset)
         warn(false)
       })
       .catch(() => {
@@ -453,7 +460,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
               {policy.Recoveries} 次
             </small>
           )}
-          <Trend resource={n} request={request} space={data.Space} />
+          <Trend resource={n} request={request} space={data.Space} recent={failed ? undefined : recent} />
         </>
       ) : (
         n.lifecycle ? (
@@ -463,7 +470,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
               {n.lifecycle.Status === 'archived' && (n.lifecycle.Monitored ? ' · 归档前已监控' : ' · 归档前仅登记')}。
               已停用检查，历史按保留策略展示。
             </p>
-            <Trend resource={n} request={request} space={data.Space} />
+            <Trend resource={n} request={request} space={data.Space} recent={failed ? undefined : recent} />
           </>
         ) : <p>此资源仅登记，未启用监控。</p>
       )}

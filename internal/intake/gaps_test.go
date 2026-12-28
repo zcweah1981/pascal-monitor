@@ -171,9 +171,24 @@ func TestContainerProbeScope(t *testing.T) {
 	attempt("admin", conflict)
 	in.Operation = "health_tcp"
 	attempt("admin", nil)
-	scanCount(t, db, 2, "SELECT count(*) FROM dependencies WHERE source='web'")
-	scanCount(t, db, 4, "SELECT count(*) FROM project_resources WHERE resource<>'web'")
+	in.Generation++
+	in.Operation = "health_udp"
+	attempt("admin", badBody)
+	in.Cursor = 1
+	attempt("admin", nil)
+	scanCount(t, db, 3, "SELECT count(*) FROM dependencies WHERE source='web'")
+	scanCount(t, db, 6, "SELECT count(*) FROM project_resources WHERE resource<>'web'")
 	exec("INSERT INTO samples VALUES('a','web',?,?,?)", fleetNow, fleetNow, []byte(`{"At":1,"CPU":12.3,"State":"ok"}`))
+	for _, op := range []string{"catalog", "resource"} {
+		o, err := db.manage(op, "viewer", input{Space: "a", Target: "web", Operation: "detail"})
+		if err != nil || o.Asset == nil || len(o.History) != 1 {
+			t.Fatal(op, err)
+		}
+		o, err = db.manage(op, "admin", input{Space: "b", Target: "web", Operation: "detail"})
+		if o.Asset != nil || len(o.History) > 0 || err != nil && err != conflict {
+			t.Fatal("other space", op, err)
+		}
+	}
 	tx, e := db.Begin()
 	if e != nil {
 		t.Fatal(e)

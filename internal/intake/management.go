@@ -248,7 +248,11 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		return o, tx.Commit()
 	}
 	if op == "resource" && in.Space != "" {
-		o.Asset, err = readAsset(tx, o.Space, in.Target, now, in.Operation == "instances")
+		if in.Operation == "detail" {
+			err = o.readDetail(tx, in.Target, now)
+		} else {
+			o.Asset, err = readAsset(tx, o.Space, in.Target, now, in.Operation == "instances")
+		}
 		return o, err
 	}
 	if op == "probe-history" && in.Space != "" {
@@ -286,6 +290,14 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 			}
 			if err == nil && in.Operation == "daily" {
 				err = readSparks(tx, o.Space, o.Catalog, now)
+			}
+			if err == nil && in.Operation == "detail" && in.Target != "" {
+				for _, n := range o.Catalog.Resources {
+					if n.Key == in.Target {
+						err = o.readDetail(tx, n.Key, now)
+						break
+					}
+				}
 			}
 			if err == nil && in.Operation == "incident" && in.Target != "" {
 				err = locateIncident(tx, o.Space, o.Catalog, in.Target)

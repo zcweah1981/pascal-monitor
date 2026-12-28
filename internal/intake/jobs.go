@@ -57,8 +57,11 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	if !validProject(in.Title) || in.Revision < 10 || in.Revision > 2592000 || in.Cursor < 1 || in.Cursor > 604800 || !business.Source(in.Operation) && in.Cursor < 5 {
 		return badBody
 	}
+	if in.Operation == "health_udp" && (in.Target == "" || in.Cursor != 1) {
+		return badBody
+	}
 	if in.Target != "" {
-		if in.Name != "" || (in.Operation != "health_http" && in.Operation != "health_tcp") || in.Revision < 30 {
+		if in.Name != "" || (in.Operation != "health_http" && in.Operation != "health_tcp" && in.Operation != "health_udp") || in.Revision < 30 {
 			return badBody
 		}
 		var raw []byte

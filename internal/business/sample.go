@@ -16,6 +16,7 @@ type Observation struct {
 	Sample Sample
 }
 type Sample struct {
+	Bound     *bool  `json:",omitempty"`
 	Status    *int64 `json:",omitempty"`
 	WorkerMS  *int64 `json:",omitempty"`
 	Failure   string `json:",omitempty"`
@@ -36,7 +37,7 @@ type Sample struct {
 
 func Source(s string) bool {
 	switch s {
-	case "health_http", "health_tcp", "postgres", "redis", "queue", "worker_stats", "pg_worker", "pg_queue", "pg_sync":
+	case "health_udp", "health_http", "health_tcp", "postgres", "redis", "queue", "worker_stats", "pg_worker", "pg_queue", "pg_sync":
 		return true
 	}
 	return false
@@ -60,6 +61,15 @@ func (v Sample) Result(source string, limit int64) (state, text string) {
 	}
 	if v.WorkerMS != nil && (source != "pg_worker" || v.Failure != "" || *v.WorkerMS < 0 || *v.WorkerMS > 90*86400000 || v.Succeeded == nil || v.Failed == nil || *v.Succeeded+*v.Failed == 0) {
 		return
+	}
+	if v.Bound != nil {
+		if source != "health_udp" || v.Failure != "" || mask != 0 {
+			return
+		}
+		if *v.Bound {
+			return "ok", "UDP 端口已绑定"
+		}
+		return "bad", "UDP 端口未绑定"
 	}
 	if v.Failure != "" {
 		if mask != 0 {

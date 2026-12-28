@@ -24,7 +24,14 @@ func TestHealthSignals(t *testing.T) {
 	if !c.valid() {
 		t.Fatal("invalid health config")
 	}
-	for _, path := range []string{"/", "//other", "/ready?token=key", "/../admin", "http://other", "/health#key"} {
+	if v.run(c, true) {
+		t.Fatal("redirect passed preflight")
+	}
+	c.Targets[0].Path = "/misc/ping"
+	if !c.valid() {
+		t.Fatal("missing ping path")
+	}
+	for _, path := range []string{"/misc/ping?param=1", "/", "//other", "/ready?token=key", "/../admin", "http://other", "/health#key"} {
 		c.Targets[0].Path = path
 		if c.valid() {
 			t.Fatal(path)

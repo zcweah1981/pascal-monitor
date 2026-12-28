@@ -17,6 +17,16 @@ type assetView struct {
 	Events             []incident
 }
 
+// Return the same default trend for deep links and in-page selections.
+func (o *overview) readDetail(tx *sql.Tx, key string, now int64) error {
+	var err error
+	o.Asset, err = readAsset(tx, o.Space, key, now, false)
+	if err != nil {
+		return err
+	}
+	return sampleHistory(tx, o, input{Target: key, Revision: 1}, now)
+}
+
 type instancePeriod struct {
 	Instance           string
 	First, Last, Count int64

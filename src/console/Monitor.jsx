@@ -110,13 +110,19 @@ function Spark({ points: rows, metric, small }) {
     </svg>
   )
 }
-export function Trend({ resource, space, request, expanded = false, cursor = 0 }) {
+export function Trend({ resource, space, request, expanded = false, cursor = 0, recent }) {
   const [resolution, precision] = useState(''),
     [period, range] = useState(1),
     [metric, choose] = useState(''),
     [rows, set] = useState(null),
     [failed, warn] = useState(false)
+  const snapshot = !cursor && !resolution && period === 1 ? recent : undefined
   useEffect(() => {
+    if (snapshot !== undefined) {
+      set(snapshot?.map(observationPoint) ?? null)
+      warn(false)
+      return
+    }
     let alive = true
     const load = () =>
       request('history', { space, target: resource.key, revision: period, operation: resolution, cursor })
@@ -137,7 +143,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0 }
       alive = false
       clearInterval(timer)
     }
-  }, [period, resolution, resource.key, space, cursor])
+  }, [period, resolution, resource.key, space, cursor, snapshot])
   const latest = !cursor && resource.latest
   const available = Object.keys(fields).filter((k) => k === 'State' || rows?.some((p) => value(p, k) != null || p.Signals?.Peaks?.[k]))
   const selected = available.includes(metric) ? metric : available[0]

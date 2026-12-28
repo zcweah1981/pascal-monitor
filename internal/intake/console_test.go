@@ -73,9 +73,12 @@ func TestConsoleAssetEncoding(t *testing.T) {
 func TestConsoleScriptPolicy(t *testing.T) {
 	h := new(Store).Handler()
 	var previous string
-	for range 2 {
+	for i := range 2 {
 		req := httptest.NewRequest("GET", "https://lab/", nil)
 		req.Header.Set("Accept", "text/html")
+		if i == 1 {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: "unverified"})
+		}
 		req.Header.Set("Accept-Encoding", "gzip")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
@@ -89,6 +92,21 @@ func TestConsoleScriptPolicy(t *testing.T) {
 			t.Fatal("invalid script policy")
 		}
 		previous = nonce
+		if strings.Contains(w.Body.String(), "data-guest") != (i == 0) || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("session hint")
+		}
+		if _, e := assets.ReadFile("web/app.js"); e == nil {
+			_, tail, ok := strings.Cut(w.Body.String(), "/app.js?v=")
+			if !ok || len(tail) < 64 {
+				t.Fatal("missing version")
+			}
+			r := httptest.NewRequest("GET", "https://lab/app.js?v="+tail[:64], nil)
+			res := httptest.NewRecorder()
+			h.ServeHTTP(res, r)
+			if !strings.Contains(res.Header().Get("Cache-Control"), "immutable") {
+				t.Fatal("cache")
+			}
+		}
 	}
 }
 

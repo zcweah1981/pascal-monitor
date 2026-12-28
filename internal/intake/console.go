@@ -66,6 +66,12 @@ func acceptsGzip(header http.Header) bool {
 func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 	var limit attempts
 	downloadRoutes(mux)
+	versions := map[string]string{}
+	for _, f := range []string{"app.js", "app.css"} {
+		if raw, e := assets.ReadFile("web/" + f); e == nil {
+			versions[f] = fmt.Sprintf("%x", sha256.Sum256(raw))
+		}
+	}
 	for path, file := range map[string]string{"/{$}": "index.html", "/app.js": "app.js", "/app.css": "app.css"} {
 		content, err := assets.ReadFile("web/" + file)
 		var compressed []byte
@@ -90,15 +96,26 @@ func consoleRoutes(db *Store, mux *http.ServeMux, ready http.HandlerFunc) {
 				}
 				nonce := secret()
 				w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-				body = []byte(strings.Replace(string(content), "__NONCE__", nonce, 1))
+				page := strings.Replace(string(content), "__NONCE__", nonce, 1)
+				if _, e := r.Cookie(cookieName); e == http.ErrNoCookie {
+					page = strings.Replace(page, "<html ", "<html data-guest ", 1)
+				}
+				for f, v := range versions {
+					page = strings.ReplaceAll(page, "/"+f, "/"+f+"?v="+v)
+				}
+				body = []byte(page)
 			}
 			if err != nil {
 				w.WriteHeader(503)
 				return
 			}
 			if file != "index.html" {
-				// Only the public bundles may be reused, and only after revalidation.
-				w.Header().Set("Cache-Control", "private, no-cache")
+				// The non-cacheable page pins each public bundle by its content digest.
+				if v := versions[file]; v != "" && r.URL.RawQuery == "v="+v {
+					w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+				} else {
+					w.Header().Set("Cache-Control", "private, no-cache")
+				}
 				w.Header().Set("ETag", tag)
 				w.Header().Set("Vary", "Accept-Encoding")
 				if r.Header.Get("If-None-Match") == tag {

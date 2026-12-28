@@ -58,11 +58,14 @@ func (c config) valid() bool {
 		}
 		seen[t.Token] = true
 		switch t.Source {
-		case "health_http", "health_tcp":
+		case "health_http", "health_tcp", "health_udp":
+			if t.Source == "health_udp" && (host != "localhost" || t.Plaintext) {
+				return false
+			}
 			if t.User != "" || t.Password != "" || t.Database != "" || t.Key != "" || t.Type != "" || t.DB != 0 || strings.ContainsAny(host, "@/?#%") {
 				return false
 			}
-			if t.Source == "health_http" && !healthPath.MatchString(t.Path) {
+			if t.Source == "health_http" && t.Path != "/misc/ping" && !healthPath.MatchString(t.Path) {
 				return false
 			}
 		case "queue":
@@ -230,7 +233,9 @@ func (t target) measure() business.Sample {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var s business.Sample
-	if t.Source == "health_http" || t.Source == "health_tcp" {
+	if t.Source == "health_udp" {
+		s = t.udpBinding()
+	} else if t.Source == "health_http" || t.Source == "health_tcp" {
 		s = t.probe(ctx)
 	} else if t.Source == "postgres" || t.Source == "worker_stats" || strings.HasPrefix(t.Source, "pg_") {
 		s = t.pg(ctx)
@@ -287,8 +292,9 @@ func (t target) run(c config, once bool) bool {
 		start := time.Now()
 		s := t.measure()
 		if once {
-			fmt.Println(t.Source, s.Failure == "")
-			return s.Failure == ""
+			ok := s.Failure == "" && (s.Bound == nil || *s.Bound) && (s.Status == nil || *s.Status >= 200 && *s.Status < 300)
+			fmt.Println(t.Source, ok)
+			return ok
 		}
 		body := map[string]any{"event": "sample", "run": start.Unix(), "sample": s}
 		if dir != "" {
