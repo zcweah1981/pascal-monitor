@@ -17,7 +17,7 @@ async (base) => {
   const contains = async (selector, expected) =>
     check((await text(selector)).includes(expected), selector + ' 缺少 ' + expected)
   const go = async (view) => {
-    await page.goto('http://127.0.0.1:5206/?view=' + view)
+    await page.goto('http://127.0.0.1:5206/?classic&view=' + view)
     await page.locator('.content').waitFor()
   }
   const scan = async () => {

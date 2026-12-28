@@ -233,3 +233,6 @@ export function workspace({
   })
   return { projects, resources: current, hosts: current.filter((r) => r.cat === 'VPS'), priority }
 }
+
+// Independent interactive redesign. Classic examples keep their own storage.
+export {groups as resourceGroups,groupFor,uid,space,project,resource,levels,tabs,active,visible,isIssue,groupNodes,health,describe,website,merge,disconnect,check,archive} from './studio/model.js'

@@ -1,0 +1,1084 @@
+/* The shared console stylesheet stays untouched. */
+.studio {
+  --rail: 222px;
+  --bar: 64px;
+  --tint: color-mix(in srgb, var(--accent) 9%, var(--bg));
+  --edge: color-mix(in srgb, var(--line) 86%, var(--bg));
+  font:
+    16px/1.55 'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  padding-left: var(--rail);
+  padding-top: var(--bar);
+}
+.studio * {
+  min-width: 0;
+}
+.studio :is(button, input, select) {
+  font-size: inherit;
+  max-width: 100%;
+}
+.studio :is(button, select) {
+  cursor: pointer;
+}
+.studio button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+}
+.studio :is(b, h1, h2, h3, button, select) {
+  font-weight: 600;
+}
+.studio h1 {
+  font-size: 33px;
+  letter-spacing: -1px;
+  font-weight: 700;
+  line-height: 1.36;
+}
+.studio h2 {
+  font-size: 24px;
+  margin: 0;
+  line-height: 1.5;
+}
+.studio h3 {
+  font-size: 17px;
+  line-height: 1.55;
+}
+.studio small {
+  font-size: 13px;
+  color: var(--sub);
+}
+.studio :is(p, h1, h2, h3, b, td, small, .line, .hint, button) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.studio .muted,
+.studio p {
+  color: var(--sub);
+}
+.studio .primary,
+.studio .outline {
+  padding: 10px 17px;
+  gap: 9px;
+  border-radius: 8px;
+  min-height: 40px;
+}
+.studio .outline,
+.studio input:not([type='checkbox']),
+.studio select {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  padding: 9px 13px;
+  border-radius: 8px;
+}
+.studio .outline:hover {
+  border-color: var(--accent);
+}
+.studio .link {
+  color: var(--accent);
+  padding-inline: 0;
+}
+.studio .square {
+  padding: 9px;
+}
+.studio input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.studio input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  margin: 0 6px 0 0;
+}
+.studio .mast,
+.studio .rail {
+  display: flex;
+  position: fixed;
+  z-index: 8;
+}
+.studio .mast {
+  inset: 0 0 auto;
+  height: var(--bar);
+  gap: 22px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  padding: 0 26px;
+  z-index: 10;
+}
+.studio.dark .mast,
+.studio .rail {
+  background: var(--soft);
+}
+.studio .brandLink {
+  font:
+    700 18px 'Segoe UI',
+    sans-serif;
+  letter-spacing: -0.65px;
+  gap: 10px;
+  padding: 0;
+  width: calc(var(--rail) - 48px);
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.studio .brandLink:hover {
+  background: none;
+  color: var(--ink);
+}
+.studio .workspaceSelect,
+.studio .finder {
+  display: flex;
+  align-items: center;
+}
+.studio .workspaceSelect {
+  border-left: 1px solid var(--line);
+  padding-left: 24px;
+  gap: 9px;
+}
+.studio .workspaceSelect select {
+  max-width: 155px;
+  padding: 3px 0;
+  border: none;
+  background: transparent;
+}
+.studio .finder {
+  position: absolute;
+  left: 54%;
+  transform: translateX(-50%);
+  width: min(35vw, 490px);
+  border: 1px solid var(--line);
+  background: var(--soft);
+  border-radius: 10px;
+  gap: 4px;
+  padding: 1px 11px 1px 5px;
+}
+.studio.dark .finder {
+  background: var(--bg);
+}
+.studio .finder input:not([type='checkbox']) {
+  width: 100%;
+  border: none;
+  outline: none;
+  background: none;
+  padding: 8px 0;
+}
+.studio .finder:focus-within {
+  border-color: var(--accent);
+}
+.studio .finder input::placeholder {
+  color: var(--sub);
+}
+.studio kbd {
+  font: 13px 'Segoe UI';
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--sub);
+}
+.studio .userButton {
+  margin-left: auto;
+  gap: 8px;
+  padding: 6px 0;
+}
+.studio .userButton small {
+  color: var(--accent);
+}
+.studio .userButton svg:last-child {
+  width: 14px;
+}
+.studio .drop {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 8px;
+  border-radius: 12px;
+  box-shadow: 0 10px 28px #0016311f;
+  max-height: 75vh;
+  overflow: auto;
+}
+.studio .accountBox {
+  left: auto;
+  right: 18px;
+  width: 225px;
+}
+.studio .drop button {
+  width: 100%;
+  padding: 11px;
+  justify-content: flex-start;
+}
+.studio .drop small {
+  margin-left: auto;
+}
+.studio .drawerBtn {
+  display: none;
+}
+.studio .rail {
+  top: var(--bar);
+  left: 0;
+  bottom: 0;
+  width: var(--rail);
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  padding: 18px 13px 14px;
+}
+.studio .rail nav {
+  display: block;
+  overflow: auto;
+  flex: 1;
+  scrollbar-width: thin;
+}
+.studio .rail > div {
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+}
+.studio .rail button {
+  justify-content: flex-start;
+  gap: 12px;
+  border-radius: 9px;
+  padding: 11px 14px;
+  margin: 3px 0;
+  width: 100%;
+  text-align: left;
+}
+.studio .rail button span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio .rail svg:not(:first-child),
+.studio .rail small {
+  margin-left: auto;
+  width: auto;
+  min-width: 14px;
+  color: var(--sub);
+  text-align: right;
+}
+.studio [aria-current='page']:not(.tabStrip button) {
+  background: var(--tint);
+  color: var(--accent);
+}
+.studio .rail svg:not(:first-child) {
+  width: 14px;
+}
+.studio .rail .parent {
+  color: var(--accent);
+}
+.studio .leaves {
+  border-left: 1px solid var(--line);
+  margin: 3px 0 7px 21px;
+  padding-left: 8px;
+}
+.studio .leaves button {
+  padding: 6px 9px;
+  font-size: 14px;
+  font-weight: 500;
+  gap: 9px;
+  min-height: 34px;
+}
+.studio .resourceTools {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  margin-top: 8px;
+}
+.studio .leaves svg {
+  width: 16px;
+}
+.studio .rail > div button {
+  font-size: 15px;
+}
+.studio main.room {
+  padding: 32px clamp(26px, 3vw, 56px) 50px;
+  max-width: 1560px;
+  margin: auto;
+  container: studio / inline-size;
+}
+.studio :is(.titleRow, .actions, .line, .sectionTitle, .spread, .projectTitleLine, .checks) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.studio :is(.titleRow, .sectionTitle, .line, .spread) {
+  justify-content: space-between;
+}
+.studio .titleRow {
+  margin-bottom: 28px;
+}
+.studio .titleRow p {
+  margin: 7px 0 0;
+  font-size: 16px;
+}
+.studio .sectionTitle {
+  margin: 30px 0 13px;
+}
+.studio .sectionTitle.compact {
+  margin: 0 0 14px;
+}
+.studio .end {
+  justify-content: flex-end;
+  margin: 24px 0 0;
+}
+.studio .hint {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  border-radius: 14px;
+  margin: 0 0 26px;
+}
+.studio .hint > svg {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  padding: 11px;
+  color: var(--accent);
+  background: var(--tint);
+}
+.studio .hint h3 {
+  font-size: 22px;
+}
+.studio .hint p {
+  font-size: 17px;
+  margin: 4px 0 0;
+}
+.studio .hint button {
+  margin-left: auto;
+  flex: none;
+}
+.studio .signal {
+  display: inline-flex;
+  gap: 9px;
+  align-items: center;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.studio .signal > svg {
+  width: 12px;
+  height: 12px;
+  color: var(--sub);
+}
+.studio .ok > svg:first-child {
+  color: #02bb85;
+}
+.studio .signal:is(.late, .pending, .denied) > svg {
+  color: #f6ae24;
+}
+.studio .signal:is(.down, .offline) > svg {
+  color: var(--bad);
+}
+.studio .markBox {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--tint);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+.studio .markBox svg {
+  width: 23px;
+  height: 23px;
+}
+.studio .weekly {
+  background: #ff9c3226;
+  color: #ed850e;
+}
+.studio .agency {
+  background: #9270ff26;
+  color: #9267ff;
+}
+.studio .thread {
+  background: #01bca624;
+  color: #0cbca2;
+}
+.studio .filters + .filters {
+  margin-top: 12px;
+}
+.studio .sheet {
+  margin: 12px 0 26px;
+  overflow: auto;
+}
+.studio table {
+  font-size: 16px;
+  table-layout: auto;
+}
+.studio :is(th, td, td:first-child, th:first-child) {
+  position: static;
+  padding: 12px 18px;
+  background: none;
+  text-align: left;
+  color: var(--ink);
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+}
+.studio :is(th, th:first-child) {
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  color: var(--sub);
+}
+.studio th button {
+  padding: 0;
+  color: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.studio td .cellLink {
+  font-weight: 650;
+  text-align: left;
+  padding: 0;
+  justify-content: flex-start;
+  gap: 14px;
+}
+.studio .clickRow {
+  cursor: pointer;
+}
+.studio tr:hover td {
+  background: var(--soft);
+}
+.studio .miniPlot {
+  width: clamp(125px, 17vw, 268px);
+  height: 36px;
+}
+.studio .historyPlot {
+  width: 100%;
+  height: 260px;
+}
+.studio .spread > svg {
+  width: 16px;
+}
+.studio .portfolioList table {
+  table-layout: fixed;
+}
+.studio .portfolioList :is(td, th):first-child {
+  width: 32%;
+}
+.studio .portfolioList :is(td, th):nth-child(2) {
+  width: 13%;
+}
+.studio .portfolioList :is(td, th):nth-child(4) {
+  width: 23%;
+}
+.studio :is(.line, .cellLink, td) small {
+  display: block;
+  margin-top: 3px;
+}
+.studio .line {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 16px 2px;
+  font-weight: 400;
+}
+.studio .line > span:first-child {
+  flex: 1;
+}
+.studio .line > svg {
+  width: 16px;
+}
+.studio .line + h3,
+.studio .line + .actions,
+.studio .line + button.primary {
+  margin-top: 20px;
+}
+.studio details {
+  border-block: 1px solid var(--line);
+  margin: 24px 0;
+  padding: 16px 4px;
+}
+.studio summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.studio summary > svg:last-child {
+  margin-left: auto;
+}
+.studio details[open] summary {
+  margin-bottom: 16px;
+}
+.studio .coverage summary {
+  font-size: 18px;
+}
+.studio .coverage small {
+  border-left: 1px solid var(--line);
+  padding-left: 16px;
+  margin-left: 9px;
+  font-size: 14px;
+}
+.studio .coverage[open] svg:first-child {
+  transform: rotate(180deg);
+}
+.studio .blank {
+  padding: 56px 10px;
+  text-align: center;
+  color: var(--sub);
+}
+.studio .field {
+  display: grid;
+  gap: 9px;
+  margin: 20px 0;
+}
+.studio .field input:not([type='checkbox']),
+.studio .field select {
+  width: 100%;
+  font-weight: 400;
+  padding: 11px 14px;
+}
+.studio .columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 40px;
+}
+.studio .columns > section + section {
+  border-left: 1px solid var(--line);
+  padding-left: 32px;
+}
+.studio .columns .sectionTitle {
+  margin-top: 0;
+}
+.studio .columns h2 {
+  font-size: 20px;
+  margin-bottom: 12px;
+}
+.studio .columns .sectionTitle h2 {
+  margin: 0;
+}
+.studio .narrow {
+  width: min(100%, 720px);
+  margin: 24px auto;
+}
+.studio .crumb {
+  font-size: 14px;
+  padding: 0;
+  color: var(--sub);
+  margin-bottom: 14px;
+}
+.studio .projectTitleLine {
+  gap: 18px;
+}
+.studio .projectTitleLine button {
+  margin-left: auto;
+}
+.studio .tabStrip {
+  display: flex;
+  gap: 26px;
+  margin: 20px 0 22px;
+  border-bottom: 1px solid var(--line);
+  overflow: auto;
+}
+.studio .tabStrip button {
+  color: var(--sub);
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  padding: 12px 4px;
+  flex: none;
+}
+.studio .tabStrip button[aria-current] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.studio .connect {
+  display: grid;
+  grid-template-columns: 36fr 64fr;
+  margin: 32px 0 44px;
+}
+.studio .connect > div {
+  padding-right: 26px;
+}
+.studio .connect > div button {
+  text-align: left;
+  justify-content: flex-start;
+  font-weight: 650;
+  width: 100%;
+  padding: 22px 18px;
+  gap: 18px;
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+.studio .connect > div svg,
+.studio .checks svg {
+  width: 39px;
+  height: 39px;
+  color: var(--accent);
+}
+.studio .connect > div button > svg:last-child {
+  margin-left: auto;
+  width: 20px;
+}
+.studio .connect small {
+  display: block;
+  font-size: 15px;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.studio .connect > section {
+  padding: 12px 24px 10px 42px;
+  border-left: 1px solid var(--line);
+}
+.studio .connect .primary {
+  margin-top: 22px;
+}
+.studio .checks {
+  justify-content: space-around;
+  margin-top: 26px;
+  flex-wrap: nowrap;
+}
+.studio .checks span {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--sub);
+  flex: 1;
+}
+.studio .checks span + span {
+  border-left: 1px solid var(--line);
+}
+.studio .topo {
+  display: grid;
+  grid-template-columns: minmax(0, 2.1fr) minmax(275px, 1fr);
+  margin-top: 22px;
+}
+.studio .canvasScroll {
+  overflow: auto;
+}
+.studio .canvas {
+  position: relative;
+  min-width: 682px;
+  background: radial-gradient(color-mix(in srgb, var(--sub) 18%, transparent) 1px, transparent 1px) 0 0 / 17px 17px;
+}
+.studio .wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.studio .graphItem {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 21%;
+  min-height: 70px;
+  padding: 10px 7px;
+  gap: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 16px;
+  text-align: left;
+}
+.studio .graphItem {
+  border-color: color-mix(in srgb, var(--sub) 65%, var(--bg));
+}
+.studio .graphItem.selected {
+  outline: none;
+}
+.studio .graphItem:hover,
+.studio .graphItem.selected {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+.studio .graphItem:not(.ok) {
+  border-color: var(--warn);
+}
+.studio .graphItem:not(.ok) small,
+.studio .graphItem:not(.ok) > svg {
+  color: var(--warn);
+}
+.studio .graphItem > svg:first-child {
+  width: 26px;
+  height: 26px;
+  color: inherit;
+}
+.studio .graphItem > svg:last-child {
+  position: absolute;
+  right: -8px;
+  top: -9px;
+  color: var(--good);
+  background: var(--bg);
+  border-radius: 50%;
+}
+.studio .graphItem small {
+  display: block;
+}
+.studio .graphItem b {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio .graphItem > svg {
+  flex: none;
+}
+.studio .inspector {
+  display: block;
+  border: 0;
+  box-shadow: none;
+  margin: 0;
+  border-radius: 0;
+  padding: 10px 0 15px 30px;
+  border-left: 1px solid var(--line);
+}
+.studio .inspector h2 {
+  font-size: 24px;
+  margin: 20px 0 10px;
+}
+.studio .inspector p {
+  margin-bottom: 30px;
+}
+.studio hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 20px 0;
+}
+.studio .legend {
+  display: flex;
+  width: auto;
+  gap: 8px;
+  padding: 12px;
+  align-items: center;
+}
+.studio .legend svg {
+  color: var(--accent);
+}
+.studio dialog.pop {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(92vw, 520px);
+  height: auto;
+  max-height: 90dvh;
+  border-radius: 16px;
+  background: var(--bg);
+  padding: 0;
+  border: 1px solid var(--line);
+}
+.studio dialog.pop > div {
+  padding: 26px;
+}
+.studio .toast {
+  position: fixed;
+  z-index: 16;
+  bottom: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--bg);
+  padding: 12px 19px;
+  border-radius: 10px;
+}
+.studio .answer {
+  padding: 20px;
+  margin-top: 20px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.studio .actions input {
+  flex: 1;
+}
+.studio .actions + form {
+  margin-top: 22px;
+}
+.studio.signedOut {
+  padding-left: 0;
+}
+.studio.signedOut main {
+  width: min(94%, 480px);
+}
+.studio .compactSort {
+  display: none;
+}
+
+@media (max-width: 1150px) {
+  .studio {
+    --rail: 190px;
+  }
+  .studio .mast {
+    padding-inline: 16px;
+    gap: 14px;
+  }
+  .studio .brandLink {
+    font-size: 16px;
+    width: 157px;
+  }
+  .studio .finder {
+    width: 31vw;
+    left: 59%;
+  }
+  .studio .workspaceSelect {
+    padding-left: 12px;
+  }
+  .studio .workspaceSelect select {
+    max-width: 110px;
+  }
+}
+@media (max-width: 960px) {
+  .studio {
+    --rail: 228px;
+    padding-left: 0;
+    --bar: 56px;
+  }
+  .studio .drawerBtn {
+    display: flex;
+    padding: 6px;
+  }
+  .studio .rail {
+    display: none;
+  }
+  .studio .rail.show {
+    display: flex;
+    z-index: 11;
+  }
+  .studio .veil {
+    position: fixed;
+    inset: 0;
+    border-radius: 0;
+    background: #04162961;
+    z-index: 7;
+  }
+  .studio .workspaceSelect {
+    display: none;
+  }
+  .studio .finder {
+    left: 53%;
+    width: 32vw;
+  }
+}
+@media (max-width: 740px) {
+  .studio .mast {
+    padding: 0 10px;
+    gap: 7px;
+  }
+  .studio .brandLink {
+    width: auto;
+    font-size: 15px;
+    gap: 6px;
+  }
+  .studio .brandLink img {
+    width: 27px;
+    height: 27px;
+  }
+  .studio .finder {
+    position: static;
+    transform: none;
+    margin-left: auto;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    width: auto;
+  }
+  .studio .finder:not(.open) input,
+  .studio .finder kbd,
+  .studio .userButton small,
+  .studio .userButton svg:first-child {
+    display: none;
+  }
+  .studio .finder.open {
+    position: absolute;
+    inset: 5px 9px;
+    background: var(--bg);
+    z-index: 2;
+    border: 1px solid var(--accent);
+    padding-inline: 6px;
+  }
+  .studio .userButton {
+    margin: 0;
+    font-size: 13px;
+  }
+  .studio main.room {
+    padding: 24px 17px 44px;
+  }
+  .studio .toast {
+    width: max-content;
+    max-width: 88%;
+  }
+}
+@container studio (max-width:1010px) {
+  .studio .topo {
+    grid-template-columns: 1fr;
+  }
+  .studio .inspector {
+    border: 0;
+    border-top: 1px solid var(--line);
+    padding: 16px 0;
+  }
+  .studio .inspector p {
+    margin-bottom: 12px;
+  }
+  .studio .connect > div button {
+    font-size: 16px;
+    gap: 10px;
+    padding: 14px 12px;
+  }
+  .studio .connect > section {
+    padding-inline: 24px 0;
+  }
+  .studio .portfolioList table {
+    font-size: 14px;
+  }
+  .studio :is(td, th, td:first-child, th:first-child) {
+    padding: 12px 7px;
+  }
+}
+@container studio (max-width:740px) {
+  .studio h1 {
+    font-size: 24px;
+  }
+  .studio h2 {
+    font-size: 19px;
+  }
+  .studio .titleRow {
+    margin-bottom: 20px;
+  }
+  .studio .titleRow p,
+  .studio .hint p {
+    font-size: 14px;
+  }
+  .studio .hint {
+    padding: 18px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .studio .hint > svg {
+    display: none;
+  }
+  .studio .hint h3 {
+    font-size: 18px;
+  }
+  .studio .hint button {
+    margin: 2px 0 0;
+  }
+  .studio .columns,
+  .studio .connect {
+    display: block;
+  }
+  .studio .columns > section + section,
+  .studio .connect > section {
+    border: 0;
+    padding: 22px 0 0;
+  }
+  .studio .connect {
+    margin: 17px 0;
+  }
+  .studio .connect > div {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+    padding: 0;
+  }
+  .studio .connect > div button {
+    font-size: 14px;
+    margin: 0;
+    gap: 6px;
+    padding: 13px 6px;
+  }
+  .studio .connect > div button svg {
+    width: 22px;
+    height: 22px;
+  }
+  .studio .connect > div button > svg:last-child,
+  .studio .connect > div small {
+    display: none;
+  }
+  .studio .checks span {
+    font-size: 13px;
+  }
+  .studio .tabStrip {
+    gap: 15px;
+    margin: 13px 0;
+  }
+  .studio .tabStrip button {
+    font-size: 14px;
+  }
+  .studio .compactSort {
+    display: flex;
+    margin-top: 12px;
+  }
+  .studio .compactSort select {
+    font-size: 13px;
+    padding: 6px;
+  }
+  .studio .sheet table,
+  .studio .sheet tbody {
+    display: block;
+    width: 100%;
+  }
+  .studio thead {
+    display: none;
+  }
+  .studio .sheet tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+    padding: 10px 0;
+  }
+  .studio .sheet td:nth-child(n) {
+    border: none;
+    padding: 4px;
+    width: auto;
+    font-size: 13px;
+  }
+  .studio .sheet td:first-child {
+    grid-column: 1/-1;
+  }
+  .studio .sheet td:not(:first-child) {
+    color: var(--sub);
+  }
+  .studio .portfolioList .sheet td:first-child {
+    grid-area: 1/1;
+  }
+  .studio .portfolioList .sheet td:nth-child(4) {
+    grid-area: 1/2;
+  }
+  .studio .portfolioList .sheet td:nth-child(2) {
+    padding-left: 46px;
+  }
+  .studio .markBox {
+    width: 30px;
+    height: 30px;
+  }
+  .studio .miniPlot {
+    width: 96px;
+    height: 27px;
+  }
+  .studio .coverage summary {
+    font-size: 15px;
+    gap: 6px;
+  }
+  .studio .coverage small {
+    font-size: 12px;
+    padding-left: 8px;
+    margin: 0;
+  }
+  .studio .line {
+    font-size: 14px;
+  }
+  .studio .graphItem {
+    font-size: 14px;
+  }
+  .studio .legend {
+    position: sticky;
+    left: 0;
+  }
+  .studio .canvasScroll {
+    max-height: 410px;
+  }
+  .studio .projectTitleLine {
+    gap: 10px;
+  }
+  .studio .filters select {
+    max-width: 47%;
+    font-size: 14px;
+  }
+  .studio .narrow {
+    margin-top: 8px;
+  }
+}

@@ -186,6 +186,7 @@ export function App() {
   const [floating, floatMenu] = use(false)
   function visit(next, replace = false) {
     const params = new URLSearchParams()
+    if (new URLSearchParams(location.search).has('classic')) params.set('classic', '1')
     params.set('view', next.page)
     if (next.empty) params.set('empty', '1')
     if (next.pid != null && (Object.hasOwn(views, next.page) || ['ai', 'notices', 'assets'].includes(next.page)))

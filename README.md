@@ -34,11 +34,11 @@ Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.m
 npm run dev
 ```
 
-[今日简报](http://127.0.0.1:5206/) · [安装与集成](http://127.0.0.1:5206/?view=install) · [资源总表](http://127.0.0.1:5206/?view=assets) · [费用中心](http://127.0.0.1:5206/?view=cloud) · [用户管理](http://127.0.0.1:5206/?view=users)
+[今日简报](http://127.0.0.1:5206/?light) · [墨绿拓扑图](http://127.0.0.1:5206/?night&view=map&id=weekly) · [安装与集成](http://127.0.0.1:5206/?view=install) · [资源总表](http://127.0.0.1:5206/?view=assets) · [成员权限](http://127.0.0.1:5206/?view=members)
 
-[浅色蓝白](http://127.0.0.1:5206/?light) · [深色薄荷绿](http://127.0.0.1:5206/?night) · [双主题验收截图](docs/design/design-qa.md)。顶栏独立于侧栏与工作区，左下角可随时切换主题。
+新版蓝白与墨绿主题共用蓝色 P，左下角切换。展开“项目”按业务查看，展开“资源”按类型查看。域名和 SSL 证书分别展示注册到期、证书有效期。“更多筛选”可按来源查找跨平台资源。右上角账户菜单提供空间、权限与原型演练。[新版验收记录](design-qa.md) · [旧版原型](http://127.0.0.1:5206/?classic) · [旧版费用演示](http://127.0.0.1:5206/?classic&view=cloud)
 
-选择“模拟连接并扫描”体验接入。[首次接入视图](http://127.0.0.1:5206/?empty=1) 可隐藏内置示例，保留本机导入记录。导入后先显示待验证，打开“模拟场景”选择“模拟首次采样”查看读数。页面命令是示例，请勿用于安装。
+[首次接入](http://127.0.0.1:5206/?empty=1) 使用单独的本地示例空间。添加网站前先创建项目，或选择服务器模拟扫描并核对归属。确认后选择“模拟首次检查”查看读数。在简报中进入异常事件，确认告警并查看资源，选择“模拟复测通过”后在通知中心查看投递记录。操作仅写入当前浏览器，不要输入真实凭据。
 
 ```powershell
 npm run offline
@@ -80,6 +80,7 @@ New-Item -ItemType Directory -Path output/playwright -Force | Out-Null
 Push-Location output/playwright
 try {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check open http://127.0.0.1:5206/ --browser=chrome
+  npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/studio.browser.js --raw
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check run-code --filename=../../tests/prototype.browser.js --raw
 } finally {
   npx --yes --package @playwright/cli playwright-cli --session=pascal-check close
@@ -95,7 +96,7 @@ try {
 | --- | --- |
 | [开发交接](docs/HANDOFF.md) · [产品计划](PLAN.md) · [开发规范](AGENTS.md) | 接手顺序、里程碑和验收边界 |
 | [工作空间模型](docs/workspace.md) · [模型实现](src/prototype/workspace.js) | 项目、资源、关系、权限和监控状态 |
-| [浏览器入口](src/main.jsx) · [工作台](src/prototype/Console.jsx) · [发现向导](src/prototype/Discovery.jsx) | 原型交互、导航与状态 |
+| [浏览器入口](src/main.jsx) · [新版工作台](src/prototype/studio/App.jsx) · [旧版工作台](src/prototype/Console.jsx) | 原型交互、导航与状态 |
 | [全局栏](src/prototype/Shell.jsx) · [示例数据](src/prototype/data.js) · [图表](src/prototype/Charts.jsx) | 账号、订阅与场景演练 |
 | [设计验收](docs/design/design-qa.md) · [对照页](http://127.0.0.1:5206/docs/design/review.html) | 历史截图与明暗主题比对，对照页加 `?night` 查看深色 |
 | [预览命令](cmd/discovery-preview/main.go) · [发现核心](internal/discovery/) | 输入输出、协议、归类及 Go 测试 |
