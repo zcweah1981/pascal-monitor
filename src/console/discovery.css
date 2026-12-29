@@ -154,7 +154,7 @@
 }
 .scanGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(244px, 27%);
+  grid-template-columns: minmax(0, 1fr);
   gap: 22px;
   align-items: start;
 }
@@ -200,7 +200,7 @@
   justify-content: center;
   gap: 5px;
 }
-.chain > svg {
+.chain > .routeLine {
   color: var(--sub);
 }
 .scanNode {
@@ -250,9 +250,7 @@
   justify-items: center;
 }
 .scanDetail {
-  position: sticky;
-  top: calc(var(--bar) + 16px);
-  max-height: calc(100dvh - var(--bar) - 32px);
+  scroll-margin-top: calc(var(--bar) + 16px);
   overflow: auto;
   gap: 12px;
   overflow-wrap: anywhere;
@@ -298,7 +296,7 @@
   .chain {
     flex-direction: column;
   }
-  .chain > svg {
+  .chain > .routeLine {
     transform: rotate(90deg);
   }
   .chain .scanNode {
@@ -596,4 +594,40 @@
 }
 .scanPage .dailyMonitor .item span {
   overflow-wrap: anywhere;
+}
+
+.live dialog.box.accessDrawer {
+  width: min(560px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: 100vw;
+  margin: 0 0 0 auto;
+  border-radius: 0;
+  overflow: auto;
+  color: var(--ink);
+}
+.accessDrawer:has(.hosted) { padding: 28px; }
+.accessDrawer .hosted { overflow-wrap: anywhere; }
+.accessDrawer .hosted fieldset { min-width: 0; }
+.entry .scanTabs button { flex: none; }
+.entry .reviewList details[name] summary { padding: 16px 8px; }
+.entry .reviewList details[name] summary:hover,
+.entry .reviewList details[name][open] summary { background: var(--tinted); }
+.live .scanPage .records .inlineAsset td { max-width: none; background: var(--soft); }
+.live .inlineAsset td::before { display: none; }
+.live .scanPage .inlineAsset .assetDetail { text-align: left; }
+.metricBody, .incidentSteps, .briefStats { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.incidentSteps summary, .briefStats summary { cursor: pointer; font-weight: 600; }
+.incidentSteps ol { margin-left: 8px; border-left: 2px solid var(--line); padding-left: 20px; }
+.incidentSteps li { padding: 8px 0; }
+.incidentSteps li::marker { color: var(--accent); }
+.metricRange { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; background: var(--soft); border-radius: 8px; }
+.routeLine { display: flex; align-items: center; flex: none; }
+.routeLine[data-flow=true] { color: var(--good); }
+@media (prefers-reduced-motion: no-preference) {
+  .routeLine[data-flow=true] svg { animation: signalFlow 1.8s ease-in-out infinite; }
+}
+@keyframes signalFlow {
+  0%, 100% { opacity: .4; transform: translateX(-3px); }
+  60% { opacity: 1; transform: translateX(3px); }
 }

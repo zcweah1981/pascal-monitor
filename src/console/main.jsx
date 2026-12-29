@@ -54,7 +54,7 @@ const pages = {
   events: ['事件', Bell],
   devices: ['设备管理', HardDrives],
   probes: ['外部探针', Globe],
-  discovery: ['安装与集成', Plugs],
+  discovery: ['接入管理', Plugs],
   policy: ['监控策略', Pulse],
   notifications: ['通知中心', Gear],
   members: ['成员权限', UsersThree],
@@ -272,13 +272,13 @@ function Login({ mark, run, busy, error }) {
   )
 }
 
-function Modal({ close, children }) {
+function Modal({ close, children, side }) {
   const ref = useRef()
   useEffect(() => {
     ref.current.showModal()
   }, [])
   return (
-    <dialog className="box" ref={ref} onCancel={close}>
+    <dialog className={side ? "box accessDrawer" : "box"} ref={ref} onCancel={close}>
       <button className="dismiss" type="button" aria-label="关闭" onClick={close}>
         <X />
       </button>
@@ -302,8 +302,8 @@ function Form({ item, data, close, run, busy, error, discover }) {
     )
   if (host && (code || action === 'maintenance'))
     return (
-      <Modal close={close}>
-        <Install host={host} code={code} discovery={discover} />
+      <Modal side close={close}>
+        <Install assistant={item.assistant} host={host} code={code} discovery={discover} />
       </Modal>
     )
   if (code)
@@ -341,7 +341,7 @@ function Form({ item, data, close, run, busy, error, discover }) {
     'cancel-pair': '未使用的配对码将失效，已连接设备不受影响。',
   }
   return (
-    <Modal close={close}>
+    <Modal side={action === 'pair' || action === 'rotate'} close={close}>
       <form
         className="fields"
         onSubmit={(e) => {
@@ -627,7 +627,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
                           {page === 'devices' &&
                             x.State !== 'pending' &&
                             act('device', { host: x.Host }, '设备详情')}
-                          {fleet && !!x.Revision && !x.Expires && <button onClick={() => discover(x.Host)}>{archived(x) ? '查看历史快照' : '查看发现'}</button>}
+                          {fleet && !!x.Revision && !x.Expires && <button onClick={() => go('discovery', x.Host)}>{archived(x) ? '查看历史快照' : '查看发现'}</button>}
                           {list.buttons(x)}
                         </div>
                       </td>
@@ -670,20 +670,20 @@ function App() {
   const profile = useRef(null)
   const [shortcuts, setShortcuts] = useState([])
   useEffect(() => {
-    if (branch !== 'projects' || !data?.Space) return
+    if (branch !== 'projects' || page === 'projects' || !data?.Space) return
     let active = true
     request('catalog', { space: data.Space, operation: 'baseline' })
       .then(({ Catalog }) => { if (active) setShortcuts(Catalog.projects.filter(p => !p.parent)) })
       .catch(() => { if (active) setShortcuts([]) })
     return () => { active = false }
-  }, [branch, data?.Space])
+  }, [branch, page, data?.Space])
   const [error, warn] = useState('')
   const [busy, lock] = useState(false)
   const epoch = useRef(0)
   const mark = light
   const [target, focusHost] = useState('')
   function discover(host) {
-    go('discovery', host)
+    go('discovery', '@agent/' + host)
     refresh(data.Space)
   }
   const [sourceNotice, setSourceNotice] = useState('')
@@ -697,8 +697,8 @@ function App() {
       if (location.hash !== hash) history.pushState(null, '', location.pathname + location.search + hash)
     }
     profile.current?.hidePopover()
-    setShortcuts([])
-    unfold('')
+    if (p !== 'projects') setShortcuts([])
+    unfold(window.matchMedia('(min-width: 1101px)').matches ? (['projects','discovery','resources'].includes(p) ? p : '') : '')
     focusHost(focus)
     navigate(p)
     search('')
@@ -791,7 +791,7 @@ function App() {
       open(
         o.Pairs ? { pairs: o.Pairs } : o.Code
           ? {
-              code: o.Code,
+              code: o.Code, assistant: modal?.assistant,
               host: body.host,
               name: body.name,
               previous: data?.Devices?.find((d) => d.Host === body.host)?.Received || 0,
@@ -833,10 +833,10 @@ function App() {
   const ready = !!data?.Role
   const manage = data?.Role !== 'viewer'
   function link(id, label = pages[id][0], focus = '', Icon = pages[id][1]) {
-    const section = page === 'discovery' && (!manage || (target && target !== '@sources')) ? '@results' : target
+    const section = ['@sources', '@manual'].includes(target) ? target : ''
     const selected = page === 'devices' && focus === '@group/host' ||
       page === id && (id === 'discovery' ? section === focus :
-        id !== 'resources' || (focus ? target === focus : !target.startsWith('@group/')))
+        id === 'projects' ? !target : id !== 'resources' || (focus ? target === focus : !target.startsWith('@group/')))
     return (
       <button key={id + focus} title={label} aria-label={label} aria-current={selected ? 'page' : undefined}
         className={selected ? 'on' : ''} onClick={() => go(id, focus)}>
@@ -856,9 +856,9 @@ function App() {
         </button>
         {opened && <div className="navLeaves">
           {id === 'discovery' ? <>
-            {manage && link(id, '连接来源')}
-            {link(id, '发现结果', '@results', Stack)}
-            {manage && link(id, '已连接来源', '@sources', HardDrives)}
+            {link(id, manage ? 'Agent 接入' : '发现结果')}
+            {manage && link(id, '外部平台', '@sources', Stack)}
+            {manage && link(id, '手动接入', '@manual', Globe)}
           </> : link(id, '全部' + label)}
           {id === 'resources' && Object.entries(resourceGroups).map(([key, [name]]) =>
             link('resources', name, '@group/' + key, {
@@ -867,7 +867,7 @@ function App() {
             }[key]))}
           {children.slice(1).filter(child => child !== 'devices').map(child => link(child))}
           {id === 'projects' && shortcuts.map(p => (
-            <button key={p.id} title={p.title} aria-label={'打开项目 ' + p.title} onClick={() => go('projects', p.id)}>
+            <button key={p.id} className={page === 'projects' && target === p.id ? 'on' : ''} title={p.title} aria-label={'打开项目 ' + p.title} onClick={() => go('projects', p.id)}>
               <Cube /><span>{p.title}</span>
             </button>
           ))}
@@ -882,7 +882,6 @@ function App() {
         {link('daily')}
         {group('projects', ['projects'])}
         {group('resources', ['resources', 'devices', 'probes'])}
-        {link('events')}
         {group('discovery', ['discovery'])}
       </nav>
       <div className="sideActions">
@@ -976,8 +975,8 @@ function App() {
           <main className="content adminPage">
             <section className="between heading">
               <div>
-                <h1>{page === 'discovery' ? (!manage || (target && target !== '@sources') ? '发现结果' : target ? '已连接来源' : '连接来源') : page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
-                <p>
+                <h1>{page === 'discovery' ? (!manage ? '发现结果' : target === '@sources' ? '外部平台' : target === '@manual' ? '手动接入' : target && !target.startsWith('@') ? '发现快照' : 'Agent 接入') : page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
+                {!['daily','discovery','projects'].includes(page) && <p>
                   {space.Title} ·{' '}
                   {
                     {
@@ -995,7 +994,7 @@ function App() {
                       audit: '最近 100 条工作空间管理操作',
                     }[page]
                   }
-                </p>
+                </p>}
               </div>
               <div className="row">
                 <button className="border" aria-label="刷新" onClick={() => refresh(data.Space)}>
@@ -1022,6 +1021,7 @@ function App() {
               page,
             ) ? (
               <CatalogPage
+                setShortcuts={setShortcuts}
                 reloadDevices={() => refresh(data.Space)}
                 rescan={rescan}
                 busy={busy}
@@ -1035,7 +1035,7 @@ function App() {
                 request={request}
                 states={states}
                 query={query}
-                add={() => show({ action: 'pair' })}
+                add={(action = 'pair', host, assistant) => show({ action, host, assistant })}
               />
             ) : (
               <Records

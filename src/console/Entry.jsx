@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Cloud, Globe, HardDrives, TreeStructure } from '@phosphor-icons/react'
+import { TreeStructure } from '@phosphor-icons/react'
 import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { infrastructureName } from './discovery.js'
@@ -9,7 +9,7 @@ import { Review } from './Review.jsx'
 import { Desk } from './Desk.jsx'
 import { savedSources } from './desk.js'
 
-export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children }) {
+export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children, Modal }) {
   const [mode, show] = useState('')
   const [busy, lock] = useState(false)
   const [input, edit] = useState('')
@@ -19,15 +19,23 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   const [error, warn] = useState('')
   const active = (data.Devices || []).filter((d) => d.State !== 'revoked')
   const [confirmed, complete] = useState(null)
-  const reviewPanel = React.useRef(null)
   const receipt = React.useRef(null)
   useEffect(() => { if (confirmed) receipt.current?.scrollIntoView({ block: 'nearest' }) }, [confirmed])
   const [desk, update] = useState(null)
   const [saved, setSaved] = useState('')
   const [failure, fail] = useState(false)
-  const managing = initial === '@sources'
-  const results = initial === '@results'
-  const connecting = !managing && !results
+  const checkKind = ({ '域名与 DNS': 'domain', 'SSL 证书': 'certificate' })[mode]
+  const cloud = initial === '@sources'
+  const manualPage = initial === '@manual'
+  const home = page === 'daily'
+  const [tab, selectHost] = useState(initial.startsWith('@agent/') ? initial.slice(7) : initial === '@results' ? '@results' : '')
+  const device = active.find(d => d.Host === tab)
+  const jobs = {
+    '主机与端口': ['health_tcp', 'health_http'],
+    '数据库与缓存': ['postgres', 'redis', 'queue', 'pg_queue'],
+    '定时任务与 Worker': ['worker', 'worker_stats', 'pg_worker', 'pg_sync'],
+    'AI 助手': ['hermes', 'openclaw', 'n8n'],
+  }
   useEffect(() => {
     let live = true
     request('desk-load', { space: data.Space })
@@ -75,7 +83,6 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
     return failed
   }
   const created = catalog.projects.find((p) => p.title === result)
-  const ready = active.find((d) => d.Revision && !d.AwaitingScan && d.State === 'online')
   function open(next) {
     if (next) setSaved('')
     show(next)
@@ -131,6 +138,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
     ) {
       return warn('请填写完整的公网网址，不含端口、凭据、参数或片段。')
     }
+    if (checkKind && !/^https:\/\/[^/]+\/?$/i.test(raw)) return warn('请输入域名，不含路径。')
     try {
       const parsed = new URL(raw)
       change(parsed.href)
@@ -140,10 +148,17 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   }
   return (
     <section className="scanPage entry">
-      {!mode && connecting && (
-        <>
-          <h2>{catalog.resources.length ? '添加监控来源' : '你想先监控什么？'}</h2>
-          <small>按任意顺序连接服务器、DNS 或云平台。我们会自动整理项目，确认前不会开启监控。</small>
+      {home && <section className="taskSummary">
+        <h2>从一个已有服务开始</h2>
+        <p>安装轻量 Agent 发现服务器上的服务，也可以直接连接云平台或输入网址。确认前不会开启监控。</p>
+        <div className="row">
+          <button className="primary" onClick={() => go('discovery')}>安装 Agent</button>
+          <button className="border" onClick={() => go('discovery','@sources')}>连接外部平台</button>
+          <button className="border" onClick={() => go('discovery','@manual')}>手动接入</button>
+          {hasSources && <button onClick={() => go('discovery','@results')}>继续核对发现结果</button>}
+        </div>
+      </section>}
+      {!home && !mode && <>
           {result && (
             <div className="taskSummary" role="status">
               <b>已确认 · {result}</b>
@@ -160,55 +175,19 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
               )}
             </div>
           )}
-          {scans.length + sources.length > 0 && <button className="border" onClick={() => reviewPanel.current?.scrollIntoView({block:'nearest'})}>查看发现结果 · {scans.length} 台服务器 · {sources.length} 个平台来源</button>}
-          <JobEntry key={data.Space} {...{ catalog, data, request, reload }} current={catalog.projects[0]} />
+        {manualPage ? <>
+          <h2>选择要检查的对象</h2>
           <div className="entryOptions">
-            <section className="taskSummary">
-              <b><Globe /> 网站与接口</b>
-              <span>输入域名或网址，检查访问、解析和证书。无需安装软件。</span>
-              <button className="primary" onClick={() => open('web')}>监控网址</button>
-            </section>
-            <section className="taskSummary">
-              <b>
-                <HardDrives /> 服务器 / VPS
-              </b>
-              <span>复制一条命令安装 Agent，自动发现服务和关联网站。</span>
-              <div className="row">
-                <button className="border" onClick={add}>
-                  安装 Agent
-                </button>
-                {active.length > 0 && (
-                  <button onClick={() => (ready ? go('discovery', ready.Host) : go('devices'))}>
-                    {ready ? '核对主机' : '配对进度'}
-                  </button>
-                )}
-              </div>
-            </section>
+            {['网站','API 接口','域名与 DNS','SSL 证书', ...Object.keys(jobs)].map(name =>
+              <button key={name} className="border" onClick={() => open(name)}>{name}</button>)}
           </div>
-          <div className="entryOptions">
-            <section className="taskSummary">
-              <b>
-                <Globe /> DNS 解析
-              </b>
-              <span>从 Cloudflare 或 DigitalOcean 读取域名，匹配服务器和云应用。</span>
-              <div className="row">
-                <button className="border" onClick={() => open('dns')}>Cloudflare DNS</button>
-                <button className="border" onClick={() => open('digitalocean')}>DigitalOcean</button>
-              </div>
-            </section>
-            <section className="taskSummary">
-              <b>
-                <Cloud /> 云平台与数据库
-              </b>
-              <span>读取 Vercel、Railway、Cloudflare 和 Supabase 的项目与环境。</span>
-              <div className="row">
-                <button className="border" onClick={() => open('vercel')}>Vercel</button>
-                <button className="border" onClick={() => open('railway')}>Railway</button>
-                <button className="border" onClick={() => open('supabase')}>Supabase</button>
-                <button className="border" onClick={() => open('pages')}>Cloudflare 及其他</button>
-              </div>
-            </section>
+          <details><summary>其他方式</summary><button onClick={() => open('manual')}>手动创建空项目</button></details>
+        </> : cloud ? <>
+          <div className="between"><small>按账号维护只读授权，确认监控前可先核对发现结果。</small>
+            <button className="primary" onClick={() => open('vercel')}>＋ 新增账号</button>
           </div>
+          {!sources.length && !catalog.hosted?.length && <p>还没有连接云平台或 DNS 账号。</p>}
+          {!!catalog.hosted?.length && <Hosted {...{ catalog, data, request, reload, go, attach, connect }} />}
           {!!fresh.length && (
             <details>
               <summary><TreeStructure /> 仅核对平台域名 · {fresh.length}</summary>
@@ -218,38 +197,66 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
               </button>
             </details>
           )}
-        </>
-      )}
-      {(!connecting || hasSources || confirmed) && <div ref={reviewPanel} hidden={!!mode}>
-        <div className="row">
-          {!connecting && <button className="border" onClick={() => go('discovery')}>继续连接来源</button>}
-          <button onClick={() => go('discovery', managing ? '@results' : '@sources')}>{managing ? '查看发现结果' : '管理已连接来源'}</button>
-        </div>
+        </> : <>
+          <div className="scanTabs" aria-label="选择服务器">
+            <button aria-pressed={!tab} onClick={() => selectHost('')}>＋ 安装 Agent</button>
+            {active.map(d => <button key={d.Host} aria-pressed={d.Host === tab} onClick={() => selectHost(d.Host)}>
+              {d.Host} · {d.State === 'online' ? '在线' : d.State === 'pending' ? '待配对' : d.State === 'paired' ? '等待心跳' : '离线'}
+            </button>)}
+          </div>
+          {!tab && <>
+            <p>选择安装方式。在自己的 Linux 服务器上执行，无需提交 SSH 私钥或 root 密码。</p>
+            <div className="entryOptions">
+              <section className="taskSummary"><h2>手动命令</h2><small>复制安装命令，在服务器终端按提示输入一次性配对码。</small>
+                <button className="primary" onClick={() => add()}>获取安装命令</button></section>
+              <section className="taskSummary"><h2>智能体安装</h2><small>把不含配对码的说明交给你的智能体，配对时由你输入。</small>
+                <button className="border" onClick={() => add('pair', '', true)}>获取安装说明</button></section>
+            </div>
+          </>}
+          {device && <section className="taskSummary">
+            <div className="between"><h2>{device.Host}</h2>
+              <button className="border" disabled={device.State !== 'online' || device.Rescan === 'pending'} onClick={() => rescan([device.Host])}>
+                {device.Rescan === 'pending' ? '正在发现…' : '重新发现'}
+              </button>
+            </div>
+            <small>{device.Received ? '最近发现 ' + new Date(device.Received * 1000).toLocaleString() : '等待首次发现'}{device.Resources > 0 && ' · 已监控 ' + device.Monitored + ' / ' + device.Resources + ' 项'}</small>
+            <div className="row"><b>Agent 管理</b>
+              {device.State !== 'pending' && <button onClick={() => add('maintenance', device.Host)}>运行与维护</button>}
+              <button onClick={() => add('rotate', device.Host)}>重新配对</button>
+              {!!device.Expires && <button onClick={() => add('cancel-pair', device.Host)}>取消配对</button>}
+              {!!device.Revision && <button onClick={() => go('discovery', device.Host)}>发现快照</button>}
+            </div>
+          </section>}
+          {tab && !device && tab !== '@results' && <p>该设备已不可用，请选择其他服务器。</p>}
+        </>}
+      </>}
+      {!home && !manualPage && <div hidden={!!mode || !(cloud || device || tab === '@results')}>
         {confirmed && <section className="taskSummary" role="status" ref={receipt}>
           <b>{confirmed.text}</b>
           {confirmed.projects.map(p => <button key={p.id} onClick={() => go('projects', p.id)}>
             查看项目拓扑 · {p.title}
           </button>)}
         </section>}
-        {!confirmed && desk && !hasSources && !(managing && catalog.hosted?.length) &&
-          <p>还没有可核对的来源。连接服务器、DNS 或云平台后，在这里查看结果。</p>}
-        {desk ? hasSources && (
-          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, managing, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
+        {desk ? (cloud ? !!sources.length || !!fresh.length : hasSources) && (
+          <Desk sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}
       </div>}
-      {active.some(d => d.Revision && !d.AwaitingScan) && <details hidden={!results || !!mode}>
-        <summary>按主机单独核对</summary>
-        {children}
+      {!home && !manualPage && <details hidden={!!mode || !tab || cloud || !active.some(d => d.Revision && !d.AwaitingScan)}>
+        <summary>查看所有主机的原始发现</summary>{children}
       </details>}
-      {mode === 'web' &&
+      {jobs[mode] && <>
+        <button onClick={() => open('')}>← 返回手动接入</button>
+        <JobEntry key={mode} {...{ catalog, data, request, reload }} available={jobs[mode]} current={catalog.projects.length === 1 ? catalog.projects[0] : undefined} title={mode} />
+      </>}
+      {['web','网站','API 接口','域名与 DNS','SSL 证书'].includes(mode) &&
         (url ? (
           review({
             url,
             owner,
             domains: [new URL(url).hostname],
-            label: '公开网址',
+            label: checkKind ? mode : '公开网址', operation: checkKind,
             back: () => {
               edit(url)
               change('')
@@ -258,18 +265,19 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
         ) : (
           <form className="reviewFlow" onSubmit={read}>
             <label>
-              公开网址
+              {['网站','web'].includes(mode) ? '公开网址' : mode}
               <input
                 type="text"
                 inputMode="url"
                 required
                 autoFocus
                 value={input}
-                placeholder="https://example.com/health"
+                placeholder={checkKind ? 'example.com' : 'https://example.com/health'}
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
-            <small>输入有权监控的公网域名或完整网址。省略协议时使用 HTTPS。保留具体路径，确认后首次检测。</small>
+            <small>{checkKind === 'domain' ? '只检查 DNS 解析和可查询的注册到期时间。' : checkKind ? '只检查 HTTPS 证书及其有效期。' : '检查 DNS 与网页响应，HTTPS 入口同时检查证书。'}</small>
+            {!checkKind && <small>输入有权监控的公网网址。省略协议时使用 HTTPS。保留具体路径，确认后首次检测。</small>}
             {error && (
               <p role="alert" className="red">
                 {error}
@@ -306,15 +314,10 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
         </form>
       )}
       {mode === 'changes' && review({ domains: fresh.map((r) => r.domain), label: '增量发现', back: () => open('') })}
-      {connect.provider && <Hosted key={mode} {...{ catalog, data, request, reload, go, attach, connect }} />}
-      {!mode && managing && !!catalog.hosted?.length && <section>
-        <h2>已连接平台与授权管理 · {catalog.hosted.length}</h2>
-        <Hosted {...{ catalog, data, request, reload, go, attach, connect }} />
-      </section>}
-      {!mode && connecting && <details>
-        <summary>其他方式</summary>
-        <button onClick={() => open('manual')}>手动创建空项目</button>
-      </details>}
+      {connect.provider && <Modal side close={connect.close}>
+        <h2>新增外部平台账号</h2>
+        <Hosted key={mode} {...{ catalog, data, request, reload, go, attach, connect }} />
+      </Modal>}
     </section>
   )
 }

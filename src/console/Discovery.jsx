@@ -43,7 +43,7 @@ function matches(n, text) {
     .toLowerCase()
     .includes(text.toLowerCase().trim())
 }
-export function Table({ items, columns, values, select, renderLast, filters, filterKey }) {
+export function Table({ items, columns, values, select, renderLast, filters, filterKey, inline, expanded, detail }) {
   const [filter, set] = useState('')
   const rows = items.filter((x) => !filter || values(x)[1] === filter)
   const table = useTable(rows, columns, values, filterKey ?? filter)
@@ -62,6 +62,7 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
         </div>
         {table.sortMenu}
       </div>
+      {detail && expanded && !table.items.includes(expanded) && detail}
       {rows.length ? (
         <div className="records">
           <table>
@@ -70,11 +71,12 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
             </thead>
             <tbody>
               {table.items.map((item, i) => (
-                <tr key={i}>
+                <React.Fragment key={item.key || i}>
+                <tr>
                   {values(item).map((x, j) => (
                     <td key={j} data-field={columns[j]}>
                       {j === 0 && select ? (
-                        <button onClick={() => select(item)}>{x}</button>
+                        <button aria-expanded={inline ? expanded === item : undefined} onClick={() => select(item)}>{x}{inline && (expanded === item ? ' ▴' : ' ▾')}</button>
                       ) : j === columns.length - 1 && renderLast ? (
                         renderLast(item)
                       ) : (
@@ -83,6 +85,8 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
                     </td>
                   ))}
                 </tr>
+                {detail && expanded === item && <tr className="inlineAsset"><td colSpan={columns.length}>{detail}</td></tr>}
+                </React.Fragment>
               ))}
             </tbody>
           </table>
@@ -125,7 +129,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
     return (
       <button
         key={n.key}
-        title={n.name}
+        title={n.name + ' · ' + describe(n, scan)}
         className="scanNode"
         data-related={node.checks && connections.some(c => c.key === n.key)}
         aria-pressed={node.key === n.key}
@@ -135,19 +139,23 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         <small>{cross || n.provider ? origin(n) : kinds[n.kind]}</small>
         <b>{n.name}</b>
         <small className={n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
-          {describe(n, scan)}
+          {n.checks?.length && n.latest && !scan.trial
+            ? ({ ok: '正常', bad: '异常', warn: '需关注', unknown: '未知' }[n.latest.State] || '待验证')
+            : describe(n, scan)}
         </small>
       </button>
     )
   }
-  function path({ chain, proof }, i) {
+  function path({ chain, proof }, i, host) {
+    const domain = chain.find(n => n.kind === 'domain')
+    const route = host && domain && !chain.includes(host) ? [domain, host, ...chain.filter(n => n !== domain)] : chain
     const cross = proof.startsWith('manual:')
     return (
       <div className="scanRoute" key={i}>
         <div className="chain">
-          {chain.map((n, j) => (
+          {route.map((n, j) => (
             <React.Fragment key={n.key}>
-              {j > 0 && <ArrowRight />}
+              {j > 0 && <span className="routeLine" data-flow={!scan.trial && n.latest?.State === 'ok' && route[j-1].latest?.State === 'ok'}><ArrowRight /></span>}
               {card(n, cross)}
             </React.Fragment>
           ))}
@@ -163,17 +171,17 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   return (
     <div className="scanGrid">
       <div className="scanCanvas" ref={canvas}>
-        {links.map(path)}
+        {links.map((p,i) => path(p,i))}
         {lanes.map(({ name, host, paths, other }) => (
           <section className="hostLane" key={name || 'scan'}>
             {model.lanes.length > 1 && <h3>{name || '独立接入'}</h3>}
-            {host && (
+            {host && !paths.some(p => p.chain.some(n => n.kind === 'domain')) && (
               <div className="scanHost">
                 <small>宿主机 · 关联 {host.projects.length} 个项目</small>
                 {card(host)}
               </div>
             )}
-            {paths.map(path)}
+            {paths.map((p,i) => path(p,i,host))}
             {other.length > 0 && (
               <>
                 <small>其他资源 · {other.length}</small>
@@ -425,7 +433,7 @@ export function Discovery({ data, initial, request, query, states, add, initiali
         <h3>尚无设备</h3>
         <p>接入 Linux Agent 后，在这里查看项目和依赖关系。</p>
         {data.Role !== 'viewer' && (
-          <button className="primary" onClick={add}>
+          <button className="primary" onClick={() => add()}>
             安装 Agent
           </button>
         )}

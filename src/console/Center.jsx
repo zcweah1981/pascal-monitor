@@ -481,7 +481,7 @@ export function Impact({ event, catalog, go }) {
       </p>
       <small>
         {event.Rule === 'authorization'
-          ? '平台同步已暂停，网站和数据库检查独立运行。请到安装与集成更新授权，再核对最新部署。'
+          ? '平台同步已暂停，网站和数据库检查独立运行。请到接入管理更新授权，再核对最新部署。'
           : event.Rule === 'offline'
           ? '设备离线仅表示内部读数中断，公网结果独立判断。请先核对这台主机的 Agent 和网络，其他主机按各自的读数判断。'
           : event.Rule.startsWith('probe:')

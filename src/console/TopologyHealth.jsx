@@ -94,7 +94,7 @@ function CoverageDetail({ node, info, go, review }) {
       label === 'DNS 正常 · 到期待核实' ? '域名可以解析，注册到期时间尚未核实。请在注册商处核对续费日期。' :
       label === '跳转待核实' ? '检查停在跳转响应。请核对最终网址或设置跳转断言。' :
       label === '部署中' ? '等待平台报告部署结果，当前版本能否访问请查看公网入口。' :
-      label === '授权受限' ? '请在安装与集成核对只读权限。' :
+      label === '授权受限' ? '请在接入管理核对只读权限。' :
       label === '等待首检' ? (group === '等待首检' ? explanations[label] : '首检已超时，请核对采集来源和检查计划。') : '请核对采集来源和最近检查时间，当前无法判断服务是否正常。'}</small> : null
   return <div className="impactList">
     <b>{group} · {hint.title}</b>

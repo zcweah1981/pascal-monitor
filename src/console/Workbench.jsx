@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
-import { Table, Topology } from './Discovery.jsx'
+import { useTable } from '../prototype/Table.jsx'
+import { Topology } from './Discovery.jsx'
 import { describe, kinds, routes } from './discovery.js'
 import { Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Impact, Candidates } from './Center.jsx'
@@ -190,22 +191,39 @@ function Strategy({ board, project, list, data, request, reload }) {
   )
 }
 
-function Timeline({ board, list, query, jump }) {
-  const names = new Map(list.map((n) => [n.key, n.name]))
-  const values = (t) => [
-    when(t.At), t.Action, t.Name || names.get(t.Key),
-    t.Rule.startsWith('probe:') ? '外部探针 · ' + t.Rule.slice(6) : rules[t.Rule], t.Message || '—',
-  ]
-  const rows = (board.Timeline || []).filter((t) =>
-    values(t).join(' ').toLowerCase().includes(query.trim().toLowerCase()),
-  )
-  return (
-    <section className="scanPage">
-      <h2>故障时间线</h2>
-      <small>点击时间回放该时刻。{board.Truncated ? '仅显示最近 500 条变化，请缩短时间范围。' : ''}</small>
-      <Table items={rows} values={values} columns={['时间', '动作', '资源', '来源', '触发原因']} select={jump} />
-    </section>
-  )
+function Timeline({ board, list, query, jump, catalog, go, request, space }) {
+  const nodes = new Map(list.map(n => [n.key, n]))
+  const incidents = new Map()
+  for (const step of board.Timeline || []) {
+    if (!incidents.has(step.ID)) incidents.set(step.ID, [])
+    incidents.get(step.ID).push(step)
+  }
+  const groups = [...incidents.values()].filter(steps => steps.some(t =>
+    [t.Name || nodes.get(t.Key)?.name, t.Action, t.Message, rules[t.Rule], when(t.At)].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
+  const [active, setActive] = useState('')
+  const page = useTable(groups, [], null, query)
+  return <section className="scanPage">
+    <h2>故障时间线</h2>
+    <small>按事件合并所选时段内的记录。点击时间查看当时的拓扑。{board.Truncated && '最多显示最近 500 条变化。'}</small>
+    {!groups.length && <p>这个时段没有匹配的事件变化。</p>}
+    {page.items.map(steps => {
+      const last = steps[0]
+      const first = steps.at(-1)
+      const node = nodes.get(last.Key)
+      const event = catalog?.events?.find(e => e.ID === last.ID)
+      return <details className="incidentSteps" key={last.ID} name="incident"
+        onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
+        <summary>{last.Name || node?.name || '历史资源'} · {first.Message || rules[last.Rule] || '外部探针'} · {last.Action} · {when(last.At)}</summary>
+        <ol>{[...steps].reverse().map((t,i) => <li key={i}>
+          <button onClick={() => jump(t)}>{when(t.At)} · {t.Action}</button> {t.Message}
+        </li>)}</ol>
+        {event && <button className="border" onClick={() => go('events', last.ID)}>处理与投递记录</button>}
+        {active === last.ID && node && request && <Trend resource={node} space={space} request={request} cursor={event?.Opened || first.At} />}
+        {active === last.ID && event && <Impact {...{event,catalog,go}} />}
+      </details>
+    })}
+    {page.pager}
+  </section>
 }
 
 function Replay({ board, list, request, space, project, hours, query, openView, initial }) {
@@ -397,7 +415,6 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const [failed, warn] = useState(false)
   const [policy, edit] = useState(false)
   const [initial, jump] = useState(null)
-  const [fault, inspect] = useState('')
   const [metric, pick] = useState('')
   const [against, compare] = useState('')
   const [period, changePeriod] = useState(1)
@@ -428,8 +445,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const waiting = services.filter(n => !n.latest?.At)
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
-  const event = incidents.find((e) => e.ID === fault) || incidents[0]
-  const resource = monitored.find((n) => n.key === (metric || focus)) || services[0] || monitored[0]
+  const resource = monitored.find(n => n.key === (metric || focus)) || services[0] || monitored[0]
   const peer = monitored.find(n => n.key === against && n.key !== resource?.key)
   const valid = board != null
   return (
@@ -496,83 +512,14 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
           )}
           {view === '事件记录' && (
             <div className="dailyMonitor">
-              <section className="briefing">
-                <div>
-                  <small>
-                    当前状态 · {summary(list)} · {recent.length} / {monitored.length} 项有近期读数
-                  </small>
-                  <h2>
-                    {event
-                      ? index.get(event.Key).name + ' · ' + event.Message
-                      : monitored.length
-                        ? '当前没有活动告警'
-                        : '尚未启用监控'}
-                  </h2>
-                  <p>
-                    公网入口 · {services.length ? summary(services) : '未配置'}　内部运行 ·{' '}
-                    {inside.length ? summary(inside) : '未配置'}　共享资源 ·{' '}
-                    {list.filter((n) => n.projects.length > 1).length}
-                  </p>
-                </div>
-                <button className="primary" onClick={() => openView('拓扑图', index.get(event?.Key))}>
-                  查看拓扑图 <ArrowRight />
-                </button>
-              </section>
-              <div className="split">
-                <section>
-                  <div className="between">
-                    <h2>监控资源 · {monitored.length}</h2>
-                    <button onClick={() => openView('明细表')}>
-                      全部明细 <ArrowRight />
-                    </button>
-                  </div>
-                  {monitored
-                    .slice()
-                    .sort((a, b) => Number(a.latest?.State === 'ok') - Number(b.latest?.State === 'ok'))
-                    .slice(0, 6)
-                    .map((n) => (
-                      <button key={n.key} className="item between" onClick={() => { pick(n.key); openView('性能', n) }}>
-                        <span>
-                          <b>{n.name}</b>
-                          <small>
-                            {n.host} · {kinds[n.kind]} · {when(n.latest?.At)}
-                          </small>
-                        </span>
-                        <span className={'signal-' + n.latest?.State}>{describe(n)}</span>
-                      </button>
-                    ))}
-                  {!monitored.length && <small>仅登记资源不产生读数</small>}
-                </section>
-                <section>
-                  <div className="between">
-                    <h2>活动告警 · {incidents.length}</h2>
-                    <button onClick={() => go('events')}>
-                      全部事件 <ArrowRight />
-                    </button>
-                  </div>
-                  {incidents.slice(0, 6).map((e) => (
-                    <button key={e.ID} className="item between" onClick={() => inspect(e.ID)}>
-                      <span>
-                        <b>{e.Message}</b>
-                        <small>
-                          {index.get(e.Key).name} · {when(e.Opened)}
-                        </small>
-                      </span>
-                      <span className={e.Actor ? 'warn' : 'red'}>{e.Actor ? '已确认' : '待处理'}</span>
-                    </button>
-                  ))}
-                  {!incidents.length && <small>无活动告警</small>}
-                </section>
-              </div>
-              {event && (
-                <Impact
-                  event={event}
-                  catalog={catalog}
-                  go={(page, key) => (page === 'projects' && index.has(key) ? openView('拓扑图', index.get(key)) : go(page, key))}
-                />
-              )}
+              {incidents.length > 0 && <section>
+                <h3>仍在处理 · {incidents.length}</h3>
+                {incidents.map(e => <button className="item between" key={e.ID} onClick={() => go('events',e.ID)}>
+                  {index.get(e.Key).name} · {e.Message} <ArrowRight />
+                </button>)}
+              </section>}
               <Timeline
-                {...{ board, list, query }}
+                {...{ board, list, query, catalog, request, space, go }}
                 jump={(t) => {
                   jump(t)
                   openView('回放')
@@ -583,25 +530,26 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
           {view === '性能' &&
             (resource ? (
               <section className="event">
-                <div className="between">
-                  <h2>性能趋势</h2>
-                  <ResourcePicker nodes={monitored} value={resource.key} choose={pick} />
-                </div>
-                <p>
-                  {kinds[resource.kind]} · {describe(resource)} · 每 {resource.checks[0].seconds} 秒
-                </p>
+                {monitored.map(n => <React.Fragment key={n.key}>
+                <button className="item between" aria-expanded={n === resource && metric !== null}
+                  onClick={() => {pick(n === resource && metric !== null ? null : n.key); compare('')}}>
+                  <b>{n.name}</b> <span>{kinds[n.kind]} · {describe(n)} {n === resource && metric !== null ? '▴' : '▾'}</span>
+                </button>
+                {n === resource && metric !== null && <div className="metricBody">
                 {monitored.length > 1 && <div className="row">
                   <label>对照资源 <ResourcePicker compare nodes={monitored.filter(n=>n.key !== resource.key)}
                     value={peer?.key || ''} choose={compare} /></label>
                   <small>同一时段对照各自的单位与峰值。同步波动只是排查线索。</small>
                 </div>}
-                <Trend key={resource.key} {...{ resource, space, request }} expanded
+                <Trend key={resource.key} policy={board.Effective?.[resource.key]} {...{ resource, space, request }} expanded
                   shared={peer ? {period, changePeriod} : null} />
                 {peer && <>
                   <h3>{peer.name} · {kinds[peer.kind]}</h3>
-                  <Trend key={'peer:'+peer.key} resource={peer} {...{ space, request }} expanded
+                  <Trend key={'peer:'+peer.key} resource={peer} policy={board.Effective?.[peer.key]} {...{ space, request }} expanded
                     shared={{period, changePeriod}} />
                 </>}
+                </div>}
+                </React.Fragment>)}
               </section>
             ) : (
               <div className="empty">项目尚无监控资源</div>

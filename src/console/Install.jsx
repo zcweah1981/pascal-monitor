@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Copy, DownloadSimple, ArrowRight } from '@phosphor-icons/react'
 import { installCommand, quickCommand, remoteOrigin } from './install.js'
 
-export function Install({ host, code, discovery }) {
+export function Install({ host, code, discovery, assistant }) {
   const [resident, select] = useState(false)
   const [mode, set] = useState('host')
   const [quick, setQuick] = useState(true)
@@ -22,7 +22,7 @@ export function Install({ host, code, discovery }) {
     <section className="taskSummary" role="status">
       <strong>请先配置目标主机可访问的 HTTPS 地址</strong>
       <p>当前地址不能用于跨主机安装。127.0.0.1 和 localhost 在 VPS 上指向它自己。请为控制台配置可达的域名和受目标主机信任的证书，再从该地址登录并获取安装命令。</p>
-      <small>也可以先在「安装与集成」中监控公网网址，无需 Agent。</small>
+      <small>也可以先在「接入管理」中监控公网网址，无需 Agent。</small>
       {code && <details><summary>已配置可信地址，手动配对</summary><small>仅在目标主机的配对提示中输入一次性配对码，5 分钟内有效。</small><code>{code}</code></details>}
     </section>
   )
@@ -201,6 +201,10 @@ export function Install({ host, code, discovery }) {
       {command ? (
         <>
           <pre>{command}</pre>
+          {assistant && action === 'install' && <button className="primary" onClick={() => copy(
+            '请在我指定的 Linux 主机 ' + host + ' 上核对系统和安装范围，确认无冲突后执行以下命令。遇到权限或配对提示时停下让我在终端输入，不要收集凭据。\n' + command,
+            '已复制智能体安装说明，不含配对码'
+          )}>复制智能体安装说明</button>}
           <button className="border" onClick={() => copy(command, '已复制命令')}>
             <Copy />
             {action === 'install' ? '复制安装命令' : '复制命令'}

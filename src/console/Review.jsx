@@ -16,7 +16,7 @@ export function PreviewPaths({ plan, schedule, cloud }) {
   return (
     <div className="reviewPaths">
       {nodes
-        .filter((n) => n.kind === 'domain')
+        .filter((n) => n.kind === 'domain' || (n.kind === 'certificate' && !nodes.some(d => d.kind === 'domain' && d.name === n.name)))
         .map((d) => {
           const group = nodes.filter((n) => n.name.split('/')[0] === d.name)
           return (
@@ -27,7 +27,7 @@ export function PreviewPaths({ plan, schedule, cloud }) {
                 const Icon = icons[kind]
                 return (
                   <React.Fragment key={n.key}>
-                    {kind !== 'domain' && <ArrowRight />}
+                    {kind !== d.kind && <ArrowRight />}
                     <button
                       type="button"
                       className="scanNode"
@@ -74,6 +74,7 @@ export function Review({
   pending,
   collect,
   url,
+  operation,
   hosted,
   binding,
   label,
@@ -134,7 +135,7 @@ export function Review({
           ...target,
           target: targetURL,
         }))
-        const plan = sites.length ? (await request('web-preview', { space, generation, sites })).Plan : null
+        const plan = sites.length ? (await request('web-preview', { space, generation, sites, operation })).Plan : null
         preview({ plan, generation, target, name: prior?.title || title.trim() })
       } else {
         const previewId = review.plan?.id

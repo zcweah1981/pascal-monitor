@@ -100,6 +100,17 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 		if e != nil || scheme != "" && scheme != protocol || site.Name != "" && site.Title != "" {
 			return badBody
 		}
+		if in.Operation != "" {
+			if (in.Operation != "domain" && in.Operation != "certificate") || protocol != "https" || len(batch) != 1 {
+				return badBody
+			}
+			for _, n := range scan.Graph.Candidates {
+				if n.Kind == "site" && strings.Contains(n.Name, "/") {
+					return badBody
+				}
+			}
+			scan.Graph.Edges = nil
+		}
 		scheme = protocol
 		title := site.Title
 		for _, p := range c.Projects {
@@ -114,6 +125,9 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 			return conflict
 		}
 		for _, n := range scan.Graph.Candidates {
+			if in.Operation != "" && n.Kind != in.Operation {
+				continue
+			}
 			// Multiple paths on one domain can be reviewed in separate batches.
 			if seen[n.Key] {
 				return badBody

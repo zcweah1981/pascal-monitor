@@ -163,7 +163,7 @@ function Related({ n, catalog, go }) {
   )
 }
 
-function History({ events }) {
+function History({ events, go }) {
   const [query, search] = useState('')
   const values = (e) => [e.Message, phases[e.Phase], when(e.Opened), when(e.Ended), e.Actor || '—']
   return (
@@ -185,6 +185,7 @@ function History({ events }) {
             )}
             columns={['事件', '处理状态', '触发时间', '结束时间', '确认人']}
             values={values}
+            select={e => go('events', e.ID)}
           />
         </>
       )}
@@ -363,16 +364,9 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
       </div>
       <div className="row">
         <small>项目归属</small>
-        {catalog.projects
-          .filter((p) => n.projects.includes(p.title))
-          .map((p) => (
-            <button key={p.id} className="border" onClick={() => go('projects', '@impact/'+p.id+'/'+n.key)}>
-              {p.title}
-            </button>
-          ))}
-        {!n.lifecycle && (n.projects.length
-          ? <button onClick={locate}>定位拓扑</button>
-          : <span>{n.kind === 'host' ? '独立主机' : '尚未关联项目'}</span>)}
+        {n.projects.length ? <span>{n.projects.join('、')}</span>
+          : !n.lifecycle && <span>{n.kind === 'host' ? '独立主机' : '尚未关联项目'}</span>}
+        {locate && !n.lifecycle && !!n.projects.length && <button onClick={locate}>定位拓扑</button>}
         {n.lifecycle && !n.projects.length && <span>已解除归属</span>}
       </div>
       {children}
@@ -462,7 +456,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
               {policy.Recoveries} 次
             </small>
           )}
-          <Trend resource={n} request={request} space={data.Space} recent={failed ? undefined : recent} />
+          <Trend resource={n} request={request} space={data.Space} policy={policy} recent={failed ? undefined : recent} />
         </>
       ) : (
         n.lifecycle ? (
@@ -472,12 +466,12 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
               {n.lifecycle.Status === 'archived' && (n.lifecycle.Monitored ? ' · 归档前已监控' : ' · 归档前仅登记')}。
               已停用检查，历史按保留策略展示。
             </p>
-            <Trend resource={n} request={request} space={data.Space} recent={failed ? undefined : recent} />
+            <Trend resource={n} request={request} space={data.Space} policy={policy} recent={failed ? undefined : recent} />
           </>
         ) : <p>此资源仅登记，未启用监控。</p>
       )}
       {!n.lifecycle && <Related n={n} catalog={catalog} go={go} />}
-      {info && <History events={info.Events || []} />}
+      {info && <History go={go} events={info.Events || []} />}
     </section>
   )
 }

@@ -187,7 +187,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   return <section className="hosted">
     {!project && !connect?.provider && <div className="between">
       <div><b><Cloud /> 托管应用与数据库</b><small>Vercel、Railway、Cloudflare、Supabase 与数据库</small></div>
-      {!step && editable && <button className="border" onClick={() => connect ? connect.open() : reset(1)}>连接平台</button>}
+      {!step && editable && !connect && <button className="border" onClick={() => connect ? connect.open() : reset(1)}>连接平台</button>}
     </div>}
     {!!step && <fieldset disabled={busy}>
       <div className="between">
@@ -196,7 +196,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       </div>
       {step === 1 && <>
         <label>来源平台<select value={provider} onChange={e => {pick(e.target.value); reset(1)}}>
-          {Object.entries(platforms).filter(([k]) => !connect || ['dns','digitalocean'].includes(k) === ['dns','digitalocean'].includes(connect.provider)).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
+          {Object.entries(platforms).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
         </select></label>
         {provider === 'database' ? <p><ShieldCheck /> {guide}</p> : <>
         <small><ShieldCheck /> API 令牌 · Pascal 仅读取数据。OAuth 一键授权暂未开放。</small>

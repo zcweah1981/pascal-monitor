@@ -211,3 +211,33 @@ func TestDelayedWebReading(t *testing.T) {
 	scanCount(t, db, 1, "select count(*) from samples")
 	scanCount(t, db, 0, "select count(*) from incidents")
 }
+
+func TestSinglePublicCheck(t *testing.T) {
+	for kind, check := range map[string]string{"domain": "dns", "certificate": "tls"} {
+		t.Run(kind, func(t *testing.T) {
+			db := fleetStore(t)
+			in := input{Space: "a", Title: "官网", Target: "https://shop.example/", Operation: kind}
+			for _, invalid := range []input{
+				{Space: "a", Title: "官网", Target: "https://shop.example/path", Operation: kind},
+				{Space: "a", Title: "官网", Target: "https://shop.example/", Operation: "other"},
+			} {
+				if _, err := db.manage("web-preview", "admin", invalid); err == nil {
+					t.Fatal("accepted invalid selection")
+				}
+			}
+			o, err := db.manage("web-preview", "admin", in)
+			if err != nil || len(o.Plan.Web) != 1 || o.Plan.Web[0].Kind != kind {
+				t.Fatal("preview", err)
+			}
+			scanCount(t, db, 0, "SELECT count(*) FROM checks")
+			ticket := input{Space: "a", PreviewID: o.Plan.ID}
+			for range 2 {
+				if _, err = db.manage("web-confirm", "admin", ticket); err != nil {
+					t.Fatal(err)
+				}
+			}
+			scanCount(t, db, 1, "SELECT count(*) FROM checks")
+			scanCount(t, db, 1, "SELECT count(*) FROM checks WHERE kind='"+check+"'")
+		})
+	}
+}

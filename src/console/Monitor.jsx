@@ -127,7 +127,28 @@ function SiteChanges({ rows }) {
   </section>
 }
 
-export function Trend({ resource, space, request, expanded = false, cursor = 0, recent, shared }) {
+function MetricRange({ metric, policy, point }) {
+  const explanation = {
+    CPU: '处理器的使用比例，持续偏高可能拖慢请求。',
+    Memory: '内存使用比例，持续偏高时请检查进程和容器。',
+    Disk: '系统根分区已用空间占比。',
+    MS: '一次检查的响应时间，越低越快。',
+    Days: 'TLS 证书剩余有效期，与域名注册到期不同。',
+  }[metric]
+  if (!explanation || !point) return null
+  const limit = policy?.[({ MS: 'Latency', Days: 'TLS' })[metric] || metric]
+  const unit = fields[metric][1]
+  const last = value(point, metric)
+  const expiry = metric === 'Days'
+  const outside = expiry ? last < limit : last >= limit
+  return <div className="metricRange" title={explanation}>
+    <b>{fields[metric][0]} · {fixed(last)} {unit}</b>
+    {limit > 0 ? <span className={outside ? 'warn' : ''}>当前策略 · {expiry ? '低于' : '达到'} {limit} {unit} 提醒 · {outside ? '超出参考范围' : '范围内'}</span>
+      : <small>{explanation}</small>}
+  </div>
+}
+
+export function Trend({ resource, space, request, expanded = false, cursor = 0, recent, shared, policy }) {
   const [localResolution, precision] = useState(''),
     [localPeriod, localRange] = useState(1),
     [metric, choose] = useState(''),
@@ -241,6 +262,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
               </option>
             ))}
           </select>
+          <MetricRange metric={selected} policy={policy} point={series.at(-1)} />
           <Spark points={rows} metric={selected} />
           {!!cursor && resource.kind === 'site' && <SiteChanges rows={rows} />}
           {rows.some(p => p.Job?.Received) && <small>包含离线补传读数，按采样时间显示。历史补传不会触发或解除当前告警。</small>}
@@ -558,6 +580,8 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           <button className="border" onClick={() => go('notifications')}>设置并试发通知</button>
         </div>
       )}
+      <details className="briefStats" open={!!(coverage?.Failed || coverage?.Uncertain || coverage?.Unavailable)}>
+      <summary>监控覆盖与通知 · {monitored} / {resources.length} 项已设检查{blind > 0 && ' · ' + blind + ' 项盲区'}</summary>
       {projects.length > 0 && <small>
         近 24 小时新增 {opened} 条 · 恢复 {recovered} 条 · 持续超 24 小时 {ongoing} 条 · 到期提醒 {expiry} 条
         {!catalog.brief && events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
@@ -585,6 +609,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           <span className="row">多点对照 <ArrowRight /></span>
         </button>
       )}
+      </details>
       <div className="split">
         <section>
           <h2>项目状态</h2>
@@ -614,7 +639,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           </div>
           {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
           {groupsPage.items.map(({ event: e, projects: affected, count }) => (
-            <button key={e.ID} className="item between" onClick={() => go('events', e.ID)}>
+            <details key={e.ID} className="incidentSteps" name="brief-events"><summary className="item between">
               <span>
                 <b>{e.Message}</b>
                 <small>
@@ -622,7 +647,12 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
                 </small>
               </span>
               <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
-            </button>
+            </summary>
+              <p>{when(e.Opened)} · {e.Message}</p>
+              {e.Actor && <p>{e.Actor} 已确认</p>}
+              <p>可能影响 · {[...affected].join('、') || '归属待核对'}</p>
+              <button className="border" onClick={() => go('events',e.ID)}>查看影响与处理告警</button>
+            </details>
           ))}
           {groupsPage.pager}
           {!pending.length && <small>没有待处理事件</small>}

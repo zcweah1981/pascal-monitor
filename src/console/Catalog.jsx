@@ -433,14 +433,14 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     if (busy) return
     const d = data.Devices.find(d => d.Host === n.host)
     setReviewError('')
-    if (!d || d.State !== 'online' || d.AwaitingScan) return setReviewError('设备暂无可用快照，请在安装与集成中重新发现。')
+    if (!d || d.State !== 'online' || d.AwaitingScan) return setReviewError('设备暂无可用快照，请在接入管理中重新发现。')
     lock(true)
     try {
       const {Scan} = await request('discovery', {space:data.Space, host:d.Host, revision:d.Revision})
       const row = reviewScan(Scan,catalog).rows.find(r => r.key === n.key)
       if (!row?.prior || row.prior.checks.length || row.node.excluded || row.lifecycle || row.change === '证据不完整' ||
         row.node.evidence === 'systemd-oneshot' || row.node.evidence !== n.evidence || Date.now()/1000-Scan.received>900)
-        return setReviewError('快照过期、证据不足或资源已变化。请在安装与集成中重新发现并核对。')
+        return setReviewError('快照过期、证据不足或资源已变化。请在接入管理中重新发现并核对。')
       startReview({...Scan,focusKey:n.key})
     } catch { setReviewError('未能取得最新发现，请刷新重试。') }
     finally { lock(false) }
@@ -572,6 +572,59 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const selected = visible.find((n) => n.key === key)
   const activeEvent = selected && catalog.events?.find(e=>e.Key===selected.key && !e.Ended)
   const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '按需等待', '仅登记']
+  const asset = selected && (
+    <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
+      locate={project ? () => openView('拓扑图', selected) : null} schedule={schedule(selected.checks)}>
+      {project && <button className="border" onClick={() => go('resources', selected.key)}>进入资源详情</button>}
+      {!selected.lifecycle && <CapacityDetail node={selected} {...{catalog,go}} />}
+      {!selected.lifecycle && selected.host && ['container','database'].includes(selected.kind) &&
+        <ContainerProbes node={selected} {...{ catalog, data, request, reload, go }} />}
+      {!selected.lifecycle && <CoverageAdvice catalog={catalog} event={activeEvent} node={selected} info={coverageByKey.get(selected.key)} go={go} review={focusReview} />}
+      {!selected.lifecycle && <ProjectEffects node={selected} catalog={catalog} go={go} event={activeEvent}
+        collapsed={!activeEvent && !capacityRisks(selected).length && !['warn','bad'].includes(selected.latest?.State) && !coverageByKey.get(selected.key)?.depth?.attention} />}
+      {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
+        changed={(next) => {
+          resetFilters()
+          if (!project) showStage(next)
+          select('')
+          reload()
+          reloadDevices()
+        }} />}
+      {!selected.lifecycle && selected.protocol && (
+        <WebsiteRule key={generation} node={selected} {...{ data, generation, request, reload }} />
+      )}
+      {!selected.lifecycle && selected.protocol && (
+        <div className="row">
+          检查协议 · {selected.protocol.toUpperCase()}
+          {selected.host && data.Role !== 'viewer' && (
+            <button
+              className="border"
+              disabled={busy}
+              onClick={async () => {
+                lock(true)
+                warn('')
+                try {
+                  await request('protocol', {
+                    space: data.Space,
+                    target: selected.key,
+                    name: selected.protocol === 'https' ? 'http' : 'https',
+                  })
+                  reload()
+                } catch (e) {
+                  warn(e.message)
+                } finally {
+                  lock(false)
+                }
+              }}
+            >
+              切换到 {selected.protocol === 'https' ? 'HTTP' : 'HTTPS'}
+            </button>
+          )}
+          {error && <small role="alert">{error}</small>}
+        </div>
+      )}
+    </Asset>
+  )
   return (
     <section className="scanPage">
       {reviewError && <p role="alert">{reviewError}</p>}
@@ -596,7 +649,9 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
         <div className="between scanGroups">
           <div className="row">
             <button onClick={() => choose()}>全部项目</button>
-            <h2>{projects.find(p => p.id === project.parent)?.title || project.title}</h2>
+            <select aria-label="切换项目" value={project.parent || project.id} onChange={e => go('projects', e.target.value)}>
+              {projects.filter(p => !p.parent).map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+            </select>
             <Environments {...{ project, catalog, data, choose, request, reload, Modal }} />
             <small>{hosts.length > 0 && hosts.length + ' 台主机 · '}{list.length} 项资源</small>
           </div>
@@ -749,58 +804,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
             </Topology>
           ) : (
             <>
-              {selected && (
-                <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
-                  locate={() => project ? openView('拓扑图', selected) : go('projects', selected.key)} schedule={schedule(selected.checks)}>
-                  {!selected.lifecycle && <CapacityDetail node={selected} {...{catalog,go}} />}
-                  {!selected.lifecycle && selected.host && ['container','database'].includes(selected.kind) &&
-                    <ContainerProbes node={selected} {...{ catalog, data, request, reload, go }} />}
-                  {!selected.lifecycle && <CoverageAdvice catalog={catalog} event={activeEvent} node={selected} info={coverageByKey.get(selected.key)} go={go} review={focusReview} />}
-                  {!selected.lifecycle && <ProjectEffects node={selected} catalog={catalog} go={go} event={activeEvent}
-                    collapsed={!activeEvent && !capacityRisks(selected).length && !['warn','bad'].includes(selected.latest?.State) && !coverageByKey.get(selected.key)?.depth?.attention} />}
-                  {selected.provider && !selected.lifecycle ? <small>请在所属项目的托管服务中断开授权。</small> : <Lifecycle node={selected} {...{ data, generation, Modal, request, go, reloadDevices }}
-                    changed={(next) => {
-                      resetFilters()
-                      if (!project) showStage(next)
-                      select('')
-                      reload()
-                      reloadDevices()
-                    }} />}
-                  {!selected.lifecycle && selected.protocol && (
-                    <WebsiteRule key={generation} node={selected} {...{ data, generation, request, reload }} />
-                  )}
-                  {!selected.lifecycle && selected.protocol && (
-                    <div className="row">
-                      检查协议 · {selected.protocol.toUpperCase()}
-                      {selected.host && data.Role !== 'viewer' && (
-                        <button
-                          className="border"
-                          disabled={busy}
-                          onClick={async () => {
-                            lock(true)
-                            warn('')
-                            try {
-                              await request('protocol', {
-                                space: data.Space,
-                                target: selected.key,
-                                name: selected.protocol === 'https' ? 'http' : 'https',
-                              })
-                              reload()
-                            } catch (e) {
-                              warn(e.message)
-                            } finally {
-                              lock(false)
-                            }
-                          }}
-                        >
-                          切换到 {selected.protocol === 'https' ? 'HTTP' : 'HTTPS'}
-                        </button>
-                      )}
-                      {error && <small role="alert">{error}</small>}
-                    </div>
-                  )}
-                </Asset>
-              )}
+              {!project && asset}
               {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项 · 下方覆盖统计按整个范围计算</small>}
               {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
                 change={value => { resetFilters(); select(''); setCoverage(value) }} />}
@@ -819,7 +823,10 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                 </>}
                 columns={['资源名称', profile && !archived ? profile[1] : '类型', '项目归属', profile && !archived ? profile[2] : '设备', '状态', ...(archived ? ['操作人', '操作时间'] : ['检查计划', '最近采样'])]}
                 values={values}
-                select={(n) => select(n.key)}
+                expanded={selected}
+                inline={!!project}
+                detail={project && asset}
+                select={(n) => select(selected === n ? '' : n.key)}
               />
             </>
           )}
@@ -847,7 +854,7 @@ export function CatalogPage(props) {
     request('catalog', { space: data.Space, ...scope })
       .then((r) => {
         if (!canceled) {
-
+          if (page === 'projects') props.setShortcuts(r.Catalog.projects.filter(p => !p.parent))
           if (scope.operation === 'detail' && r.Asset) {
             const node = r.Catalog.resources.find(n => n.key === scope.target)
             if (node) node.detail = { Asset: r.Asset, History: r.History || [] }

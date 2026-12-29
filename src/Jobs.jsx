@@ -233,7 +233,7 @@ export function ContainerProbes({ node, catalog, data, request, reload, go }) {
   </>
 }
 
-export function JobEntry({ catalog, data, request, reload, current, demo, node, available }) {
+export function JobEntry({ catalog, data, request, reload, current, demo, node, available, title }) {
   const [selected, choose] = useState(available?.[0] || 'worker')
   const [choice, assign] = useState(null)
   const project = choice ?? current?.id ?? ''
@@ -271,8 +271,8 @@ export function JobEntry({ catalog, data, request, reload, current, demo, node, 
   }
   // Auto-refresh may already include the new probe while its token is being saved.
   if (!plan && available?.length === 0) return null
-  return <details className="hosted">
-    {node ? <summary><b>添加容器健康探针</b> · 手动配置独立观察器</summary> : <summary><b>任务与 AI 助手</b> · 健康探针、定时任务、数据库与队列、Hermes Agent、OpenClaw、n8n</summary>}
+  return <details className="hosted" open={title ? true : undefined}>
+    {title ? <summary>{title}</summary> : node ? <summary><b>添加容器健康探针</b> · 手动配置独立观察器</summary> : <summary><b>任务与 AI 助手</b> · 健康探针、定时任务、数据库与队列、Hermes Agent、OpenClaw、n8n</summary>}
     {code ?
       <div className="hostedBody">
         <b>{plan.title} · {node ? '请保存探针令牌，仅显示一次' : '请保存任务令牌，仅显示一次'}</b>
