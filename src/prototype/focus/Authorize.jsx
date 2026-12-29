@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Copy, ArrowRight } from '@phosphor-icons/react'
+import { Copy, ArrowRight, CheckCircle, TerminalWindow } from '@phosphor-icons/react'
 import { vendors } from '../studio/dns'
 import { identities, available, targets } from './connections'
 
@@ -156,13 +156,12 @@ export function Server({ existing, links, save }) {
   const hosts = links.filter((c) => c.kind === '服务器')
   const [method, choose] = useState(existing ? 2 : 0)
   const [hostId, select] = useState(existing?.id || hosts[0]?.id || '')
-  const [name, rename] = useState('')
   const [copied, label] = useState('')
   const repairing = method === 2
   const host = hosts.find((c) => c.id === hostId)
   const free = targets.filter((t) => !hosts.some((c) => c.scopes.includes(t.id)))
   const [site, route] = useState(free[0]?.id)
-  const alias = name.trim() || 'Linux-' + (hosts.length + 1)
+  const alias = 'vps-' + site
   const info = [
     '在自己的服务器终端用 sudo 执行。安装后 Agent 以低权限运行。',
     '将说明交给已有服务器访问权限的智能体，安装前核对目标主机。',
@@ -176,7 +175,10 @@ export function Server({ existing, links, save }) {
         : '# 演示 · sudo pascal-agent install --read-only'
   return (
     <>
-      <h1>连接 Linux 服务器</h1>
+      <div>
+        <h1>安装轻量 Agent</h1>
+        <p>连接 Linux 服务器，自动发现网站、容器和服务。无需预先创建项目。</p>
+      </div>
       <section className="box">
         <nav>
           {['一条命令', '智能体安装', '重新配对'].map((m, i) => (
@@ -192,8 +194,8 @@ export function Server({ existing, links, save }) {
             </button>
           ))}
         </nav>
-        {repairing ? (
-          host ? (
+        {repairing &&
+          (host ? (
             <label>
               原设备
               <select value={hostId} onChange={(e) => select(e.target.value)}>
@@ -206,70 +208,76 @@ export function Server({ existing, links, save }) {
             </label>
           ) : (
             <p>还没有已配对设备，请先安装 Agent。</p>
-          )
-        ) : (
-          <>
-            <label>
-              服务器别名
-              <input
-                value={name}
-                placeholder={alias}
-                maxLength={42}
-                onChange={(e) => rename(e.target.value)}
-              />
-            </label>
-            {free.length ? (
-              <label>
-                模拟目标主机
-                <select value={site} onChange={(e) => route(e.target.value)}>
-                  {free.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {'vps-' + t.id + ' · Linux'}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <p>示例主机已全部连接，可重新配对。</p>
-            )}
-          </>
-        )}
+          ))}
+        {!repairing && !free.length && <p>示例主机已全部连接，可重新配对。</p>}
         <p>{info}</p>
-        <small>
-          只读发现 Docker、Caddy、Nginx 与系统服务。无需向 Pascal 提供 SSH 私钥或 root
-          密码。配对码仅供一次使用。
-        </small>
+
         {(repairing ? host : site) && (
           <>
-            <code>{command}</code>
-            <button
-              className="outline"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(command)
-                  label('已复制示例')
-                } catch {
-                  label('请手动复制上方说明')
+            <div className="agentCommand">
+              <code>{command}</code>
+              <button
+                className="outline"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(command)
+                    label('已复制示例')
+                  } catch {
+                    label('请手动复制上方说明')
+                  }
+                }}
+              >
+                <Copy />
+                {copied || (method === 1 ? '复制智能体说明' : '复制示例命令')}
+              </button>
+            </div>
+            <div className="agentTrust">
+              <span>
+                <CheckCircle />
+                无需提交 SSH 私钥或 root 密码
+              </span>
+              <span>
+                <CheckCircle />
+                只读发现，不修改业务配置
+              </span>
+            </div>
+            <div className="row agentWait">
+              <div>
+                <b>
+                  <TerminalWindow /> 等待服务器连接
+                </b>
+                <small>配对码仅供一次使用。演示命令不可执行。</small>
+              </div>
+              <button
+                className="primary"
+                onClick={() =>
+                  save(
+                    repairing
+                      ? host
+                      : { kind: '服务器', vendor: '服务器', name: alias, auto: true, scopes: [site] },
+                    true,
+                  )
                 }
-              }}
-            >
-              <Copy />
-              {copied || (method === 1 ? '复制智能体说明' : '复制示例命令')}
-            </button>
-            <button
-              className="primary"
-              onClick={() =>
-                save(
-                  repairing
-                    ? host
-                    : { kind: '服务器', vendor: '服务器', name: alias, auto: true, scopes: [site] },
-                  true,
-                )
-              }
-            >
-              {repairing ? '模拟重新配对' : '模拟安装并发现'}
-              <ArrowRight />
-            </button>
+              >
+                {repairing ? '模拟重新配对' : '模拟连接成功'}
+                <ArrowRight />
+              </button>
+            </div>
+            {!repairing && free.length > 1 && (
+              <details>
+                <summary>切换演示主机 · {alias}</summary>
+                <label>
+                  模拟目标主机
+                  <select value={site} onChange={(e) => route(e.target.value)}>
+                    {free.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        vps-{t.id} · Linux
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </details>
+            )}
           </>
         )}
       </section>

@@ -47,7 +47,7 @@ export function State({ n, waiting, problem }) {
   const [m] = metrics(n, waiting, problem(n)).sort((a, b) => b.rank - a.rank)
   if (m) return <Scale m={m} compact name />
   if (n.unavailable) return <small>同步暂停</small>
-  if (waiting) return <small>首次检查中</small>
+  if (waiting || n.checking) return <small>首次检查中</small>
   return problem(n) ? (
     <strong className="risk">
       <WarningCircle weight="fill" />
@@ -169,9 +169,15 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
   function node(n) {
     const Icon = kinds[n.type][0]
     const [m] = metrics(n, waiting, problem(n)).sort((a, b) => b.rank - a.rank)
-    const rank = waiting || n.unavailable ? -1 : problem(n) ? 2 : (m?.rank ?? 0)
+    const rank = waiting || n.checking || n.unavailable ? -1 : problem(n) ? 2 : (m?.rank ?? 0)
     const tone = ['ok', 'risk', 'critical'][rank] || 'pending'
-    const status = preview ? '候选' : waiting ? '待检查' : ['正常', '需关注', '异常'][rank] || '未知'
+    const status = preview
+      ? n.existing
+        ? '已纳入'
+        : '候选'
+      : waiting || n.checking
+        ? '待检查'
+        : ['正常', '需关注', '异常'][rank] || '未知'
     return (
       <button
         key={n.type + n.name}
@@ -190,7 +196,11 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
         </span>
         <strong>{status}</strong>
         <span className="mapTip" role="tooltip">
-          {preview ? <small>尚未开始监控</small> : <State {...{ n, waiting, problem }} />}
+          {preview ? (
+            <small>{n.existing ? '已纳入原项目' : '尚未开始监控'}</small>
+          ) : (
+            <State {...{ n, waiting, problem }} />
+          )}
           <small>点击查看节点概况</small>
         </span>
       </button>
@@ -320,8 +330,8 @@ export function Asset({ n, problem, waiting, owners, test, p, historic }) {
           <p className="risk">实例仍在线，但连续三次查询超时。先核对连接池和网络，再检查数据库服务。</p>
         )}
         {n.unavailable ? (
-          <p>请在「我的连接」中核对权限和连接状态。</p>
-        ) : waiting ? (
+          <p>请在「外部平台」中核对权限和连接状态。</p>
+        ) : waiting || n.checking ? (
           <p>尚未收到结果</p>
         ) : (
           <div>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { seed, discover, combine, suspended } from '../src/prototype/focus/connections.js'
+import { seed, changes, discover, combine, suspended } from '../src/prototype/focus/connections.js'
 
 test('blank and saved-only connections do not create candidates', () => {
   assert.deepEqual(discover(seed('new'), []), [])
@@ -72,4 +72,31 @@ test('explicit HTTP site stays HTTP when merged with DNS in either order', () =>
     assert.equal(result.length, 1)
     assert.equal(result[0].http, true)
   }
+})
+
+test('agent discovery accepts new service once and keeps confirmed resources', () => {
+  const agent = seed().at(-1)
+  const [initial] = changes([agent], [])
+  const approved = combine(initial, [agent.id], 'Docs', true)
+  assert.deepEqual(changes([agent], [approved]), [])
+  const next = { ...agent, worker: true }
+  const [delta] = changes([next], [approved])
+  assert.equal(delta.old, approved)
+  const updated = combine(delta, [agent.id], approved.name, false)
+  assert.equal(updated.worker, true)
+  assert.equal(updated.reader, true)
+  assert.deepEqual(updated.refs, approved.refs)
+  assert.deepEqual(changes([next], [updated]), [])
+})
+
+test('adding an account to an existing host proposes only the new binding', () => {
+  const links = seed(),
+    agent = links.at(-1)
+  const [group] = changes([agent], [])
+  const old = combine(group, [agent.id], 'Docs', false)
+  const [delta] = changes([agent, links[0]], [old])
+  assert.deepEqual(delta.bindings, [links[0]])
+  const result = combine(delta, [links[0].id], delta.name, false)
+  assert.deepEqual(result.sources, ['网站', '服务器', 'Vercel'])
+  assert.deepEqual(changes([agent, links[0]], [result]), [])
 })

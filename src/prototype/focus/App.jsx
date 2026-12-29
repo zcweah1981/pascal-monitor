@@ -21,7 +21,7 @@ import {
 import logo from '../pascal-light.svg?inline'
 import { initial, icons, menu, kinds, nodes, affected, tabs } from './model'
 import { Connect, sections } from './Connect'
-import { seed, suspended } from './connections'
+import { seed, suspended, changes } from './connections'
 import './focus.css'
 import './site.css'
 
@@ -63,7 +63,7 @@ export function App() {
   const [mode, scenario] = useState(query.get('demo') || 'issue')
   const [projects, save] = useState(mode === 'new' ? [] : initial)
   const [page, show] = useState(
-    ['install', 'connections', 'discover'].includes(query.get('page'))
+    ['install', 'connections', 'discover', 'website'].includes(query.get('page'))
       ? '接入管理'
       : query.get('demo') !== 'new' &&
           ['map', 'assets', 'metrics', 'events'].includes(query.get('page'))
@@ -93,14 +93,17 @@ export function App() {
   const [restore, restorePoint] = useState(null)
   const [links, setLinks] = useState(() => seed(mode))
   const [draft, revise] = useState({})
+  const pendingChanges = changes(links, projects).length
   const notices = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
   const [install, start] = useState(
-    { connections: '我的连接', discover: '自动发现' }[query.get('page')] || '添加连接',
+    { connections: '外部平台', discover: '发现结果', website: '网站' }[query.get('page')] ||
+      '安装 Agent',
   )
   const [step, restart] = useState(0)
   const paused = (q) => suspended(q, links)
   function projectNodes(q, ...args) {
-    return nodes({ ...q, offline: paused(q).map((c) => c.vendor) }, ...args)
+    const before = pending.find((item) => item.name === q.name)?.before
+    return nodes({ ...q, before, offline: paused(q).map((c) => c.vendor) }, ...args)
   }
   const p = projects[id],
     list = p ? projectNodes(p, test, mode === 'issue') : [],
@@ -113,7 +116,7 @@ export function App() {
     active = p && bad(p) && !test
   const unread = notices.length + Number(warning && !ack)
   const problem = (n) => active && n.shared && n.type === '数据库'
-  const fresh = (q) => pending.includes(q.name)
+  const fresh = (q) => pending.some((item) => item.name === q.name && !item.before)
   const historic = mode === 'restored'
 
   const matches = (...fields) => fields.join(' ').toLowerCase().includes(search.trim().toLowerCase())
@@ -129,7 +132,9 @@ export function App() {
     expand(section)
     window.scrollTo(0, 0)
   }
-  function add(source = '添加连接') {
+  const [pairId, pair] = useState('')
+  function add(source = '安装 Agent', device = '') {
+    pair(device)
     start(source)
     restart((x) => x + 1)
     go('接入管理', '接入管理')
@@ -179,7 +184,7 @@ export function App() {
     }
     revise({})
     save(next)
-    wait(batch.filter((q) => !projects.some((r) => q.name === r.name)).map((q) => q.name))
+    wait(batch.map((q) => ({ name: q.name, before: projects.find((r) => r.name === q.name) })))
     select(next.findIndex((r) => r.name === batch[0].name))
     restorePoint(null)
     from('今日简报')
@@ -214,7 +219,7 @@ export function App() {
     )
   }
   const status = (q) =>
-    fresh(q) ? (
+    pending.some((item) => item.name === q.name) ? (
       <span>首次检查中</span>
     ) : (
       <strong className={bad(q) || paused(q).length ? 'risk' : 'ok'}>
@@ -267,9 +272,14 @@ export function App() {
     },
   }
   const records = (scope, extra = {}) => <Events items={scope} {...actions} {...extra} />
+  const limited = projects.filter((q) => paused(q).length).length
   const issueBox =
     warning || historic ? (
       records(items.slice(0, 1), { focus })
+    ) : limited ? (
+      <button className="renew" onClick={() => add('外部平台')}>
+        {limited} 个项目同步受限，查看外部平台授权 <ArrowRight />
+      </button>
     ) : (
       <section className="hero row mint">
         <div className="line">
@@ -312,14 +322,27 @@ export function App() {
     <section className="welcome">
       <img src={logo} alt="" width="54" />
       <h1>欢迎使用 Pascal Monitor</h1>
-      <p>先连接一个来源，自动发现项目。确认后才开始监控。</p>
-      <button className="primary" onClick={() => add()}>
-        开始自动发现
-        <ArrowRight />
+      <p>
+        {pendingChanges
+          ? '已有待确认的项目，核对归属和拓扑后开始监控。'
+          : '安装轻量 Agent，自动发现服务器上的网站、容器和服务。'}
+      </p>
+      <button className="primary" onClick={() => add(pendingChanges ? '发现结果' : '安装 Agent')}>
+        {pendingChanges ? '查看发现结果' : '安装 Agent'} <ArrowRight />
       </button>
-      <button className="plain" onClick={() => add('网站')}>
-        只想检查网站？输入网址
-      </button>
+      <div className="line">
+        {pendingChanges > 0 && (
+          <button className="plain" onClick={() => add()}>
+            继续安装 Agent
+          </button>
+        )}
+        <button className="plain" onClick={() => add('外部平台')}>
+          接入外部平台
+        </button>
+        <button className="plain" onClick={() => add('网站')}>
+          直接监控网址
+        </button>
+      </div>
     </section>
   )
   return (
@@ -378,7 +401,7 @@ export function App() {
                     sections.map((t) => (
                       <button
                         className={
-                          page === '接入管理' && (install === '网站' ? '添加连接' : install) === t
+                          page === '接入管理' && (install === '网站' ? '安装 Agent' : install) === t
                             ? 'on'
                             : ''
                         }
@@ -386,7 +409,8 @@ export function App() {
                         onClick={() => add(t)}
                       >
                         {t}
-                        {t === '我的连接' && notices.length > 0 && <em>{notices.length}</em>}
+                        {t === '发现结果' && pendingChanges > 0 && <em>{pendingChanges}</em>}
+                        {t === '外部平台' && notices.length > 0 && <em>{notices.length}</em>}
                       </button>
                     ))
                   ) : label === '项目' ? (
@@ -428,6 +452,7 @@ export function App() {
           <Connect
             key={step}
             source={install}
+            pairId={pairId}
             projects={projects}
             apply={apply}
             {...{ links, setLinks, add, draft, revise }}
@@ -443,6 +468,11 @@ export function App() {
                 添加监控
               </button>
             </div>
+            {pendingChanges > 0 && (
+              <button className="jump" onClick={() => add('发现结果')}>
+                发现 {pendingChanges} 个项目有待确认的资源 <ArrowRight />
+              </button>
+            )}
             {issueBox}
             {recent.length > 0 && (
               <details className="recent" key={focus} open={focus === 'web'}>
@@ -481,6 +511,15 @@ export function App() {
           </>
         ) : page === '具体资源' && selected ? (
           <>
+            {selected.type === '服务器' &&
+              links
+                .filter((c) => c.kind === '服务器' && p.refs?.includes(c.id))
+                .map((c) => (
+                  <button key={c.id} className="plain" onClick={() => add('安装 Agent', c.id)}>
+                    重新配对 Agent · {c.name}
+                    <ArrowRight />
+                  </button>
+                ))}
             <Asset {...siteProps} n={selected} p={p} test={test} historic={historic} />
             <h2>事件记录</h2>
             {records(
@@ -556,7 +595,7 @@ export function App() {
               ))}
             </nav>
             {paused(p).length > 0 && (
-              <button className="renew" onClick={() => add('我的连接')}>
+              <button className="renew" onClick={() => add('外部平台')}>
                 {paused(p)
                   .map((c) => c.name)
                   .join('、')}{' '}
@@ -570,13 +609,15 @@ export function App() {
                   <h3>
                     {paused(p).length
                       ? '部分来源无法获取最新状态'
-                      : fresh(p)
-                        ? '正在获取第一次检查结果'
-                        : active
-                          ? '首页可访问，数据库读写可能受影响'
-                          : test
-                            ? '测试环境独立检查'
-                            : '已检查的资源均正常'}
+                      : list.some((n) => n.checking)
+                        ? '正在检查新增资源'
+                        : fresh(p)
+                          ? '正在获取第一次检查结果'
+                          : active
+                            ? '首页可访问，数据库读写可能受影响'
+                            : test
+                              ? '测试环境独立检查'
+                              : '已检查的资源均正常'}
                   </h3>
                   {active && (
                     <button
@@ -612,7 +653,7 @@ export function App() {
             <>
               {!items.length && !notices.length && <p>暂无通知</p>}
               {notices.map((c) => (
-                <button className="jump" key={c.id} onClick={() => add('我的连接')}>
+                <button className="jump" key={c.id} onClick={() => add('外部平台')}>
                   {c.name} · {c.status}
                   <CaretRight />
                 </button>

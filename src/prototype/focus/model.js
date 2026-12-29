@@ -168,6 +168,12 @@ export function nodes(p, test = false, issue = false) {
         连接数: '16',
         运行位置: server.name,
       })
+    if (p.worker)
+      add('服务', '通知 Worker', server, '运行中', {
+        运行方式: 'systemd',
+        检查方式: '进程存活',
+        主机: server.name,
+      })
     if (p.reader)
       add('服务', 'Reader', server, null, {
         运行方式: 'systemd',
@@ -231,6 +237,13 @@ export function nodes(p, test = false, issue = false) {
           { 托管平台: s, 环境: '生产', 部署分支: 'main', 来源: '只读授权' },
         )
     }
+  if (p.before) {
+    const old = nodes(p.before,test,issue)
+    for (const n of items) {
+      n.existing = old.some(prev=>prev.name===n.name && prev.type===n.type)
+      n.checking = !n.existing
+    }
+  }
   return items
 }
 export const affected = (p, mode) => p.i < 2 && mode === 'issue' && p.sources.includes('服务器')

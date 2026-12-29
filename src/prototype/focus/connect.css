@@ -167,3 +167,85 @@
     gap: 10px;
   }
 }
+
+.agentCommand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  gap: 8px;
+}
+.agentCommand code {
+  min-width: 0;
+  font-size: 14px;
+}
+.agentCommand button {
+  flex: none;
+}
+.agentTrust,
+.agentTrust span,
+.agentWait b,
+.agentInfo summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agentTrust {
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.agentTrust svg,
+.agentInfo summary svg {
+  color: var(--good);
+}
+.agentWait {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.agentWait b svg {
+  color: var(--accent);
+}
+.agentWait small {
+  display: block;
+}
+.agentInfo summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.agentInfo summary:after {
+  content: '展开';
+  color: var(--accent);
+  font-size: 13px;
+}
+.agentInfo[open] summary:after {
+  content: '收起';
+}
+.access.connect h1 + p {
+  margin-top: 8px;
+}
+.access.connect .box > details {
+  border: 0;
+  padding: 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.access.connect details label {
+  margin-top: 12px;
+}
+@media (max-width: 720px) {
+  .agentCommand {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .agentWait .primary {
+    width: 100%;
+  }
+  .welcome .line {
+    justify-content: center;
+  }
+}

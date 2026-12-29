@@ -1,6 +1,12 @@
 # Pascal Monitor 交互原型验收
 
-## 接入管理
+## 接入管理 · Agent 优先
+
+- `src/prototype/focus/?demo=new` 空白简报直接安装 Agent。命令与智能体路径均可模拟连接，归属确认后进入项目拓扑。首次安装不要求填写登录凭据或服务器信息。
+- 在「接入管理 → 发现结果」模拟新增后台服务。原有 7 个节点保留，通知 Worker 单独经历候选、待检查和正常，重新配对后没有重复项目。补充 Vercel 时可沿用原项目。
+- `?page=connections` 独立管理外部账号。安装页在 1440、1280、390 宽度核验，墨绿窄屏走通直接监控 HTTPS 网址。仅模拟，刷新重置。
+
+### 上一版多账号流程验收
 
 - `src/prototype/focus/?page=install&demo=new` 从空白空间验证权限不足、重新验证、选择范围、Vercel + Cloudflare DNS + VPS 合并、展开拓扑、归属确认、首次检查。
 - `?page=connections` 行内维护授权、到期提醒、失效后托管节点未知且独立 HTTP 检查继续。DNSPod 续授权和 VPS 重新配对后来源不重复。

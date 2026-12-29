@@ -68,6 +68,15 @@ export function discover(connections, projects) {
   }
   return Array.from(groups.values())
 }
+// Only show additions. Existing bindings remain in the preview via combine().
+export function changes(links, projects) {
+  return discover(links, projects)
+    .map((q) => ({
+      ...q,
+      bindings: q.bindings.filter((c) => !q.old?.refs?.includes(c.id) || (c.worker && !q.old.worker)),
+    }))
+    .filter((q) => q.bindings.length)
+}
 export function suspended(project, links) {
   const bound = links.filter((c) => project.refs?.includes(c.id))
   const active = bound.filter((c) => usable(c) && c.scopes.includes(project.siteKey))
@@ -87,6 +96,7 @@ export function combine(q, chosen, name, reader) {
     domain: q.domain,
     path: q.path,
     http: q.http,
+    worker: q.old?.worker || selected.some((c) => c.worker),
     reader: reader || q.old?.reader,
     sources: [...new Set([...(q.old?.sources || []), ...sources])],
     refs: [...new Set([...(q.old?.refs || []), ...selected.map((c) => c.id)])],
