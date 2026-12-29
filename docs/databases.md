@@ -79,7 +79,7 @@ Supabase 公开探测遇到 HTTP 429 时按[平台限流](hosting.md)处理，Au
 
 ### 2026-12-27 Supabase 同项目 SQL 检测
 
-在 SERVERHOST-TEST 的独立状态目录中使用指定测试项目 SUPABASE_PROJECT_REF。管理 API 按该标识核对 REST 服务与数据库服务。数据库配置使用管理接口返回的同项目主库连接池主机，以 PostgreSQL 协议、会话模式 5432 端口和对应项目限定的只读身份访问。未混入指向另一项目的公开密钥。这里的直连指 Pascal 连接 PostgreSQL 执行固定查询，传输经过 Supavisor。原生 db 主机只有 IPv6，测试机没有 IPv6 默认路由。后续在[隔离 IPv6 实例](joint-acceptance.md#同项目原生-ipv6)完成绕过连接池的同项目检查。
+在 SERVERHOST-TEST 的独立状态目录中使用指定测试项目 SUPABASE_PROJECT_REF。管理 API 按该标识核对 REST 服务与数据库服务。数据库配置使用管理接口返回的同项目主库连接池主机，以 PostgreSQL 协议、会话模式 5432 端口和对应项目限定的只读身份访问。未混入指向另一项目的公开密钥。这里的直连指 Pascal 连接 PostgreSQL 执行固定查询，传输经过 Supavisor。原生 db 主机只有 IPv6，测试机没有 IPv6 默认路由。后续在[隔离 IPv6 实例](archive/2026-12-29/joint-acceptance.md#同项目原生-ipv6)完成绕过连接池的同项目检查。
 
 1. 系统默认证书库无法验证数据库证书。在隔离进程专用的 SSL_CERT_FILE 中保留系统根并加入 Supabase 提供的 CA。TLS 1.3 握手和主机名验证通过，连接保持 verify-full。不要关闭证书校验。见 [Supabase SSL](https://supabase.com/docs/guides/platform/ssl-enforcement)。
 2. 确认专用临时只读登录角色没有有效租期后，通过 [临时登录接口](https://supabase.com/docs/reference/api/v1-create-login-role) 申请 read_only 身份。仅用于本轮验证。此管理操作需要额外权限，Pascal 本身不调用该接口。长期接入使用运维提供的独立只读账号。未重设项目密码或查询业务表。

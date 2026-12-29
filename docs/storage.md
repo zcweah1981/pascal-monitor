@@ -84,7 +84,7 @@ pascal-server compare -state /srv/private-compare \
 
 ## 隔离测试
 
-[双库实测记录](m14-validation.md)包含 TLS、在线备份时并发写入、跨库恢复与 20、50、100 个设备身份的负载数据。
+[双库实测记录](archive/2026-12-29/m14-validation.md)包含 TLS、在线备份时并发写入、跨库恢复与 20、50、100 个设备身份的负载数据。
 
 `go test ./...` 默认跑 SQLite。启用 PostgreSQL 的测试进程只接受一次性本机实例，环境变量 `PASCAL_TEST_PG` 取值格式为 `postgres://pmtest:REPLACE_ME@127.0.0.1:PORT/postgres?sslmode=disable`，由测试工具通过进程环境提供。此处专用的测试角色需要在该临时实例内建库。用例创建随机 `pascal_test_*` 库，退出时只删除自己创建的数据库。勿传正式连接。
 

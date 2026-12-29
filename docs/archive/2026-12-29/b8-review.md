@@ -1,6 +1,8 @@
 # 新用户体验核查与联合验收
 
-2026-12-29，北京时间。对照 [studio 原型](../src/prototype/studio/model.js)、[正式控制台](../src/console/main.jsx)和[测试矩阵](test-matrix.md)。下文的“通过”仅限明确列出的步骤。当前保持自用试运行，未开展无指导真人试用。
+> 历史资料，仅供追溯。当前请看[产品基线](../../../PLAN.md)、[体验验收](../../acceptance.md)和[交付状态](../../delivery.md)。
+
+2026-12-29，北京时间。对照 [studio 原型](../../../src/prototype/studio/model.js)、[正式控制台](../../../src/console/main.jsx)和[测试矩阵](test-matrix.md)。下文的“通过”仅限明确列出的步骤。当前保持自用试运行，未开展无指导真人试用。
 
 ## 用户可以做什么
 

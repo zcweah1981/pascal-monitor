@@ -2,7 +2,7 @@
 
 [返回首页](README.md) · [公开版安装](docs/community.md)
 
-**开发从这里开始**　[产品与上线基线](PLAN.md) · [未闭环事项与执行计划](docs/closure-plan.md) · [当前任务和证据](docs/delivery.md) · [用户验收场景](docs/acceptance.md) · [上线与回退](docs/launch.md)
+**开发从这里开始**　[产品基线](PLAN.md) · [体验验收](docs/acceptance.md) · [交付状态](docs/delivery.md)。部署操作查[上线与回退](docs/launch.md)。
 
 Linux Agent 默认只读。另有可选的[本机维护命令](docs/operations.md)，支持容器状态与重启、单个 Compose 服务镜像升级与回退、目录备份、校验和隔离恢复。变更预览提供影响分析，可关联本机发现快照。新版快捷安装支持[设备详情与远程任务](docs/tasks.md)。主机管理员单独配置维护策略并启用后，控制台可预览、确认、追踪白名单内操作，支持核对并升级 Agent。发现和初始化不会开启维护。
 

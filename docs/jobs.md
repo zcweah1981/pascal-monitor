@@ -228,7 +228,7 @@ Pascal 只判断运行健康。无须读取业务正文、分析业务规则或�
 
 ### 空间不足演练
 
-仅在隔离 Linux 容器内给 /tmp 挂载不超过 256 KiB 的独立 tmpfs。预编译测试程序只读挂载到其他目录。容器内使用普通身份执行 `PASCAL_TEST_FULL=1 /spool -test.run '^TestPrivateBufferFull$'`。测试核对写入失败不损坏原有记录、未留下半写文件、恢复空间后可以继续采样。未写入磁盘的记录在重启后可能丢失。生产机不执行填盘测试。实际 HTTP、TCP 补传和恢复回执见[同版复验](joint-acceptance.md)。
+仅在隔离 Linux 容器内给 /tmp 挂载不超过 256 KiB 的独立 tmpfs。预编译测试程序只读挂载到其他目录。容器内使用普通身份执行 `PASCAL_TEST_FULL=1 /spool -test.run '^TestPrivateBufferFull$'`。测试核对写入失败不损坏原有记录、未留下半写文件、恢复空间后可以继续采样。未写入磁盘的记录在重启后可能丢失。生产机不执行填盘测试。实际 HTTP、TCP 补传和恢复回执见[同版复验](archive/2026-12-29/joint-acceptance.md)。
 
 ### 用户自助配置健康探针
 
