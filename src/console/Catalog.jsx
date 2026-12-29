@@ -689,7 +689,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
           {!!(proofs.length || observed.length) && (
             <details>
               <summary>平台关联证据 · {proofs.length}{!!observed.length && ` · 实测线索 ${observed.length}`}</summary>
-              <small>来自当前项目的有效平台快照。绑定和同环境关系不参与故障传播。点击节点查看详情。</small>
+              <small>绑定说明入口归属，实测线索说明访问路径。两者都不自动传播故障。未观测到的后台调用仍待核对。</small>
               {[...observed,...proofs].map(({left, right, type}) => (
                 <div className="row scanGroups" key={JSON.stringify([left.key, right.key,type])}>
                   <strong>{type}</strong>

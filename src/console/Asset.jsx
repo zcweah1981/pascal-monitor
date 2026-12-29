@@ -288,6 +288,7 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
   return (
     <details>
       <summary>网站断言 · {current?.Status || '默认状态码'}{current?.Contains && (entry ? ' · 仅核对入口' : [301, 307, 308].includes(current.Status) ? ' · 核对目标' : ' · 匹配内容')}</summary>
+      {node.latest?.Text?.includes('跳转') && <p>当前读数不能说明最终页面是否可用。只关心最终页面时，请在资源中查找目标网址，已有检查可直接复用。要检查这个入口，请核对状态码和目标。</p>}
       <form className="taskSummary" onSubmit={save}>
         <label>期望状态码
           <input type="number" min="200" max="599" placeholder="默认 2xx 或 304" value={status}

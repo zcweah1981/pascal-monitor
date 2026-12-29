@@ -455,8 +455,12 @@ async function flow(browser) {
     await page.locator('.hosted input[type=checkbox]').check()
     await click('加入工作台 · 2 个来源')
     await page.getByText(/已保存 2 个来源/).waitFor()
+    const testEnv = page.getByRole('checkbox',{name:/同时预览测试环境/})
+    assert(!await testEnv.isChecked())
+    await testEnv.check()
     await page.getByText(/1 组生产与测试环境/).waitFor()
     await page.reload()
+    await testEnv.check()
     await page.getByText(/1 组生产与测试环境/).waitFor()
     assert.equal((await catalog()).resources.length,0)
     stage = 'desk · preview'

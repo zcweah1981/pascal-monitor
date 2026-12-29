@@ -84,6 +84,11 @@ func TestDiscoveryDesk(t *testing.T) {
 		t.Fatal("bad edge")
 	}
 	in.Draft.Links[0].To = "cloud:" + id
+	in.Draft.Picks[1].Projects = []string{"Pine", "Pine QA"}
+	if _, e := db.manage("desk-preview", "admin", in); e != badBody {
+		t.Fatal("non-database platform must not be shared during intake", e)
+	}
+	in.Draft.Picks[1].Projects = []string{"Pine"}
 	preview := run("desk-preview", in)
 	if preview.Catalog.PreviewKeys["cloud:"+id] != platformPrefix+preview.Catalog.Hosted[0].ID ||
 		preview.Catalog.PreviewKeys["https://pine.example"] != "@web/site/https/pine.example" ||

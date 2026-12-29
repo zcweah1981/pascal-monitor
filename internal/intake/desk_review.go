@@ -90,7 +90,7 @@ func (o *overview) reviewCandidate(tx *sql.Tx, in input, now int64) error {
 			}
 		case "defer":
 		case "assign":
-			if len(p.Projects) == 0 || len(p.Projects) > 32 || (p.Host == "" && len(p.Projects) > 1) {
+			if len(p.Projects) == 0 || len(p.Projects) > 32 || (p.Host == "" && len(p.Projects) > 1 && !slices.ContainsFunc(d.Sources, func(s deskSource) bool { return "cloud:"+s.ID == p.Key && s.shareable() })) {
 				return badBody
 			}
 			for _, title := range p.Projects {

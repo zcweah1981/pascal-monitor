@@ -133,6 +133,29 @@ func TestOnlySupportedPublicTargets(t *testing.T) {
 	}
 }
 
+func TestUnconfirmedEntrances(t *testing.T) {
+	for _, code := range []int{302, 307} {
+		for _, location := range []string{"/home", "/login?next=private", "https://elsewhere.example/", "/"} {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/" {
+					t.Error("unexpected follow")
+				}
+				w.Header().Set("Location", location)
+				w.WriteHeader(code)
+			}))
+			client := srv.Client()
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			q := Target{"http", "https", srv.Listener.Addr().String()}
+			result := webCheck(context.Background(), q, client, "/")
+			srv.Close()
+			state, text := result.Describe(q)
+			if state != "unknown" || result.redirectStatus != code || strings.Contains(text, "private") {
+				t.Fatal(code, location, result, text)
+			}
+		}
+	}
+}
+
 func TestPublicPathNoRedirect(t *testing.T) {
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/ready" {

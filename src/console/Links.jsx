@@ -84,7 +84,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
           <small>服务端回报表示本次检查中服务报告了下游调用。跳转和代理标记只说明入口路径。请核对后再计入故障影响。</small>
           {suggestions.map(({left, right, type}) => (
             <div key={JSON.stringify([left.key,right.key])} className="row">
-              <span>{type} · {left.name} → {right.name}</span>
+              <span>{type} · {left.name} <span aria-label="待核对" style={{borderBottom:'1px dashed currentColor'}}>⟶</span> {right.name}</span>
               <button className="border" onClick={() => {
                 edit({mode:'link',source:left.key,target:right.key,env:project.stage === 'testing' ? 'preview' : 'production',generation:catalog.generation})
                 warn('')
@@ -179,7 +179,8 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
                 {label(from)} → {label(to)}
               </strong>
             )}
-            <small>将更新同时包含两端的项目拓扑和故障影响分析。历史版本保留，主机配置不变。</small></> }
+            {from && to && <small>调用方 → 被依赖资源。{linked ? '移除后不再沿此路径分析故障。' : '下游异常时，将提示核对上游。'}涉及项目 · {from.projects.filter(t=>to.projects.includes(t)).join('、')}</small>}
+            <small>历史版本保留，主机配置不变。</small></> }
             {error && (
               <span role="alert" className="red">
                 {error}

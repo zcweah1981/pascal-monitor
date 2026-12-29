@@ -117,6 +117,8 @@ function associate(catalog, stacks, sources) {
     if (result.title && !anchors.length) {
       if (used.has(title)) {
         const warning = '不同来源同名，缺少共同入口，请分别确认'
+        used.get(title).collision = title
+        result.collision = title
         used.get(title).reason = warning
         result.reason = warning
       }
@@ -157,6 +159,7 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     const r = item.result
     rows.push({
       key: 'cloud:' + s.ID, name: s.Snapshot.Name, kind: 'platform', source: s.label,
+      service: item.service, collision: r?.collision,
       titles: r?.title ? [r.title] : [], family: item.service ? '' : item.family,
       test: item.test, stale: s.stale, problem: r?.reason, proof: r?.proof,
     })
@@ -209,6 +212,7 @@ export function deskRows(catalog, scans, sources, desk = {}) {
       !(catalog.hosted || []).some((a) => !a.Issue && a.Snapshot.Domains?.includes(domain))
     rows.push({
       key: 'https://' + domain, name: domain, kind: 'site',
+      collision: binding?.collision,
       source: r.sources.join(' / '),
       titles: names.length === 1 ? names : [],
       dnsOnly: !binding && !names.length && !stale,
@@ -298,7 +302,25 @@ export function deskRows(catalog, scans, sources, desk = {}) {
                         .join(' · ')
                     : n.problem || n.proof || ''
   }
+  // An endpoint can follow a deployment only when its exact binding is unambiguous.
+  for (const n of rows) {
+    if (!n.collision || n.host || n.test || n.memory || n.stale || n.changed || n.bucket !== '待核对') continue
+    const matches = sources.filter(s => !s.stale && byCloud.get(s.ID)?.result.collision === n.collision &&
+      (n.kind === 'platform' ? n.key === 'cloud:' + s.ID : s.domains.some(d => d.toLowerCase() === n.name)))
+    if (matches.length === 1 && (n.kind === 'platform' || (!claims.has(n.name) && !previewDomains.has(n.name) && byDomain.get(n.name)?.size === 1)))
+      n.deployment = 'cloud:' + matches[0].ID
+  }
   return rows
+}
+
+export function deploymentGroups(rows) {
+  const groups = new Map()
+  for (const n of rows) {
+    if (n.deployment !== n.key) continue
+    if (!groups.has(n.collision)) groups.set(n.collision, [])
+    groups.get(n.collision).push(rows.filter(r => r.deployment === n.key))
+  }
+  return [...groups].filter(([,sets]) => sets.length > 1)
 }
 
 export function previewCoverage(nodes) {

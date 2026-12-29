@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deskRows, savedSources, signature, stamp, recommendedDraft, previewCoverage, reviseDraft } from '../src/console/desk.js'
+import { deskRows, savedSources, signature, stamp, recommendedDraft, previewCoverage, reviseDraft, deploymentGroups } from '../src/console/desk.js'
 
 const catalog = { projects: [], resources: [], ignored: [] }
 const fixture = (id, name, env, domains, provider = 'vercel') => ({
@@ -18,6 +18,29 @@ const scanFor = (host, title, site) => ({
   })) } },
 })
 const discover = (sources, scans = [], c = catalog) => deskRows(c, scans, savedSources({ Sources: sources }, 1000000))
+test('34 项候选只组合两个同名部署和唯一绑定，保留独立数据服务与仅解析记录', () => {
+  const sources = [
+    fixture('v','Orchid','production',['a.example','b.example']),
+    fixture('r','Orchid / web','production',['c.example','d.example'],'railway'),
+    fixture('pg','Data','services',[],'supabase'),
+    fixture('zone','DNS','dns',['a.example',...Array.from({length:27},(_,i)=>'other'+i+'.example')],'dns'),
+  ]
+  for(const order of [sources,[...sources].reverse()]){
+    const rows=discover(order)
+    assert.equal(rows.length,34)
+    assert.equal(rows.filter(n=>n.dnsOnly).length,27)
+    assert.equal(recommendedDraft(rows,catalog,true).Picks.length,0)
+    const [[name,sets]]=deploymentGroups(rows)
+    assert.equal(name,'Orchid')
+    assert.deepEqual(sets.map(s=>s.length),[3,3])
+    const apps=reviseDraft({Picks:[]},sets.flat(),[name],catalog)
+    const all=reviseDraft(apps,rows.filter(n=>n.service),[name],catalog)
+    assert.equal(all.Picks.length,7)
+    assert.deepEqual(all.Links,[])
+    assert.equal(new Set(all.Picks.map(p=>p.Key)).size,7)
+  }
+  assert.equal(deploymentGroups(discover([{...sources[0],Issue:'denied'},...sources.slice(1)])).length,0)
+})
 test('图上调整同入口归属只清除失效依赖，移除最后一个测试节点时取消草稿配对', () => {
   const items = [{key:'west/site',host:'west',revision:7},{key:'west/domain',host:'west',revision:7}]
   const draft = {

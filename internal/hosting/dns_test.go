@@ -24,7 +24,9 @@ func TestDigitalOceanDNS(t *testing.T) {
 		case "/v2/domains/shop.example":
 			body = `{"domain":{"name":"shop.example"}}`
 		case "/v2/domains/shop.example/records?per_page=200":
-			body = `{"domain_records":[{"name":"@","type":"A"},{"name":"@","type":"AAAA"},{"name":"www","type":"CNAME"},{"name":"key","type":"TXT","data":"private"}]}`
+			body = `{"domain_records":[{"name":"@","type":"A","data":"192.0.2.1"},{"name":"@","type":"AAAA"},
+				{"name":"www","type":"CNAME"},{"name":"api","type":"A","data":"192.0.2.1"},
+				{"name":"*","type":"A","data":"192.0.2.1"},{"name":"key","type":"TXT","data":"private"}]}`
 		default:
 			t.Fatal("unexpected endpoint")
 		}
@@ -36,7 +38,7 @@ func TestDigitalOceanDNS(t *testing.T) {
 		t.Fatal(e)
 	}
 	s, e := a.Snapshot(list[0])
-	if e != nil || s.State != "DNS" || !slices.Equal(s.Domains, []string{"shop.example", "www.shop.example"}) {
+	if e != nil || s.State != "DNS" || !slices.Equal(s.Domains, []string{"shop.example", "www.shop.example", "api.shop.example"}) {
 		t.Fatal(e, s)
 	}
 }

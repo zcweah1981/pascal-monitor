@@ -22,6 +22,11 @@ type deskSource struct {
 	Checked                     int64
 	Follow                      bool
 }
+
+func (s deskSource) shareable() bool {
+	return s.Provider == "supabase" || s.Provider == "supabase_public" || s.Provider == "database"
+}
+
 type deskPick struct {
 	Key, Host string
 	Revision  int64
@@ -356,9 +361,6 @@ func (db *Store) applyDesk(tx *sql.Tx, o *overview, now int64, preview bool) err
 			}
 			hosts[p.Host] = append(hosts[p.Host], p)
 		case strings.HasPrefix(p.Key, "cloud:"):
-			if len(p.Projects) != 1 {
-				return badBody
-			}
 			cloud = append(cloud, p)
 		case strings.HasPrefix(p.Key, "https://"):
 			if len(p.Projects) != 1 {
@@ -470,6 +472,9 @@ func (db *Store) applyDesk(tx *sql.Tx, o *overview, now int64, preview bool) err
 			return conflict
 		}
 		s := d.Sources[i]
+		if len(p.Projects) > 1 && !s.shareable() {
+			return badBody
+		}
 		if s.Issue != "" || now-s.Checked >= 600 || s.Snapshot.Env == "dns" {
 			return conflict
 		}
@@ -487,6 +492,25 @@ func (db *Store) applyDesk(tx *sql.Tx, o *overview, now int64, preview bool) err
 			return e
 		}
 		aliases[p.Key] = platformPrefix + v.bound
+	}
+	// Resolve secondary memberships after all primary bindings exist, regardless of pick order.
+	for _, p := range cloud {
+		for _, title := range p.Projects[1:] {
+			id, err := lookup(title)
+			if err != nil {
+				return err
+			}
+			in := input{Name: id, Target: aliases[p.Key]}
+			if err := editMembership(tx, o.Space, "share", in); err != nil {
+				return err
+			}
+			if err := validateStage(tx, o.Space, id, id, ""); err != nil {
+				return err
+			}
+			if err := o.changed(tx, "share", id+" "+in.Target, now); err != nil {
+				return err
+			}
+		}
 	}
 	for test, prod := range d.Draft.Parents {
 		if !touched[test] {
