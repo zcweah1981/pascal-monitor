@@ -1,5 +1,11 @@
 # Pascal Monitor 交互原型验收
 
+## 接入管理
+
+- `src/prototype/focus/?page=install&demo=new` 从空白空间验证权限不足、重新验证、选择范围、Vercel + Cloudflare DNS + VPS 合并、展开拓扑、归属确认、首次检查。
+- `?page=connections` 行内维护授权、到期提醒、失效后托管节点未知且独立 HTTP 检查继续。DNSPod 续授权和 VPS 重新配对后来源不重复。
+- `?page=discover&dark` 排除 Railway、修改候选名、追加第三个 Vercel 账号，保留选择并批量确认。浏览器覆盖 1440、1280、390 像素宽度。仅模拟，刷新重置。
+
 ## 2026-12-30 简化体验
 
 ### 行内事件包

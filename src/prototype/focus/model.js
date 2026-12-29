@@ -36,7 +36,7 @@ const names = Object.values(
   '简历工坊',
 ]
 export const [first, second] = names
-export const menu = { 今日简报: Newspaper, 项目: Stack, 资源: Database, 安装与集成: Plugs }
+export const menu = { 今日简报: Newspaper, 项目: Stack, 资源: Database, 接入管理: Plugs }
 export const icons = [
   ChartBar,
   GasPump,
@@ -72,6 +72,10 @@ export function nodes(p, test = false, issue = false) {
   const items = []
   function add(type, name, parent, value, fields, shared = false) {
     const node = { type, name, parent, value: value || kinds[type][2], fields, shared }
+    if (parent?.unavailable || (type === '云平台' && p.offline?.includes(name)) || (type === '服务器' && p.offline?.includes(type))) {
+      node.unavailable = true
+      node.fields = { 状态: '同步暂停，当前状态未知' }
+    }
     items.push(node)
     return node
   }
@@ -119,7 +123,7 @@ export function nodes(p, test = false, issue = false) {
   if (host) {
     const server = add(
       '服务器',
-      test ? '测试主机' : p.i < 2 ? '生产主机' : '应用主机',
+      test ? '测试主机' : p.i < 2 ? '生产主机' : p.hostName || '应用主机',
       root,
       'CPU 26%',
       {

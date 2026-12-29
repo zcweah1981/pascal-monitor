@@ -1,0 +1,94 @@
+export const identities = [
+  '工作室 · ops@example.com',
+  '个人 · dev@example.org',
+  '海外团队 · team@example.net',
+]
+export const targets = [
+  { id: 'pine', name: '松果文档', domain: 'pine.example', team: '松果工作室' },
+  { id: 'shop', name: '星桥商店', domain: 'shop.example', team: '星桥团队' },
+  { id: 'lake', name: '云湖相册', domain: 'lake.example', team: '个人空间' },
+  { id: 'notes', name: '北辰笔记', domain: 'notes.example', team: '北辰团队' },
+]
+export function available(account) {
+  return [
+    [0, 1],
+    [2, 3],
+    [1, 3],
+  ][account].map((i) => targets[i])
+}
+export function seed(mode) {
+  if (mode === 'new') return []
+  return [
+    ['云平台', 'Vercel', 0, '工作室前端', '正常'],
+    ['云平台', 'Vercel', 1, '个人应用', '即将到期'],
+    ['DNS', 'Cloudflare DNS', 0, '工作室域名', '正常'],
+    ['DNS', '腾讯云 DNSPod', 1, '个人域名', '授权失效'],
+    ['云平台', 'Railway', 0, '生产 API', '正常'],
+    ['云平台', 'Supabase', 0, '托管数据库', '正常'],
+    ['服务器', '服务器', 0, '上海节点', '正常'],
+  ].map(([kind, vendor, account, name, status], i) => ({
+    id: 'sample' + i,
+    kind,
+    vendor,
+    account,
+    name,
+    status,
+    auto: true,
+    synced: status !== '授权失效',
+    scopes: [available(account)[0].id],
+    last: '12 分钟前',
+  }))
+}
+export const usable = (c) => ['正常', '即将到期'].includes(c.status)
+export const identity = (c) =>
+  c.kind === '服务器' ? 'Linux Agent · ' + c.id : c.kind === '网站' ? c.domain : identities[c.account]
+export function discover(connections, projects) {
+  const groups = new Map()
+  for (const c of connections.filter((c) => usable(c) && c.synced)) {
+    for (const id of c.scopes) {
+      const target = targets.find((t) => t.id === id) || c
+      const old = projects.find(
+        (p) =>
+          p.siteKey === id || (p.domain === target.domain && (p.path || '/') === (target.path || '/')),
+      )
+      const q = groups.get(id) || {
+        siteKey: id,
+        name: old?.name || target.name,
+        domain: target.domain,
+        path: old?.path ?? target.path,
+        http: old?.http ?? target.http,
+        i: old?.i ?? 11,
+        bindings: [],
+        old,
+      }
+      if (c.kind === '网站') Object.assign(q, { path: c.path, http: c.http })
+      q.bindings.push(c)
+      groups.set(id, q)
+    }
+  }
+  return Array.from(groups.values())
+}
+export function suspended(project, links) {
+  const bound = links.filter((c) => project.refs?.includes(c.id))
+  const active = bound.filter((c) => usable(c) && c.scopes.includes(project.siteKey))
+  return bound.filter((c) => !active.some((a) => a.vendor === c.vendor))
+}
+export function combine(q, chosen, name, reader) {
+  const selected = q.bindings.filter((c) => chosen.includes(c.id))
+  const sources = selected.flatMap((c) =>
+    c.kind === '服务器' || c.vendor === 'Vercel' ? ['网站', c.vendor] : [c.vendor],
+  )
+  return {
+    ...q.old,
+    siteKey: q.siteKey,
+    hostName: selected.find((c) => c.kind === '服务器')?.name || q.old?.hostName,
+    i: q.i,
+    name,
+    domain: q.domain,
+    path: q.path,
+    http: q.http,
+    reader: reader || q.old?.reader,
+    sources: [...new Set([...(q.old?.sources || []), ...sources])],
+    refs: [...new Set([...(q.old?.refs || []), ...selected.map((c) => c.id)])],
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import {
   Globe,
   HardDrives,
@@ -6,357 +6,458 @@ import {
   ArrowRight,
   ArrowLeft,
   CaretRight,
-  Copy,
+  CaretDown,
   Plus,
-  SpinnerGap,
+  Planet,
+  ArrowsClockwise,
+  WarningCircle,
+  CheckCircle,
 } from '@phosphor-icons/react'
-import { initial, first, second, nodes } from './model'
-import { vendors } from '../studio/dns'
+import { nodes } from './model'
+import { Authorize, Server, Website, Permission } from './Authorize'
+import { identity, usable, discover, combine, targets } from './connections'
+import { Site } from './Site'
+import './connect.css'
 
 const choices = [
-  ['服务器', HardDrives, '安装轻量 Agent，自动发现网站和容器。'],
-  ['网站', Globe, '输入网址，检查访问、解析和证书。'],
-  ['云平台与 DNS', Cloud, '读取部署、域名和数据库服务状态。'],
+  ['服务器', HardDrives, '安装或重新配对 Linux Agent，发现容器与服务。'],
+  ['云平台', Cloud, 'Vercel、Railway、Supabase、Cloudflare'],
+  ['DNS', Globe, 'Cloudflare DNS、DNSPod、阿里云等 7 个服务商'],
+  ['网站', Planet, '只填网址，检查访问、域名解析和证书。'],
 ]
-const cloud = [
-  ['Vercel', '项目、部署和域名'],
-  ['Railway', '项目、环境与服务'],
-  ['Supabase', '项目和服务健康'],
-  ['Cloudflare', 'Pages 和 Workers'],
-  ...vendors.map(([name, , scope]) => [name.includes('Cloudflare') ? 'Cloudflare DNS' : name, scope]),
-]
-export function Connect({ source, projects, apply, leave }) {
-  const [step, to] = useState(source)
-  const [url, input] = useState('')
-  const [error, fail] = useState('')
-  const [vendor, provider] = useState(cloud[0][0])
-  const [batch, set] = useState([])
-  const [reader, assign] = useState('')
-  const [copy, label] = useState('')
-  const [ready, loading] = useState(false)
-  const [agent, method] = useState(false)
-  const [allow, grant] = useState(false)
-  const [editing, edit] = useState(false)
-  useEffect(() => {
-    if (ready) {
-      const timer = setTimeout(() => {
-        loading(false)
-        to('确认')
-      }, 900)
-      return () => clearTimeout(timer)
-    }
-  }, [ready])
-  const names = batch.filter((q) => q.checked && q.sources.includes('服务器')).map((q) => q.name)
-  const chosen = batch.filter((q) => q.checked)
-  const command = agent
-    ? '演示说明：先核对服务器身份与只读权限，预览 Pascal Agent 安装范围，等我确认。此原型不执行安装。'
-    : '# 仅演示 · pascal-agent install --read-only'
-  function change(i, patch) {
-    set(batch.map((q, j) => (i === j ? { ...q, ...patch } : q)))
-  }
-  function discover() {
-    let incoming
-    if (step === '网站') {
-      try {
-        const u = new URL(url.includes('://') ? url : 'https://' + url)
-        if (
-          !['http:', 'https:'].includes(u.protocol) ||
-          !u.hostname.includes('.') ||
-          u.username ||
-          u.password ||
-          u.search ||
-          u.hash
-        )
-          throw Error()
-        incoming = [
-          {
-            name: u.hostname,
-            domain: u.hostname,
-            http: u.protocol === 'http:',
-            path: u.pathname,
-            sources: ['网站'],
-          },
-        ]
-      } catch {
-        return fail('请填写完整的公开网址，不要包含账号、查询参数或密钥。')
-      }
-    } else if (step === '服务器')
-      incoming = [first, second].map((name) => ({ name, sources: ['网站', '服务器'] }))
-    else
-      incoming = [
-        {
-          name:
-            vendor === 'Supabase' || vendor === 'Vercel' || vendor === 'Railway'
-              ? 'ThreadWiser'
-              : first,
-          sources: [vendor],
-        },
-      ]
-    const next = batch.slice()
-    for (const q of incoming) {
-      const i = next.findIndex((a) => a.name === q.name)
-      if (i === -1) next.push({ ...q, checked: true })
-      else
-        next[i] = {
-          ...next[i],
-          ...q,
-          checked: true,
-          sources: [...new Set([...next[i].sources, ...q.sources])],
-        }
-    }
-    set(next)
-    loading(true)
-    grant(false)
-    edit(false)
-  }
-  const preview = chosen.map((q) => {
-    const old = projects.find((r) => r.name === q.name)
-    return {
-      ...old,
-      ...q,
-      i: old?.i ?? initial.find((r) => r.name === q.name)?.i ?? 11,
-      reader: (names.includes(q.name) && q.name === reader) || old?.reader,
-      sources: [...new Set([...(old?.sources || []), ...q.sources])],
-    }
-  })
-  const assigned = names.includes(reader)
-  const valid =
-    preview.length > 0 &&
-    preview.every((q) => q.name.trim() && q.name === q.name.trim()) &&
-    new Set(preview.map((q) => q.name.toLowerCase())).size === preview.length
+export const sections = ['我的连接', '自动发现', '添加连接']
+const scopeName = (id) => targets.find((t) => t.id === id)?.domain || id
+function MyLinks({ links, edit, add, scan, update }) {
+  const [filter, choose] = useState('全部')
+  const [text, find] = useState('')
+  const [cut, ask] = useState('')
+  const rows = links.filter(
+    (c) =>
+      (filter === '全部' || c.kind === filter) &&
+      [c.name, c.vendor, identity(c)].join(' ').toLowerCase().includes(text.trim().toLowerCase()),
+  )
   return (
-    <div className="connect">
-      <button
-        className="back"
-        onClick={() => {
-          fail('')
-          label('')
-          loading(false)
-          grant(false)
-          if (step === '确认') to('')
-          else if (step) to(batch.length ? '确认' : '')
-          else leave()
-        }}
-      >
-        <ArrowLeft />
-        {step ? '返回' : '今日简报'}
-      </button>
-      {ready ? (
-        <section className="welcome">
-          <SpinnerGap size={36} />
-          <h2>正在识别项目和资源…</h2>
-          <p>只读预览，尚未开始监控</p>
+    <>
+      <div className="row">
+        <h1>我的连接</h1>
+        <button className="primary" onClick={() => add()}>
+          <Plus />
+          添加连接
+        </button>
+      </div>
+      {!links.length ? (
+        <section className="box">
+          <h2>先连接一个来源</h2>
+          <p>可连续添加多个账号和服务器，再一起发现项目。确认前不会开始监控。</p>
+          <button className="plain" onClick={() => add()}>
+            选择来源
+            <ArrowRight />
+          </button>
         </section>
-      ) : !step ? (
+      ) : (
         <>
-          <h1>安装与集成</h1>
-          <p>选一个来源开始，其他的可以稍后补充。</p>
-          <section className="box">
-            {choices.map(([name, Icon, desc]) => (
-              <button
-                key={name}
-                className="jump"
-                onClick={() => {
-                  to(name)
-                  label('')
-                }}
+          <div className="row">
+            <p>{links.filter(usable).length} 个可用连接 · 只读同步，确认后才开始监控</p>
+            <button className="outline" disabled={!links.some(usable)} onClick={() => scan()}>
+              <ArrowsClockwise />
+              统一发现
+            </button>
+          </div>
+          <div className="linkFilters">
+            <nav>
+              {['全部', ...choices.map((c) => c[0])].map((k) => (
+                <button key={k} className={k === filter ? 'chosen' : ''} onClick={() => choose(k)}>
+                  {k}
+                </button>
+              ))}
+            </nav>
+            <input
+              aria-label="搜索连接"
+              placeholder="搜索别名、账号或平台"
+              value={text}
+              onChange={(e) => find(e.target.value)}
+            />
+          </div>
+          <div className="assetTable">
+            {rows.map((c) => {
+              const Icon = choices.find((r) => r[0] === c.kind)[1]
+              const auth = ['云平台', 'DNS'].includes(c.kind)
+              return (
+                <details className="linkItem" key={c.id}>
+                  <summary>
+                    <span className="tile">
+                      <Icon />
+                    </span>
+                    <b>
+                      {c.name}
+                      <small>
+                        {c.vendor} · {identity(c)}
+                      </small>
+                    </b>
+                    <span>
+                      {c.kind === '网站'
+                        ? '公网检查'
+                        : c.scopes.length === 1
+                          ? scopeName(c.scopes[0])
+                          : c.scopes.length + (c.kind === 'DNS' ? ' 个域名' : ' 个项目')}
+                      <small>{c.synced ? '已发现 · ' + c.last : '未同步'}</small>
+                    </span>
+                    <strong
+                      className={c.status === '正常' ? 'ok' : c.status === '已断开' ? '' : 'risk'}
+                    >
+                      {c.status === '正常' ? <CheckCircle weight="fill" /> : <WarningCircle />}
+                      {c.status}
+                    </strong>
+                    <CaretDown />
+                  </summary>
+                  <section>
+                    <Permission connection={c} />
+                    <div>范围 · {c.scopes.map(scopeName).join('、')}</div>
+                    <small>
+                      {c.auto ? '自动发现' : '手动发现'}
+                      {auth && usable(c)
+                        ? ' · 授权剩余 ' + (c.status === '即将到期' ? 3 : 90) + ' 天'
+                        : ''}
+                    </small>
+                    {!usable(c) && (
+                      <p className="risk">
+                        同步已暂停，保留历史和独立公网检查。请重新连接以获取最新数据。
+                      </p>
+                    )}
+                    {cut === c.id ? (
+                      <div className="line">
+                        <p>断开后停止此连接的同步，保留已确认的项目和历史。</p>
+                        <button onClick={() => ask('')}>取消</button>
+                        <button
+                          className="outline"
+                          onClick={() => {
+                            update({ ...c, status: '已断开', synced: false })
+                            ask('')
+                          }}
+                        >
+                          确定断开
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="line">
+                        {c.kind !== '网站' && (
+                          <button className="plain" onClick={() => edit(c)}>
+                            {auth ? (usable(c) ? '更新授权与范围' : '重新授权') : '重新配对'}
+                          </button>
+                        )}
+                        {usable(c) ? (
+                          <>
+                            <button className="plain" onClick={() => scan(c)}>
+                              立即同步
+                            </button>
+                            {auth && (
+                              <button
+                                className="plain"
+                                onClick={() => update({ ...c, status: '授权失效', synced: false })}
+                              >
+                                模拟失效
+                              </button>
+                            )}
+                            <button className="back" onClick={() => ask(c.id)}>
+                              断开连接
+                            </button>
+                          </>
+                        ) : (
+                          c.kind === '网站' && (
+                            <button className="plain" onClick={() => scan({ ...c, status: '正常' })}>
+                              重新连接
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </section>
+                </details>
+              )
+            })}
+            {!rows.length && <p className="box">暂无匹配连接</p>}
+          </div>
+        </>
+      )}
+    </>
+  )
+}
+
+function Discovery({ links, projects, add, scan, apply, draft, revise }) {
+  const { skip = [], names = {}, reader = '' } = draft
+  const groups = discover(links, projects)
+  const chosen = groups.map((q) => {
+    const ids = q.bindings.filter((c) => !skip.includes(q.siteKey + c.id)).map((c) => c.id)
+    return ids.length
+      ? combine(
+          q,
+          ids,
+          (names[q.siteKey] ?? q.name).trim(),
+          reader === q.siteKey && q.bindings.some((c) => ids.includes(c.id) && c.kind === '服务器'),
+        )
+      : null
+  })
+  const batch = chosen.filter(Boolean)
+  const servers = batch.filter((q) => q.sources.includes('服务器'))
+  const valid =
+    batch.length > 0 &&
+    batch.every(
+      (q) =>
+        q.name &&
+        !projects.some(
+          (p) =>
+            p.name.toLowerCase() === q.name.toLowerCase() &&
+            p.siteKey !== q.siteKey &&
+            (p.domain !== q.domain || (p.path || '/') !== (q.path || '/')),
+        ),
+    ) &&
+    new Set(batch.map((q) => q.name.toLowerCase())).size === batch.length
+  function enable(keys, on) {
+    revise({ ...draft, skip: on ? skip.filter((k) => !keys.includes(k)) : [...skip, ...keys] })
+  }
+  return (
+    <>
+      <div className="row">
+        <h1>自动发现</h1>
+        <button className="outline" onClick={() => add()}>
+          <Plus />
+          继续添加连接
+        </button>
+      </div>
+      <div className="row">
+        <p>
+          {links.filter((c) => usable(c) && c.synced).length} 个来源 · {groups.length} 个候选项目 ·{' '}
+          {batch.length} 个已选
+        </p>
+        <button className="plain" disabled={!links.some(usable)} onClick={() => scan()}>
+          <ArrowsClockwise />
+          同步全部可用连接
+        </button>
+      </div>
+      {links.some((c) => !usable(c)) && <small>已跳过失效或断开的连接，原有监控不会被删除。</small>}
+      {!groups.length ? (
+        <div className="box">
+          <h2>暂无发现结果</h2>
+          <p>先添加连接，或同步已保存的可用账号。</p>
+        </div>
+      ) : (
+        <>
+          <p>根据域名绑定、代理路由和部署关联归类。展开核对来源或排除资源，确认前只预览。</p>
+          {groups.map((q, i) => {
+            const keys = q.bindings.map((c) => q.siteKey + c.id)
+            const project = chosen[i]
+            const preview = project ? nodes(project) : []
+            return (
+              <section className="box candidate" key={q.siteKey}>
+                <div className="row">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!project}
+                      onChange={(e) => enable(keys, e.target.checked)}
+                    />
+                    <b>{project?.name || q.name}</b>
+                  </label>
+                  <small>
+                    {q.old ? '已有项目' : '新项目'} · 生产环境 · {preview.length} 项资源
+                  </small>
+                </div>
+                <small>
+                  {q.domain} · {q.bindings.map((c) => c.vendor).join(' / ')}
+                </small>
+                <details>
+                  <summary>核对来源与归属</summary>
+                  {!q.old && (
+                    <label>
+                      项目名称
+                      <input
+                        maxLength={60}
+                        value={names[q.siteKey] ?? q.name}
+                        onChange={(e) =>
+                          revise({ ...draft, names: { ...names, [q.siteKey]: e.target.value } })
+                        }
+                      />
+                    </label>
+                  )}
+                  {q.bindings.map((c, j) => (
+                    <label key={c.id}>
+                      <input
+                        type="checkbox"
+                        checked={!skip.includes(keys[j])}
+                        onChange={(e) => enable([keys[j]], e.target.checked)}
+                      />
+                      {c.name}
+                      {c.name.startsWith(c.vendor) ? '' : ' · ' + c.vendor}
+                      <small>
+                        {c.kind === 'DNS'
+                          ? '域名解析'
+                          : c.kind === '服务器'
+                            ? 'Caddy 路由'
+                            : c.vendor === 'Supabase'
+                              ? '已验证的数据库绑定'
+                              : c.vendor === 'Railway'
+                                ? 'API 部署绑定'
+                                : '网站入口'}{' '}
+                        · {q.domain}
+                      </small>
+                    </label>
+                  ))}
+                  {q.old && <small>取消勾选仅跳过本次导入，保留已有资源。</small>}
+                </details>
+                {project && (
+                  <details>
+                    <summary>拓扑预览 · {preview.length} 项资源</summary>
+                    <Site list={preview} preview waiting problem={() => false} owners={[]} />
+                  </details>
+                )}
+              </section>
+            )
+          })}
+          {servers.length > 0 && (
+            <label>
+              Reader 后台服务归属待确认
+              <select
+                value={servers.some((s) => s.siteKey === reader) ? reader : ''}
+                onChange={(e) => revise({ ...draft, reader: e.target.value })}
               >
+                <option value="">暂时跳过</option>
+                {servers.map((q) => (
+                  <option key={q.siteKey} value={q.siteKey}>
+                    {q.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!valid && <p className="risk">请至少选择一个项目，名称不能留空或与其他项目重复。</p>}
+          <div className="row">
+            <small>只检查已选资源的健康状态，不修改应用。</small>
+            <button className="primary" disabled={!valid} onClick={() => apply(batch)}>
+              确认并开始监控
+              <ArrowRight />
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  )
+}
+
+export function Connect({ source, links, setLinks, projects, apply, add, draft, revise }) {
+  const [step, to] = useState(source)
+  const [existing, edit] = useState()
+  function manage(c) {
+    edit(c)
+    to(c.kind)
+  }
+  function update(c) {
+    setLinks((old) => old.map((x) => (x.id === c.id ? c : x)))
+  }
+  const [refreshed, report] = useState(false)
+  function scan(one) {
+    report(true)
+    setLinks((old) =>
+      old.map((x) => {
+        if (one && x.id !== one.id) return x
+        const c = one || x
+        return usable(c) ? { ...c, synced: true, last: '刚刚' } : c
+      }),
+    )
+    if (step !== '自动发现') add('自动发现')
+  }
+  function save(c, now) {
+    const prior = links.find(
+      (x) => x.id === c.id || (c.kind === '网站' && x.kind === '网站' && x.scopes[0] === c.scopes[0]),
+    )
+    const next = {
+      ...c,
+      id: prior?.id || 'demo-' + (links.length + 1),
+      status: '正常',
+      synced: now,
+      last: now ? '刚刚' : '',
+    }
+    const updated = prior ? links.map((x) => (x.id === prior.id ? next : x)) : [...links, next]
+    setLinks(
+      updated.map((x) => (now && x.auto && usable(x) ? { ...x, synced: true, last: '刚刚' } : x)),
+    )
+    add(now ? '自动发现' : '我的连接')
+  }
+  const warning = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
+  return (
+    <div className={'access ' + (sections.includes(step) ? '' : 'connect')}>
+      {refreshed && step === '自动发现' && (
+        <p role="status">刚刚已重新发现，已跳过失效或断开的连接。</p>
+      )}
+      {warning.length && step === '我的连接' ? (
+        <div className="renew">
+          <WarningCircle />
+          <div>
+            <b>授权提醒</b>
+            {warning.map((c) => (
+              <button className="plain" key={c.id} onClick={() => manage(c)}>
+                {c.name} · {c.status === '即将到期' ? '3 天后到期' : '授权失效'}
+                <ArrowRight />
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {step === '我的连接' ? (
+        <MyLinks {...{ links, edit: manage, add, scan, update }} />
+      ) : step === '自动发现' ? (
+        <Discovery {...{ links, projects, apply, add, scan, draft, revise }} />
+      ) : step === '添加连接' ? (
+        <>
+          <h1>添加连接</h1>
+          <p>先选择一个来源。可以连续接入多个账号，再统一发现项目。</p>
+          <section className="box">
+            {choices.map(([kind, Icon, desc]) => (
+              <button key={kind} className="jump" onClick={() => to(kind)}>
                 <span className="tile">
-                  <Icon weight="duotone" />
+                  <Icon />
                 </span>
                 <b>
-                  {name === '网站' ? '监控网站' : '连接' + name}
+                  {kind}
                   <small>{desc}</small>
                 </b>
                 <CaretRight />
               </button>
             ))}
           </section>
-          {batch.length > 0 && (
-            <button className="plain" onClick={() => to('确认')}>
-              返回已发现的项目
-              <ArrowRight />
-            </button>
-          )}
-        </>
-      ) : step === '确认' ? (
-        <>
-          <h1>发现了 {batch.length} 个项目</h1>
-          <p>勾选要监控的项目。已有项目只补充新来源。</p>
-          <section className="box">
-            {batch.map((q, i) => (
-              <div className="jump" key={i}>
-                <input
-                  type="checkbox"
-                  aria-label={'监控 ' + q.name}
-                  checked={q.checked}
-                  onChange={(e) => change(i, { checked: e.target.checked })}
-                />
-                <div className="grow">
-                  {editing ? (
-                    <input
-                      aria-label="项目名称"
-                      value={q.name}
-                      onChange={(e) => change(i, { name: e.target.value })}
-                    />
-                  ) : (
-                    <b>{q.name}</b>
-                  )}
-                  <small>
-                    {q.sources.join(' · ')}
-                    {projects.some((r) => r.name === q.name) ? ' · 合并到现有项目' : ''}
-                  </small>
-                </div>
-              </div>
-            ))}
-            <button className="plain" onClick={() => edit(!editing)}>
-              {editing ? '完成编辑' : '纠正项目名称'}
-            </button>
-            {chosen.some((q) => q.sources.includes('服务器')) && (
-              <label>
-                Reader 后台服务归属不确定
-                <select value={assigned ? reader : ''} onChange={(e) => assign(e.target.value)}>
-                  <option value="">暂时跳过</option>
-                  {names
-                    .filter((n) => chosen.some((q) => q.name === n))
-                    .map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                </select>
-              </label>
-            )}
-          </section>
-          {preview.map((q, i) => (
-            <details key={i}>
-              <summary>
-                {q.name} · 预览 {nodes(q).length} 项资源
-              </summary>
-              {nodes(q).map((n) => (
-                <p key={n.type + n.name}>
-                  {n.type} · {n.name}
-                </p>
-              ))}
-            </details>
-          ))}
-          {!valid && <p className="risk">请至少选择一个项目，名称不能为空或重复。</p>}
-          <div className="row">
-            <button className="plain" onClick={() => to('')}>
-              <Plus />
-              继续连接来源
-            </button>
-            <button className="primary" disabled={!valid} onClick={() => apply(preview)}>
-              确认并开始监控
-              <ArrowRight />
-            </button>
-          </div>
-          <button className="back" onClick={leave}>
-            取消本次接入
+          <button className="plain" onClick={() => add('我的连接')}>
+            管理已有连接
+            <ArrowRight />
           </button>
         </>
       ) : (
         <>
-          <h1>{step === '网站' ? '监控网站' : '连接' + step}</h1>
-          <section className="box">
-            {step === '网站' ? (
-              <>
-                <h2>输入要检查的网址</h2>
-                <p>无需安装 Agent。将检查此页面和域名解析，HTTPS 网址还会检查证书。</p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    discover()
-                  }}
-                >
-                  <input
-                    aria-label="网址"
-                    placeholder="https://example.com"
-                    value={url}
-                    onChange={(e) => {
-                      input(e.target.value)
-                      fail('')
-                    }}
-                  />
-                  {error && <p className="risk">{error}</p>}
-                  <button className="primary">
-                    预览监控
-                    <ArrowRight />
-                  </button>
-                </form>
-              </>
-            ) : step === '服务器' ? (
-              <>
-                <h2>在 Linux 服务器上安装 Agent</h2>
-                <p>只读发现 Docker、Caddy 和 Nginx，不修改现有服务。</p>
-                <nav>
-                  {['自己安装', '交给智能体'].map((l, i) => (
-                    <button
-                      className={+agent === i ? 'chosen' : ''}
-                      key={i}
-                      onClick={() => {
-                        method(!!i)
-                        label('')
-                      }}
-                    >
-                      {l}
-                    </button>
-                  ))}
-                </nav>
-                <p>
-                  {agent
-                    ? '将以下说明交给你的智能体。'
-                    : '在服务器终端运行安装命令。此处为不可执行示例。'}
-                </p>
-                <code>{command}</code>
-                <button
-                  className="outline"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(command)
-                      label('已复制')
-                    } catch {
-                      label('请手动选择上方文字')
-                    }
-                  }}
-                >
-                  <Copy />
-                  {copy || (agent ? '复制说明' : '复制示例命令')}
-                </button>
-                <p>等待服务器连接</p>
-                <button className="primary" onClick={discover}>
-                  模拟连接成功
-                  <ArrowRight />
-                </button>
-              </>
-            ) : (
-              <>
-                <h2>选择服务商</h2>
-                <select
-                  aria-label="服务商"
-                  value={vendor}
-                  onChange={(e) => {
-                    provider(e.target.value)
-                    grant(false)
-                  }}
-                >
-                  {cloud.map(([n]) => (
-                    <option key={n}>{n}</option>
-                  ))}
-                </select>
-                <p>只读取{cloud.find(([n]) => n === vendor)[1]}，不会修改平台配置。</p>
-                <label>
-                  <input type="checkbox" checked={allow} onChange={(e) => grant(e.target.checked)} />
-                  授权读取示例账号的生产环境
-                </label>
-                <button className="primary" disabled={!allow} onClick={discover}>
-                  模拟授权并发现
-                  <ArrowRight />
-                </button>
-              </>
-            )}
-          </section>
-          <small>交互原型 · 不会发起网络检查或连接真实账号，请勿输入凭据。</small>
+          <button
+            className="back"
+            onClick={() => {
+              edit(undefined)
+              to(existing ? '我的连接' : '添加连接')
+            }}
+          >
+            <ArrowLeft />
+            返回
+          </button>
+          {step === '网站' ? (
+            <Website save={save} />
+          ) : step === '服务器' ? (
+            <Server existing={existing} links={links} save={save} />
+          ) : (
+            <Authorize
+              key={step + (existing?.id || '')}
+              kind={step}
+              existing={existing}
+              links={links}
+              save={save}
+              manage={manage}
+            />
+          )}
         </>
       )}
+      <small>交互原型 · 仅在本次页面会话中模拟，不连接外部账号，不输入真实凭据。刷新后重置。</small>
     </div>
   )
 }

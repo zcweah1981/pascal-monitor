@@ -20,7 +20,8 @@ import {
 
 import logo from '../pascal-light.svg?inline'
 import { initial, icons, menu, kinds, nodes, affected, tabs } from './model'
-import { Connect } from './Connect'
+import { Connect, sections } from './Connect'
+import { seed, suspended } from './connections'
 import './focus.css'
 import './site.css'
 
@@ -62,14 +63,14 @@ export function App() {
   const [mode, scenario] = useState(query.get('demo') || 'issue')
   const [projects, save] = useState(mode === 'new' ? [] : initial)
   const [page, show] = useState(
-    query.get('page') === 'install'
-      ? '安装与集成'
+    ['install', 'connections', 'discover'].includes(query.get('page'))
+      ? '接入管理'
       : query.get('demo') !== 'new' &&
           ['map', 'assets', 'metrics', 'events'].includes(query.get('page'))
         ? '工作台'
         : '今日简报',
   )
-  const [group, expand] = useState(page === '工作台' ? '项目' : '')
+  const [group, expand] = useState(page === '工作台' ? '项目' : page === '接入管理' ? '接入管理' : '')
   const [mobile, drawer] = useState(false)
   const [modal, pop] = useState('')
   const [search, find] = useState('')
@@ -90,16 +91,27 @@ export function App() {
   const [pending, wait] = useState([])
   const [origin, from] = useState('今日简报')
   const [restore, restorePoint] = useState(null)
-  const [install, start] = useState('')
+  const [links, setLinks] = useState(() => seed(mode))
+  const [draft, revise] = useState({})
+  const notices = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
+  const [install, start] = useState(
+    { connections: '我的连接', discover: '自动发现' }[query.get('page')] || '添加连接',
+  )
   const [step, restart] = useState(0)
+  const paused = (q) => suspended(q, links)
+  function projectNodes(q, ...args) {
+    return nodes({ ...q, offline: paused(q).map((c) => c.vendor) }, ...args)
+  }
   const p = projects[id],
-    list = p ? nodes(p, test, mode === 'issue') : [],
+    list = p ? projectNodes(p, test, mode === 'issue') : [],
     selected = list.find((n) => n.name === asset?.name && n.type === asset?.type)
+
   const bad = (q) => affected(q, mode)
 
   const owners = projects.filter((q) => q.i < 2 && q.sources.includes('服务器'))
   const warning = projects.some(bad),
     active = p && bad(p) && !test
+  const unread = notices.length + Number(warning && !ack)
   const problem = (n) => active && n.shared && n.type === '数据库'
   const fresh = (q) => pending.includes(q.name)
   const historic = mode === 'restored'
@@ -117,14 +129,14 @@ export function App() {
     expand(section)
     window.scrollTo(0, 0)
   }
-  function add(source = '') {
+  function add(source = '添加连接') {
     start(source)
     restart((x) => x + 1)
-    go('安装与集成')
+    go('接入管理', '接入管理')
   }
   function open(q, testing = false) {
     if (page !== '工作台') {
-      from(page === '安装与集成' ? '今日简报' : page)
+      from(page === '接入管理' ? '今日简报' : page)
       restorePoint(null)
     } else if (q !== p) restorePoint({ p, test, tab })
     select(projects.indexOf(q))
@@ -141,7 +153,9 @@ export function App() {
     restorePoint(null)
   }
   function reset(m) {
+    revise({})
     scenario(m)
+    setLinks(seed(m))
     save(m === 'new' ? [] : initial)
     confirm(false)
     wait([])
@@ -157,11 +171,13 @@ export function App() {
       else
         next[index] = {
           ...next[index],
+          ...q,
           ...(q.domain ? { domain: q.domain, http: q.http, path: q.path } : {}),
           reader: q.reader || next[index].reader,
           sources: [...new Set([...next[index].sources, ...q.sources])],
         }
     }
+    revise({})
     save(next)
     wait(batch.filter((q) => !projects.some((r) => q.name === r.name)).map((q) => q.name))
     select(next.findIndex((r) => r.name === batch[0].name))
@@ -201,9 +217,9 @@ export function App() {
     fresh(q) ? (
       <span>首次检查中</span>
     ) : (
-      <strong className={bad(q) ? 'risk' : 'ok'}>
-        {bad(q) ? <WarningCircle weight="fill" /> : <CheckCircle weight="fill" />}
-        {bad(q) ? '需关注' : '正常'}
+      <strong className={bad(q) || paused(q).length ? 'risk' : 'ok'}>
+        {bad(q) || paused(q).length ? <WarningCircle weight="fill" /> : <CheckCircle weight="fill" />}
+        {bad(q) ? '需关注' : paused(q).length ? '同步受限' : '正常'}
       </strong>
     )
   const choose = (q) => (
@@ -215,7 +231,7 @@ export function App() {
   const projectsView = (rows) => (
     <div className="sheets">
       {rows.map((q) => {
-        const website = nodes(q).find((n) => n.type === '网站')
+        const website = projectNodes(q).find((n) => n.type === '网站')
         return (
           <button className="projectRow" key={q.name} onClick={() => open(q)}>
             {icon(q)}
@@ -246,7 +262,7 @@ export function App() {
       const q = page === '工作台' && e.owners.includes(p) ? p : e.owners[0]
       enter(
         q,
-        nodes(q).find((n) => inScope(e, q, false, n)),
+        projectNodes(q).find((n) => inScope(e, q, false, n)),
       )
     },
   }
@@ -333,13 +349,13 @@ export function App() {
         </button>
         <button onClick={() => pop('通知')} aria-label="通知">
           <Bell weight={warning ? 'duotone' : 'regular'} />
-          {warning && !ack && <em>1</em>}
+          {unread > 0 && <em>{unread}</em>}
         </button>
       </header>
       {mobile && <button className="scrim" aria-label="关闭菜单" onClick={() => drawer(false)} />}
       <aside className={mobile ? 'reveal' : ''}>
         {Object.entries(menu).map(([label, Icon]) => {
-          const sub = ['资源', '项目'].includes(label)
+          const sub = ['资源', '项目', '接入管理'].includes(label)
           return (
             <React.Fragment key={label}>
               <button
@@ -350,13 +366,7 @@ export function App() {
                     ? 'on'
                     : ''
                 }
-                onClick={() =>
-                  sub
-                    ? expand(group === label ? '' : label)
-                    : label === '安装与集成'
-                      ? add()
-                      : go(label)
-                }
+                onClick={() => (sub ? expand(group === label ? '' : label) : go(label))}
               >
                 <Icon />
                 {label}
@@ -364,7 +374,22 @@ export function App() {
               </button>
               {group === label && (
                 <div className="sub">
-                  {label === '项目' ? (
+                  {label === '接入管理' ? (
+                    sections.map((t) => (
+                      <button
+                        className={
+                          page === '接入管理' && (install === '网站' ? '添加连接' : install) === t
+                            ? 'on'
+                            : ''
+                        }
+                        key={t}
+                        onClick={() => add(t)}
+                      >
+                        {t}
+                        {t === '我的连接' && notices.length > 0 && <em>{notices.length}</em>}
+                      </button>
+                    ))
+                  ) : label === '项目' ? (
                     <>
                       <button onClick={() => go('项目', '项目')}>全部项目</button>
                       {projects.map(choose)}
@@ -399,13 +424,13 @@ export function App() {
         </footer>
       </aside>
       <main>
-        {page === '安装与集成' ? (
+        {page === '接入管理' ? (
           <Connect
             key={step}
             source={install}
             projects={projects}
             apply={apply}
-            leave={() => go('今日简报')}
+            {...{ links, setLinks, add, draft, revise }}
           />
         ) : !projects.length ? (
           empty
@@ -468,7 +493,7 @@ export function App() {
             <h1>{category}</h1>
             <input placeholder="搜索资源或项目" value={search} onChange={(e) => find(e.target.value)} />
             {projects.map((q) => {
-              const rows = nodes(q, false, mode === 'issue').filter(
+              const rows = projectNodes(q, false, mode === 'issue').filter(
                 (n) => (category === '全部资源' || category === n.type) && matches(q.name, n.name),
               )
               return rows.length ? (
@@ -489,7 +514,7 @@ export function App() {
               ) : null
             })}
             {!projects.some((q) =>
-              nodes(q, false, mode === 'issue').some(
+              projectNodes(q, false, mode === 'issue').some(
                 (n) => (category === '全部资源' || category === n.type) && matches(q.name, n.name),
               ),
             ) && <p>暂无匹配的资源</p>}
@@ -530,17 +555,28 @@ export function App() {
                 </button>
               ))}
             </nav>
+            {paused(p).length > 0 && (
+              <button className="renew" onClick={() => add('我的连接')}>
+                {paused(p)
+                  .map((c) => c.name)
+                  .join('、')}{' '}
+                同步暂停 · 已保留历史，独立公网检查继续。管理连接
+                <ArrowRight />
+              </button>
+            )}
             {tab === 0 ? (
               <>
                 <div className="row">
                   <h3>
-                    {fresh(p)
-                      ? '正在获取第一次检查结果'
-                      : active
-                        ? '首页可访问，数据库读写可能受影响'
-                        : test
-                          ? '测试环境独立检查'
-                          : '已检查的资源均正常'}
+                    {paused(p).length
+                      ? '部分来源无法获取最新状态'
+                      : fresh(p)
+                        ? '正在获取第一次检查结果'
+                        : active
+                          ? '首页可访问，数据库读写可能受影响'
+                          : test
+                            ? '测试环境独立检查'
+                            : '已检查的资源均正常'}
                   </h3>
                   {active && (
                     <button
@@ -574,7 +610,13 @@ export function App() {
         <Dialog title={modal} close={close}>
           {modal === '通知' ? (
             <>
-              {items.length === 0 && <p>暂无通知</p>}
+              {!items.length && !notices.length && <p>暂无通知</p>}
+              {notices.map((c) => (
+                <button className="jump" key={c.id} onClick={() => add('我的连接')}>
+                  {c.name} · {c.status}
+                  <CaretRight />
+                </button>
+              ))}
               {items.map((e) => (
                 <button
                   className="jump"
@@ -623,7 +665,7 @@ export function App() {
               {projects.filter((q) => matches(q.name)).map(choose)}
               {search.trim() &&
                 projects.flatMap((q) =>
-                  nodes(q, false, mode === 'issue')
+                  projectNodes(q, false, mode === 'issue')
                     .filter((n) => matches(n.name, n.type))
                     .map((n) => (
                       <button
@@ -639,7 +681,7 @@ export function App() {
               {!projects.some(
                 (q) =>
                   matches(q.name) ||
-                  nodes(q, false, mode === 'issue').some((n) => matches(n.name, n.type)),
+                  projectNodes(q, false, mode === 'issue').some((n) => matches(n.name, n.type)),
               ) && <p>未找到项目或资源</p>}
             </>
           )}

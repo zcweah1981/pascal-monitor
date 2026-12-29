@@ -66,6 +66,7 @@ const definitions = {
   ],
 }
 export function metrics(n, waiting, failed) {
+  if (n.unavailable) return []
   const ids = n.type === '服务器' ? ['服务器', '内存', '磁盘'] : [n.type]
   return ids
     .filter((id) => definitions[id] && (id !== '服务' || n.fields.健康路径))

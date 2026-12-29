@@ -46,6 +46,7 @@ function Readings({ n, waiting, problem }) {
 export function State({ n, waiting, problem }) {
   const [m] = metrics(n, waiting, problem(n)).sort((a, b) => b.rank - a.rank)
   if (m) return <Scale m={m} compact name />
+  if (n.unavailable) return <small>同步暂停</small>
   if (waiting) return <small>首次检查中</small>
   return problem(n) ? (
     <strong className="risk">
@@ -106,7 +107,7 @@ function MapLines() {
     </svg>
   )
 }
-export function Site({ list, table, enter, owners, problem, waiting, inspect, target }) {
+export function Site({ list, preview, table, enter, owners, problem, waiting, inspect, target }) {
   const [picked, pick] = React.useState(null)
   const panel = React.useRef(null)
   React.useLayoutEffect(() => {
@@ -168,9 +169,9 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
   function node(n) {
     const Icon = kinds[n.type][0]
     const [m] = metrics(n, waiting, problem(n)).sort((a, b) => b.rank - a.rank)
-    const rank = waiting ? -1 : problem(n) ? 2 : (m?.rank ?? 0)
+    const rank = waiting || n.unavailable ? -1 : problem(n) ? 2 : (m?.rank ?? 0)
     const tone = ['ok', 'risk', 'critical'][rank] || 'pending'
-    const status = waiting ? '待检查' : ['正常', '需关注', '异常'][rank] || '未知'
+    const status = preview ? '候选' : waiting ? '待检查' : ['正常', '需关注', '异常'][rank] || '未知'
     return (
       <button
         key={n.type + n.name}
@@ -189,7 +190,7 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
         </span>
         <strong>{status}</strong>
         <span className="mapTip" role="tooltip">
-          <State {...{ n, waiting, problem }} />
+          {preview ? <small>尚未开始监控</small> : <State {...{ n, waiting, problem }} />}
           <small>点击查看节点概况</small>
         </span>
       </button>
@@ -202,7 +203,7 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
           <TreeStructure />
           站点拓扑
         </h3>
-        <small>悬停看读数 · 点击看下方概况</small>
+        <small>{preview ? '点击节点查看概况 · 确认后开始检查' : '悬停看读数 · 点击看下方概况'}</small>
       </div>
       <div className="mapScroll">
         <div className="mapTree">
@@ -246,34 +247,38 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
                 {current.shared ? ' · 共享' : ''}
               </small>
             </h3>
-            <div className="line">
-              <button className="plain" onClick={() => inspect(1, current)}>
-                资源明细
-                <ArrowRight />
-              </button>
-              {readings.length > 0 && (
-                <button className="plain" onClick={() => inspect(2, current)}>
-                  性能趋势
+            {!preview && (
+              <div className="line">
+                <button className="plain" onClick={() => inspect(1, current)}>
+                  资源明细
                   <ArrowRight />
                 </button>
-              )}
-            </div>
+                {readings.length > 0 && (
+                  <button className="plain" onClick={() => inspect(2, current)}>
+                    性能趋势
+                    <ArrowRight />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <p>
             {kinds[current.type][1]}
             {current.shared && '共同使用 · ' + owners.map((q) => q.name).join('、')}
           </p>
           {problem(current) && <b className="critical">连续三次连接超时，应用读写可能受影响。</b>}
-          <div className="nodeStats">
-            {readings.length ? (
-              readings.map((m) => <Scale m={m} compact name key={m.id} />)
-            ) : (
-              <State n={current} problem={problem} waiting={waiting} />
-            )}
-            {readings.length < 2 && (
-              <Fields fields={Object.fromEntries(Object.entries(current.fields).slice(0, 2))} />
-            )}
-          </div>
+          {!preview && (
+            <div className="nodeStats">
+              {readings.length ? (
+                readings.map((m) => <Scale m={m} compact name key={m.id} />)
+              ) : (
+                <State n={current} problem={problem} waiting={waiting} />
+              )}
+              {readings.length < 2 && (
+                <Fields fields={Object.fromEntries(Object.entries(current.fields).slice(0, 2))} />
+              )}
+            </div>
+          )}
         </section>
       )}
     </section>
@@ -314,7 +319,9 @@ export function Asset({ n, problem, waiting, owners, test, p, historic }) {
         {failed && (
           <p className="risk">实例仍在线，但连续三次查询超时。先核对连接池和网络，再检查数据库服务。</p>
         )}
-        {waiting ? (
+        {n.unavailable ? (
+          <p>请在「我的连接」中核对权限和连接状态。</p>
+        ) : waiting ? (
           <p>尚未收到结果</p>
         ) : (
           <div>
