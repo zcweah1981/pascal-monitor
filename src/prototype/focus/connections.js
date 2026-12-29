@@ -108,3 +108,48 @@ export function combine(q, chosen, name, reader) {
     refs: [...new Set([...(q.old?.refs || []), ...selected.map((c) => c.id)])],
   }
 }
+
+// Manual checks reuse an existing site's identity; never infer a database owner from a name.
+export function manualPlan(check, projects, groups, owner) {
+  const target = targets.find((t) => t.domain === check.domain)
+  const match = (p) =>
+    check.domain && (p.domain === check.domain || (target && p.siteKey === target.id))
+  const old = projects.find((p) => !p.standalone && p.name === owner) || projects.find(match)
+  const group = check.domain && groups.find((q) => (old ? old.siteKey === q.siteKey : match(q)))
+  const base = group
+    ? combine(
+        group,
+        group.bindings.map((c) => c.id),
+        group.name,
+        false,
+      )
+    : old || {
+        siteKey: target?.id || check.domain || check.key,
+        domain: check.domain,
+        i: 11,
+        name: target?.name || check.domain || check.name,
+        sources: [],
+        refs: [],
+        added: true,
+      }
+  const checks = base.checks || []
+  const duplicate = projects.find((p) => p.checks?.some((x) => x.key === check.key))
+  const reuse =
+    check.domain === base.domain &&
+    (base.sources.includes('服务器') ||
+      base.sources.includes('网站') ||
+      base.sources.includes('Cloudflare Pages'))
+  const covered =
+    reuse &&
+    ((check.type === '网站' && (base.path || '/') === check.path && !!base.http === check.http) ||
+      (check.type === '证书' && !base.http && check.port === '443') ||
+      (check.type === '域名' && check.method === 'A' && base.sources.includes('服务器')))
+  const primary = check.type === '网站' && !reuse && check.domain === base.domain
+  const project = {
+    ...base,
+    ...(primary ? { http: check.http, path: check.path } : {}),
+    sources: [...new Set([...base.sources, ...(covered ? [] : [check.label])])],
+    checks: covered ? checks : [...checks, { ...check, primary }],
+  }
+  return { project, old, group, duplicate: duplicate || (covered && !group ? old : null), covered }
+}

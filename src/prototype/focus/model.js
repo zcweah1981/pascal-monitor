@@ -83,14 +83,14 @@ export function nodes(p, test = false, issue = false) {
   const web = p.sources.includes('网站') || p.sources.includes('Cloudflare Pages') || host
   const domain =
     p.domain || (test ? 'test.' : '') + p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example'
-  const dns = p.sources.find((s) => /DNS|Route 53/.test(s))
-  const site = web || dns || (!p.added && p.i === 3)
+  const dns = p.sources.find((s) => s !== '域名与 DNS' && /DNS|Route 53/.test(s))
+  const site = web || dns || p.checks?.some((c) => c.domain === domain) || (!p.added && p.i === 3)
   const root = site
     ? add('域名', domain, null, null, {
         注册商: p.domain ? '未查询' : '腾讯云（示例）',
         DNS服务商: dns || (!p.domain ? 'Cloudflare' : '待核实'),
         注册到期: p.domain ? '待查询' : '2027-09-16',
-        记录类型: host ? 'A' : 'CNAME',
+        记录类型: [...new Set([...(host ? ['A'] : []), ...(p.checks || []).filter((c) => c.type === '域名').map((c) => c.method)])].join(' / ') || (p.domain ? '待核实' : 'CNAME'),
         注册日期: p.domain ? '未查询' : '2024-09-16',
         解析目标: host ? '192.0.2.18' : p.domain ? '待核实' : 'edge.example',
       })
@@ -237,6 +237,11 @@ export function nodes(p, test = false, issue = false) {
           { 托管平台: s, 环境: '生产', 部署分支: 'main', 来源: '只读授权' },
         )
     }
+  for (const check of p.checks || []) {
+    if (check.primary || (check.type === '域名' && check.domain === domain)) continue
+    if (check.type === '证书' && check.domain === domain && check.port === '443' && web && !p.http) continue
+    add(check.type, check.name, check.domain === domain ? root : null, check.value, check.fields)
+  }
   if (p.before) {
     const old = nodes(p.before,test,issue)
     for (const n of items) {

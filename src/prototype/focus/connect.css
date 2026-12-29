@@ -5,7 +5,7 @@
   width: min(100%, 1050px);
   margin: 0 auto;
 }
-.access.connect {
+.agentFlow.connect {
   width: min(100%, 700px);
 }
 .access .box:has(> .jump) {
@@ -223,16 +223,16 @@
 .agentInfo[open] summary:after {
   content: '收起';
 }
-.access.connect h1 + p {
+.agentFlow.connect h1 + p {
   margin-top: 8px;
 }
-.access.connect .box > details {
+.agentFlow.connect .box > details {
   border: 0;
   padding: 0;
   color: var(--sub);
   font-size: 13px;
 }
-.access.connect details label {
+.agentFlow.connect details label {
   margin-top: 12px;
 }
 @media (max-width: 720px) {
@@ -340,22 +340,61 @@
   text-align: center;
   padding-block: 64px;
 }
-.serverDrawer > section > .box {
-  padding: 0;
-  border: 0;
+.agentFlow {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  margin-inline: auto;
+  width: 100%;
+}
+.access nav.hostTabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  min-width: 0;
+  gap: 22px;
+}
+.hostTabs button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.hostTabs em {
+  font-style: normal;
+}
+.manualGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px;
+}
+.manualGrid button.box {
+  display: grid;
+  justify-items: start;
+  text-align: left;
+  gap: 10px;
+  padding: 20px;
+  align-content: start;
+}
+.manualGrid button.box:hover {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+.manualGrid small {
+  line-height: 1.5;
+}
+.manualForm {
+  display: grid;
+  gap: 18px;
   min-width: 0;
 }
-.serverDrawer .agentCommand,
-.serverDrawer .agentWait {
-  flex-direction: column;
-  align-items: stretch;
-}
-.serverDrawer code {
+.manualForm code {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.serverDrawer nav {
-  flex-wrap: wrap;
+.manualForm input:not([type='checkbox']),
+.manualForm select {
+  width: 100%;
 }
 dialog.grantDrawer {
   position: fixed;

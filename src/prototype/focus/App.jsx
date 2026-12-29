@@ -64,9 +64,10 @@ const query = new URLSearchParams(location.search)
 export function App() {
   const [dark, theme] = useState(query.has('dark'))
   const [mode, scenario] = useState(query.get('demo') || 'issue')
-  const [projects, save] = useState(mode === 'new' ? [] : initial)
+  const [catalog, save] = useState(mode === 'new' ? [] : initial)
+  const projects = catalog.filter((p) => !p.standalone)
   const [page, show] = useState(
-    ['install', 'connections', 'discover', 'website'].includes(query.get('page'))
+    ['install', 'connections', 'discover', 'website', 'manual'].includes(query.get('page'))
       ? '接入管理'
       : query.get('demo') !== 'new' &&
           ['map', 'assets', 'metrics', 'events'].includes(query.get('page'))
@@ -96,10 +97,16 @@ export function App() {
   const [restore, restorePoint] = useState(null)
   const [links, setLinks] = useState(() => seed(mode))
   const [draft, revise] = useState({})
-  const pendingChanges = changes(links, projects, draft.ignored).length
+  const pendingGroups = changes(links, projects, draft.ignored)
+  const pendingChanges = pendingGroups.length
+  const agentChanges = pendingGroups.filter((q) => q.bindings.some((c) => c.kind === '服务器')).length
+  function reviewPending() {
+    const c = pendingGroups[0]?.bindings[0]
+    add(c && c.kind !== '服务器' ? '外部平台' : 'Agent 接入', c?.id)
+  }
   const notices = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
   const [install, start] = useState(
-    { connections: '外部平台', website: '网站' }[query.get('page')] || '自动发现',
+    { connections: '外部平台', website: '网站', manual: '手动接入' }[query.get('page')] || 'Agent 接入',
   )
   const [step, restart] = useState(0)
   const paused = (q) => suspended(q, links)
@@ -107,7 +114,7 @@ export function App() {
     const before = pending.find((item) => item.name === q.name)?.before
     return nodes({ ...q, before, offline: paused(q).map((c) => c.vendor) }, ...args)
   }
-  const p = projects[id],
+  const p = catalog[id],
     list = p ? projectNodes(p, test, mode === 'issue') : [],
     selected = list.find((n) => n.name === asset?.name && n.type === asset?.type)
 
@@ -122,6 +129,18 @@ export function App() {
   const historic = mode === 'restored'
 
   const matches = (...fields) => fields.join(' ').toLowerCase().includes(search.trim().toLowerCase())
+  const resourceGroups = []
+  if (page === '资源') {
+    const independent = []
+    for (const q of catalog) {
+      const rows = projectNodes(q, false, mode === 'issue')
+        .filter((n) => (category === '全部资源' || category === n.type) && matches(q.name, n.name))
+        .map((n) => ({ q, n }))
+      if (q.standalone) independent.push(...rows)
+      else if (rows.length) resourceGroups.push([q.name, rows])
+    }
+    if (independent.length) resourceGroups.push(['未关联项目', independent])
+  }
   const close = () => {
     pop('')
     find('')
@@ -134,8 +153,8 @@ export function App() {
     expand(section)
     window.scrollTo(0, 0)
   }
-  const [pairId, pair] = useState('')
-  function add(source = '自动发现', device = '') {
+  const [pairId, pair] = useState(query.get('page') === 'install' ? 'install' : '')
+  function add(source = 'Agent 接入', device = '') {
     pair(device)
     start(source)
     restart((x) => x + 1)
@@ -146,14 +165,14 @@ export function App() {
       from(page === '接入管理' ? '今日简报' : page)
       restorePoint(null)
     } else if (q !== p) restorePoint({ p, test, tab })
-    select(projects.indexOf(q))
+    select(catalog.indexOf(q))
     env(testing)
     inspect(0)
     go('工作台', '项目')
   }
   function back() {
     if (!restore) return go(origin, origin === '资源' || origin === '项目' ? origin : '')
-    select(projects.indexOf(restore.p))
+    select(catalog.indexOf(restore.p))
 
     env(restore.test)
     switchTab(restore.tab)
@@ -171,9 +190,9 @@ export function App() {
     go('今日简报')
   }
   function apply(batch) {
-    const next = projects.slice()
+    const next = catalog.slice()
     for (const q of batch) {
-      const index = next.findIndex((r) => r.name === q.name)
+      const index = next.findIndex((r) => !q.standalone && !r.standalone && r.name === q.name)
       if (index === -1) next.push({ ...q, ms: 86, added: true })
       else
         next[index] = {
@@ -187,7 +206,17 @@ export function App() {
     revise({ ignored: draft.ignored })
     save(next)
     wait(batch.map((q) => ({ name: q.name, before: projects.find((r) => r.name === q.name) })))
-    select(next.findIndex((r) => r.name === batch[0].name))
+    const first = batch[0].standalone
+      ? next.length - 1
+      : next.findIndex((r) => !r.standalone && r.name === batch[0].name)
+    select(first)
+    if (batch[0].standalone) {
+      const n = nodes(next[first])[0]
+      setAsset(n)
+      filter(n.type)
+      env(false)
+      return go('具体资源', '资源')
+    }
     restorePoint(null)
     from('今日简报')
 
@@ -299,7 +328,7 @@ export function App() {
     )
 
   function enter(q, n, testing = false) {
-    select(projects.indexOf(q))
+    select(catalog.indexOf(q))
     env(testing)
     setAsset(n)
     filter(n.type)
@@ -329,12 +358,12 @@ export function App() {
           ? '已有待确认的项目，核对归属和拓扑后开始监控。'
           : '安装轻量 Agent，自动发现服务器上的网站、容器和服务。'}
       </p>
-      <button className="primary" onClick={() => add()}>
+      <button className="primary" onClick={reviewPending}>
         {pendingChanges ? '查看发现结果' : '安装 Agent'} <ArrowRight />
       </button>
       <div className="line">
         {pendingChanges > 0 && (
-          <button className="plain" onClick={() => add('添加服务器')}>
+          <button className="plain" onClick={() => add('Agent 接入', 'install')}>
             继续安装 Agent
           </button>
         )}
@@ -403,7 +432,12 @@ export function App() {
                     sections.map((t) => (
                       <button
                         className={
-                          page === '接入管理' && (install === '外部平台' ? install : '自动发现') === t
+                          page === '接入管理' &&
+                          (install === '网站'
+                            ? '手动接入'
+                            : install === '配对'
+                              ? 'Agent 接入'
+                              : install) === t
                             ? 'on'
                             : ''
                         }
@@ -411,7 +445,7 @@ export function App() {
                         onClick={() => add(t)}
                       >
                         {t}
-                        {t === '自动发现' && pendingChanges > 0 && <em>{pendingChanges}</em>}
+                        {t === 'Agent 接入' && agentChanges > 0 && <em>{agentChanges}</em>}
                         {t === '外部平台' && notices.length > 0 && <em>{notices.length}</em>}
                       </button>
                     ))
@@ -454,13 +488,15 @@ export function App() {
           <Connect
             key={step}
             Dialog={Dialog}
-            source={install}
+            source={install === '配对' ? 'Agent 接入' : install}
+            repair={install === '配对'}
             pairId={pairId}
             projects={projects}
+            catalog={catalog}
             apply={apply}
             {...{ links, setLinks, add, draft, revise }}
           />
-        ) : !projects.length ? (
+        ) : !catalog.length && !['资源', '具体资源'].includes(page) ? (
           empty
         ) : page === '今日简报' ? (
           <>
@@ -472,11 +508,23 @@ export function App() {
               </button>
             </div>
             {pendingChanges > 0 && (
-              <button className="jump" onClick={() => add()}>
+              <button className="jump" onClick={reviewPending}>
                 发现 {pendingChanges} 个项目有待确认的资源 <ArrowRight />
               </button>
             )}
-            {issueBox}
+            {catalog.length > projects.length && (
+              <button
+                className="jump"
+                onClick={() => {
+                  filter('全部资源')
+                  go('资源', '资源')
+                }}
+              >
+                未关联项目的资源 · {catalog.length - projects.length}
+                <ArrowRight />
+              </button>
+            )}
+            {projects.length > 0 && issueBox}
             {recent.length > 0 && (
               <details className="recent" key={focus} open={focus === 'web'}>
                 <summary>
@@ -518,7 +566,7 @@ export function App() {
               links
                 .filter((c) => c.kind === '服务器' && p.refs?.includes(c.id))
                 .map((c) => (
-                  <button key={c.id} className="plain" onClick={() => add('自动发现', c.id)}>
+                  <button key={c.id} className="plain" onClick={() => add('配对', c.id)}>
                     重新配对 Agent · {c.name}
                     <ArrowRight />
                   </button>
@@ -534,32 +582,27 @@ export function App() {
           <>
             <h1>{category}</h1>
             <input placeholder="搜索资源或项目" value={search} onChange={(e) => find(e.target.value)} />
-            {projects.map((q) => {
-              const rows = projectNodes(q, false, mode === 'issue').filter(
-                (n) => (category === '全部资源' || category === n.type) && matches(q.name, n.name),
-              )
-              return rows.length ? (
-                <section key={q.name}>
-                  <h3>{q.name}</h3>
-                  {rows.map((n) => (
-                    <button key={n.type + n.name} className="jump" onClick={() => enter(q, n)}>
-                      {n.type} · {n.name}
-                      <State
-                        n={n}
-                        waiting={fresh(q)}
-                        problem={(item) => bad(q) && item.shared && item.type === '数据库'}
-                      />
-                      <CaretRight />
-                    </button>
-                  ))}
-                </section>
-              ) : null
-            })}
-            {!projects.some((q) =>
-              projectNodes(q, false, mode === 'issue').some(
-                (n) => (category === '全部资源' || category === n.type) && matches(q.name, n.name),
-              ),
-            ) && <p>暂无匹配的资源</p>}
+            {resourceGroups.map(([title, rows]) => (
+              <section key={title}>
+                <h3>{title}</h3>
+                {rows.map(({ q, n }) => (
+                  <button
+                    key={(q.siteKey || q.name) + n.type + n.name}
+                    className="jump"
+                    onClick={() => enter(q, n)}
+                  >
+                    {n.type} · {n.name}
+                    <State
+                      n={n}
+                      waiting={fresh(q)}
+                      problem={(item) => bad(q) && item.shared && item.type === '数据库'}
+                    />
+                    <CaretRight />
+                  </button>
+                ))}
+              </section>
+            ))}
+            {!resourceGroups.length && <p>暂无匹配的资源</p>}
           </>
         ) : (
           <>
@@ -708,7 +751,7 @@ export function App() {
               />
               {projects.filter((q) => matches(q.name)).map(choose)}
               {search.trim() &&
-                projects.flatMap((q) =>
+                catalog.flatMap((q) =>
                   projectNodes(q, false, mode === 'issue')
                     .filter((n) => matches(n.name, n.type))
                     .map((n) => (

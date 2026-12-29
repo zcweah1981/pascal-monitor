@@ -122,7 +122,7 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
     }
   }, [target])
   const domain = list.find((n) => n.type === '域名')
-  const platforms = list.filter((n) => ['服务器', '云平台'].includes(n.type))
+  const platforms = list.filter((n) => ['服务器', '云平台'].includes(n.type) || (!n.parent && n !== domain))
   function row(n) {
     const Icon = kinds[n.type][0]
     const label = n.type === '服务器' ? 'VPS' : n.type === '云平台' ? '托管' : n.type
@@ -318,7 +318,7 @@ export function Asset({ n, problem, waiting, owners, test, p, historic }) {
           fields={{
             ...n.fields,
             环境: test ? '测试' : '生产',
-            使用项目: n.shared ? owners.map((q) => q.name).join('、') : p.name,
+            使用项目: p.standalone ? '暂未关联' : n.shared ? owners.map((q) => q.name).join('、') : p.name,
           }}
         />
       </section>
