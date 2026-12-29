@@ -194,130 +194,93 @@ export function Authorize({ provider, existing, links, save }) {
     </section>
   )
 }
-export function Server({ existing, links, save }) {
-  const hosts = links.filter((c) => c.kind === '服务器')
-  const [method, choose] = useState(existing ? 2 : 0)
-  const [hostId, select] = useState(existing?.id || hosts[0]?.id || '')
+export function Command({ text, action }) {
   const [copied, label] = useState('')
-  const repairing = method === 2
-  const host = hosts.find((c) => c.id === hostId)
+  return (
+    <div className="agentCommand">
+      <code>{text}</code>
+      <button
+        className="outline"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text)
+            label('已复制示例')
+          } catch {
+            label('请手动复制')
+          }
+        }}
+      >
+        <Copy />
+        {copied || action}
+      </button>
+    </div>
+  )
+}
+
+export function Server({ links, save }) {
+  const hosts = links.filter((c) => c.kind === '服务器')
   const free = targets.filter((t) => !hosts.some((c) => c.scopes.includes(t.id)))
   const [site, route] = useState(free[0]?.id)
   const alias = 'vps-' + site
-  const info = [
-    '在自己的服务器终端用 sudo 执行。安装后 Agent 以低权限运行。',
-    '将说明交给已有服务器访问权限的智能体，安装前核对目标主机。',
-    '在原设备上重新配对，替换原设备凭据，保留历史和关联。',
-  ][method]
-  const command =
-    method === 1
-      ? '仅演示，不执行。请在已授权的目标 VPS 核对主机身份，通过本机安全配对流程安装 Pascal Agent，仅采集健康信息，不改业务配置。'
-      : repairing
-        ? '# 演示 · pascal-agent pair --host <原设备>'
-        : '# 演示 · sudo pascal-agent install --read-only'
+  if (!site) return <p>示例主机已全部连接。可在各服务器的「Agent 管理」中重新配对。</p>
   return (
     <>
-      <p>在 Linux 服务器上安装，自动识别网站、容器和服务。无需预建项目。</p>
+      <p>在 Linux 服务器上任选一种方式安装，连接后自动发现网站、容器和服务。</p>
       <section className="box">
-        <nav>
-          {['一条命令', '智能体安装', '重新配对'].map((m, i) => (
-            <button
-              className={method === i ? 'chosen' : ''}
-              key={m}
-              onClick={() => {
-                choose(i)
-                label('')
-              }}
-            >
-              {m}
-            </button>
-          ))}
-        </nav>
-        {repairing &&
-          (host ? (
+        <div>
+          <h3>手动命令</h3>
+          <small>在目标服务器的终端用 sudo 执行，安装后 Agent 以低权限运行。</small>
+        </div>
+        <Command text="# 演示 · sudo pascal-agent install --read-only" action="复制示例命令" />
+        <div>
+          <h3>智能体安装</h3>
+          <small>复制说明，交给已有服务器访问权限的智能体。</small>
+        </div>
+        <Command
+          text="仅演示，不执行。请先核对目标 VPS，再通过本机配对流程安装 Pascal Agent，仅采集健康信息。"
+          action="复制智能体说明"
+        />
+        <div className="agentTrust">
+          <span>
+            <CheckCircle />
+            无需提交 SSH 私钥或 root 密码
+          </span>
+          <span>
+            <CheckCircle />
+            只读发现，不修改业务配置
+          </span>
+        </div>
+        <div className="row agentWait">
+          <div>
+            <b>
+              <TerminalWindow /> 等待服务器连接
+            </b>
+            <small>配对码仅供一次使用。演示命令不可执行。</small>
+          </div>
+          <button
+            className="primary"
+            onClick={() =>
+              save({ kind: '服务器', vendor: '服务器', name: alias, auto: true, scopes: [site] }, true)
+            }
+          >
+            模拟连接成功
+            <ArrowRight />
+          </button>
+        </div>
+        {free.length > 1 && (
+          <details>
+            <summary>切换演示主机 · {alias}</summary>
             <label>
-              原设备
-              <select value={hostId} onChange={(e) => select(e.target.value)}>
-                {hosts.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name} · {h.id}
+              模拟目标主机
+              <select value={site} onChange={(e) => route(e.target.value)}>
+                {free.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    vps-{t.id} · Linux
                   </option>
                 ))}
               </select>
             </label>
-          ) : (
-            <p>还没有已配对设备，请先安装 Agent。</p>
-          ))}
-        {!repairing && !free.length && <p>示例主机已全部连接，可重新配对。</p>}
-        <p>{info}</p>
-
-        {(repairing ? host : site) && (
-          <>
-            <div className="agentCommand">
-              <code>{command}</code>
-              <button
-                className="outline"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(command)
-                    label('已复制示例')
-                  } catch {
-                    label('请手动复制上方说明')
-                  }
-                }}
-              >
-                <Copy />
-                {copied || (method === 1 ? '复制智能体说明' : '复制示例命令')}
-              </button>
-            </div>
-            <div className="agentTrust">
-              <span>
-                <CheckCircle />
-                无需提交 SSH 私钥或 root 密码
-              </span>
-              <span>
-                <CheckCircle />
-                只读发现，不修改业务配置
-              </span>
-            </div>
-            <div className="row agentWait">
-              <div>
-                <b>
-                  <TerminalWindow /> 等待服务器连接
-                </b>
-                <small>配对码仅供一次使用。演示命令不可执行。</small>
-              </div>
-              <button
-                className="primary"
-                onClick={() =>
-                  save(
-                    repairing
-                      ? host
-                      : { kind: '服务器', vendor: '服务器', name: alias, auto: true, scopes: [site] },
-                    true,
-                  )
-                }
-              >
-                {repairing ? '模拟重新配对' : '模拟连接成功'}
-                <ArrowRight />
-              </button>
-            </div>
-            {!repairing && free.length > 1 && (
-              <details>
-                <summary>切换演示主机 · {alias}</summary>
-                <label>
-                  模拟目标主机
-                  <select value={site} onChange={(e) => route(e.target.value)}>
-                    {free.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        vps-{t.id} · Linux
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </details>
-            )}
-          </>
+          </details>
         )}
       </section>
     </>

@@ -176,7 +176,14 @@
   padding: 10px;
   gap: 8px;
 }
+.agentInfo[open] {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
 .agentCommand code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   min-width: 0;
   font-size: 14px;
 }

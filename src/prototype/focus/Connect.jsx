@@ -13,7 +13,7 @@ import {
 } from '@phosphor-icons/react'
 import { nodes } from './model'
 import { Manual } from './Manual'
-import { Authorize, Server } from './Authorize'
+import { Authorize, Command, Server } from './Authorize'
 import { identity, usable, changes, changeKey, combine, targets } from './connections'
 import { Site } from './Site'
 import { providers, belongs } from './providers'
@@ -239,7 +239,56 @@ function Platforms({ links, save, scan, update, count, review, Dialog }) {
   )
 }
 
-function Discovery({ current, add, update, links, projects, scan, apply, draft, revise }) {
+function AgentManagement({ current, update, expanded }) {
+  const [pairing, pair] = useState(false)
+  return (
+    <details
+      className="agentInfo"
+      open={expanded || !usable(current)}
+      onToggle={(e) => {
+        if (!e.currentTarget.open) pair(false)
+      }}
+    >
+      <summary>Agent 管理</summary>
+      <p>{current.name} · Linux · 只读采集</p>
+      {pairing ? (
+        <>
+          <p>仅在 {current.name} 上执行。配对后原凭据失效，已有监控和历史关联保留。</p>
+          <Command action="复制配对命令" text={'# 演示 · pascal-agent pair --host ' + current.name} />
+          <div className="line">
+            <button
+              className="primary"
+              onClick={() => {
+                update({ ...current, status: '正常', synced: true, last: '刚刚' })
+                pair(false)
+              }}
+            >
+              模拟重新配对
+            </button>
+            <button className="back" onClick={() => pair(false)}>
+              取消
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="line">
+          <button className="plain" onClick={() => pair(true)}>
+            重新配对
+          </button>
+          {usable(current) && (
+            <button
+              className="back"
+              onClick={() => update({ ...current, status: '离线', synced: false })}
+            >
+              模拟离线
+            </button>
+          )}
+        </div>
+      )}
+    </details>
+  )
+}
+function Discovery({ current, expanded, update, links, projects, scan, apply, draft, revise }) {
   const { skip = [], names = {}, reader = '' } = draft
   const [tab, switchTo] = useState('待确认')
   const { ignored = [] } = draft
@@ -290,14 +339,9 @@ function Discovery({ current, add, update, links, projects, scan, apply, draft, 
             {usable(current) ? '已连接 · 最近发现 ' + current.last : '已离线 · 仅显示历史关联'}
           </small>
         </div>
-        {!usable(current) && current.kind === '服务器' ? (
-          <button className="outline" onClick={() => add('配对', current.id)}>
-            重新配对
-          </button>
-        ) : (
+        {usable(current) && (
           <button
             className="outline"
-            disabled={!usable(current)}
             onClick={() => {
               scan(current)
               switchTo('待确认')
@@ -308,23 +352,7 @@ function Discovery({ current, add, update, links, projects, scan, apply, draft, 
           </button>
         )}
       </div>
-      {current.kind === '服务器' && usable(current) && (
-        <details className="agentInfo">
-          <summary>主机信息与配对</summary>
-          <p>Linux · 只读采集 · Docker、代理路由与系统服务</p>
-          <div className="line">
-            <button className="plain" onClick={() => add('配对', current.id)}>
-              重新配对
-            </button>
-            <button
-              className="back"
-              onClick={() => update({ ...current, status: '离线', synced: false })}
-            >
-              模拟离线
-            </button>
-          </div>
-        </details>
-      )}
+      {current.kind === '服务器' && <AgentManagement {...{ current, update, expanded }} />}
       <nav>
         {[
           ['待确认', groups.length],
@@ -527,7 +555,7 @@ export function Connect({
   source,
   pairId,
   catalog,
-  repair,
+  manage,
   links,
   setLinks,
   projects,
@@ -542,7 +570,7 @@ export function Connect({
   const count = (c) => pending.filter((q) => q.bindings.some((b) => b.id === c.id)).length
   const cloud = source === '外部平台'
   const [id, select] = useState(
-    repair ? 'install' : pairId || (cloud ? '' : (agents.find(count) || agents[0])?.id || 'install'),
+    pairId || (cloud ? '' : (agents.find(count) || agents[0])?.id || 'install'),
   )
   const current = links.find((c) => c.id === id)
   const [query, search] = useState('')
@@ -608,7 +636,11 @@ export function Connect({
     return next.id
   }
   const results = current && (
-    <Discovery key={id} {...{ current, add, update, links, projects, scan, apply, draft, revise }} />
+    <Discovery
+      key={id}
+      expanded={manage && id === pairId}
+      {...{ current, update, links, projects, scan, apply, draft, revise }}
+    />
   )
   return (
     <div className="access">
@@ -682,11 +714,7 @@ export function Connect({
               results
             ) : (
               <>
-                <Server
-                  existing={repair ? agents.find((c) => c.id === pairId) : undefined}
-                  links={links}
-                  save={save}
-                />
+                <Server links={links} save={save} />
                 <div className="line">
                   <small>没有服务器？</small>
                   <button className="plain" onClick={() => add('外部平台')}>

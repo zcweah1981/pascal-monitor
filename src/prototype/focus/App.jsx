@@ -435,7 +435,7 @@ export function App() {
                           page === '接入管理' &&
                           (install === '网站'
                             ? '手动接入'
-                            : install === '配对'
+                            : install === 'Agent 管理'
                               ? 'Agent 接入'
                               : install) === t
                             ? 'on'
@@ -488,8 +488,8 @@ export function App() {
           <Connect
             key={step}
             Dialog={Dialog}
-            source={install === '配对' ? 'Agent 接入' : install}
-            repair={install === '配对'}
+            source={install === 'Agent 管理' ? 'Agent 接入' : install}
+            manage={install === 'Agent 管理'}
             pairId={pairId}
             projects={projects}
             catalog={catalog}
@@ -566,8 +566,8 @@ export function App() {
               links
                 .filter((c) => c.kind === '服务器' && p.refs?.includes(c.id))
                 .map((c) => (
-                  <button key={c.id} className="plain" onClick={() => add('配对', c.id)}>
-                    重新配对 Agent · {c.name}
+                  <button key={c.id} className="plain" onClick={() => add('Agent 管理', c.id)}>
+                    Agent 管理 · {c.name}
                     <ArrowRight />
                   </button>
                 ))}
