@@ -155,7 +155,7 @@ test('one confirmation consumes matching manual, Agent and platform evidence onl
   assert.ok(plan.covered)
   assert.equal(plan.project.siteKey, 'pine')
   assert.equal(plan.project.refs.length, 5)
-  assert.deepEqual(changes(links, [plan.project]).map(q=>q.siteKey), ['lake'])
+  assert.deepEqual(changes(links, [plan.project]).map(q=>q.siteKey), ['lake','shop','notes'])
   assert.equal(manualPlan(web, [plan.project], []).duplicate, plan.project)
   const dns = {key:'v6', type:'域名', method:'AAAA', label:'域名与 DNS', domain:web.domain}
   assert.equal(manualPlan(dns,[plan.project],[]).covered,false)
@@ -173,4 +173,12 @@ test('manual first keeps ownership when an Agent is added later', () => {
   const job = {key:'job',label:'定时任务',name:'备份',type:'服务'}
   assert.equal(manualPlan(job,[project],[]).old,undefined)
   assert.equal(manualPlan(job,[project],[],project.name).old,project)
+})
+
+test('shared Agent keeps new workers scoped to the selected project', () => {
+  const agent = seed('issue').at(-1)
+  const projects = discover([agent], []).map(q => combine(q, [agent.id], q.name, false))
+  assert.equal(projects.length, 3)
+  const next = {...agent, worker: true, workerSite: 'shop'}
+  assert.deepEqual(changes([next], projects).map(q => q.siteKey), ['shop'])
 })

@@ -239,19 +239,32 @@ function Platforms({ links, save, scan, update, count, review, Dialog }) {
   )
 }
 
-function AgentManagement({ current, update, expanded }) {
+function AgentManagement({ current, update }) {
   const [pairing, pair] = useState(false)
   return (
-    <details
-      className="agentInfo"
-      open={expanded || !usable(current)}
-      onToggle={(e) => {
-        if (!e.currentTarget.open) pair(false)
-      }}
-    >
-      <summary>Agent 管理</summary>
-      <p>{current.name} · Linux · 只读采集</p>
-      {pairing ? (
+    <section className="agentInfo">
+      <div className="row">
+        <div className="line">
+          <h3>Agent 管理</h3>
+          <small>Linux · 只读采集</small>
+        </div>
+        {!pairing && (
+          <div className="line">
+            <button className="plain" onClick={() => pair(true)}>
+              重新配对
+            </button>
+            {usable(current) && (
+              <button
+                className="back"
+                onClick={() => update({ ...current, status: '离线', synced: false })}
+              >
+                模拟离线
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {pairing && (
         <>
           <p>仅在 {current.name} 上执行。配对后原凭据失效，已有监控和历史关联保留。</p>
           <Command action="复制配对命令" text={'# 演示 · pascal-agent pair --host ' + current.name} />
@@ -270,26 +283,13 @@ function AgentManagement({ current, update, expanded }) {
             </button>
           </div>
         </>
-      ) : (
-        <div className="line">
-          <button className="plain" onClick={() => pair(true)}>
-            重新配对
-          </button>
-          {usable(current) && (
-            <button
-              className="back"
-              onClick={() => update({ ...current, status: '离线', synced: false })}
-            >
-              模拟离线
-            </button>
-          )}
-        </div>
       )}
-    </details>
+    </section>
   )
 }
-function Discovery({ current, expanded, update, links, projects, scan, apply, draft, revise }) {
+function Discovery({ current, update, links, projects, scan, apply, draft, revise }) {
   const { skip = [], names = {}, reader = '' } = draft
+  const [opened, expand] = useState('')
   const [tab, switchTo] = useState('待确认')
   const { ignored = [] } = draft
   const relevant = (q) => q.bindings.some((c) => c.id === current.id)
@@ -352,7 +352,7 @@ function Discovery({ current, expanded, update, links, projects, scan, apply, dr
           </button>
         )}
       </div>
-      {current.kind === '服务器' && <AgentManagement {...{ current, update, expanded }} />}
+      {current.kind === '服务器' && <AgentManagement {...{ current, update }} />}
       <nav>
         {[
           ['待确认', groups.length],
@@ -426,91 +426,104 @@ function Discovery({ current, expanded, update, links, projects, scan, apply, dr
             </div>
           ) : (
             <>
-              {groups.map((q, i) => {
-                const keys = q.bindings.map((c) => q.siteKey + c.id)
-                const project = chosen[i]
-                const preview = project ? nodes({ ...project, before: q.old }) : []
-                return (
-                  <section className="box candidate" key={q.siteKey}>
-                    <div className="row">
-                      <label>
+              <div className="assetTable">
+                {groups.map((q, i) => {
+                  const keys = q.bindings.map((c) => q.siteKey + c.id)
+                  const project = chosen[i]
+                  const preview = nodes({
+                    ...(project ||
+                      combine(
+                        q,
+                        q.bindings.map((c) => c.id),
+                        q.name,
+                        false,
+                      )),
+                    before: q.old,
+                  })
+                  const open = opened === q.siteKey
+                  const title = project?.name || q.name
+                  return (
+                    <section className="candidate" key={q.siteKey}>
+                      <div className="pickProject">
                         <input
+                          aria-label={'选择' + title}
                           type="checkbox"
                           checked={!!project}
                           onChange={(e) => enable(keys, e.target.checked)}
                         />
-                        <b>{project?.name || q.name}</b>
-                      </label>
-                      <small>
-                        {q.old ? '已有项目' : '新项目'} · 生产环境 · {preview.length} 项资源
-                      </small>
-                    </div>
-                    <small>
-                      {q.domain} · {q.old ? '新增 ' : ''}
-                      {q.bindings
-                        .map((c) =>
-                          c.worker && q.old?.refs?.includes(c.id) ? '通知 Worker' : c.vendor,
-                        )
-                        .join(' / ')}
-                    </small>
-                    <button
-                      className="back"
-                      onClick={() => revise({ ...draft, ignored: [...ignored, changeKey(q)] })}
-                    >
-                      忽略本次变化
-                    </button>
-                    <details>
-                      <summary>核对来源与归属</summary>
-                      {!q.old && (
-                        <label>
-                          项目名称
-                          <input
-                            maxLength={60}
-                            value={names[q.siteKey] ?? q.name}
-                            onChange={(e) =>
-                              revise({ ...draft, names: { ...names, [q.siteKey]: e.target.value } })
-                            }
-                          />
-                        </label>
-                      )}
-                      {q.bindings.map((c, j) => (
-                        <label key={c.id}>
-                          <input
-                            type="checkbox"
-                            checked={!skip.includes(keys[j])}
-                            onChange={(e) => enable([keys[j]], e.target.checked)}
-                          />
-                          {c.name}
-                          {c.name.startsWith(c.vendor) ? '' : ' · ' + c.vendor}
+                        <button aria-expanded={open} onClick={() => expand(open ? '' : q.siteKey)}>
+                          <span>
+                            <b>{title}</b>
+                            <small>{q.domain}</small>
+                          </span>
                           <small>
-                            {c.kind === 'DNS'
-                              ? '域名解析'
-                              : c.kind === '服务器'
-                                ? c.worker && q.old?.refs?.includes(c.id)
-                                  ? '通知 Worker · 同一部署目录'
-                                  : 'Caddy 路由'
-                                : c.vendor === 'Supabase'
-                                  ? '已验证的数据库绑定'
-                                  : c.vendor === 'Railway'
-                                    ? 'API 部署绑定'
-                                    : '网站入口'}{' '}
-                            · {q.domain}
+                            {q.old ? '已有项目' : '新项目'} · 生产环境 · {preview.length} 项资源
                           </small>
-                        </label>
-                      ))}
-                      {q.old && <small>取消勾选仅跳过本次导入，保留已有资源。</small>}
-                    </details>
-                    {project && (
-                      <details>
-                        <summary>
-                          {q.old ? '查看拓扑变化' : '拓扑预览'} · {preview.length} 项资源
-                        </summary>
-                        <Site list={preview} preview waiting problem={() => false} owners={[]} />
-                      </details>
-                    )}
-                  </section>
-                )
-              })}
+                          <CaretDown />
+                        </button>
+                      </div>
+                      {open && (
+                        <div className="candidateBody">
+                          <div className="row">
+                            <h3>来源与归属</h3>
+                            <button
+                              className="back"
+                              onClick={() => {
+                                expand('')
+                                revise({ ...draft, ignored: [...ignored, changeKey(q)] })
+                              }}
+                            >
+                              忽略本次变化
+                            </button>
+                          </div>
+                          {!q.old && (
+                            <label>
+                              项目名称
+                              <input
+                                maxLength={60}
+                                value={names[q.siteKey] ?? q.name}
+                                onChange={(e) =>
+                                  revise({ ...draft, names: { ...names, [q.siteKey]: e.target.value } })
+                                }
+                              />
+                            </label>
+                          )}
+                          {q.bindings.map((c, j) => (
+                            <label key={c.id}>
+                              <input
+                                type="checkbox"
+                                checked={!skip.includes(keys[j])}
+                                onChange={(e) => enable([keys[j]], e.target.checked)}
+                              />
+                              {c.name}
+                              {c.name.startsWith(c.vendor) ? '' : ' · ' + c.vendor}
+                              <small>
+                                {c.kind === 'DNS'
+                                  ? '域名解析'
+                                  : c.kind === '服务器'
+                                    ? c.worker && q.old?.refs?.includes(c.id)
+                                      ? '通知 Worker · 同一部署目录'
+                                      : 'Caddy 路由'
+                                    : c.vendor === 'Supabase'
+                                      ? '已验证的数据库绑定'
+                                      : c.vendor === 'Railway'
+                                        ? 'API 部署绑定'
+                                        : '网站入口'}{' '}
+                                · {q.domain}
+                              </small>
+                            </label>
+                          ))}
+                          {q.old && <small>取消勾选仅跳过本次导入，保留已有资源。</small>}
+
+                          <h3>{q.old ? '拓扑变化' : '拓扑预览'}</h3>
+                          {!project && <small>此项目未勾选，以下仅预览发现结果。</small>}
+                          <Site list={preview} preview waiting problem={() => false} owners={[]} />
+                        </div>
+                      )}
+                    </section>
+                  )
+                })}
+              </div>
               {servers.length > 0 && (
                 <label>
                   Reader 后台服务归属待确认
@@ -540,7 +553,10 @@ function Discovery({ current, expanded, update, links, projects, scan, apply, dr
             </>
           )}
           {host && (
-            <button className="plain" onClick={() => scan({ ...host, worker: true })}>
+            <button
+              className="plain"
+              onClick={() => scan({ ...host, worker: true, workerSite: handled[0].siteKey })}
+            >
               模拟 {host.name} 新增后台服务 <ArrowRight />
             </button>
           )}
@@ -555,7 +571,6 @@ export function Connect({
   source,
   pairId,
   catalog,
-  manage,
   links,
   setLinks,
   projects,
@@ -636,11 +651,7 @@ export function Connect({
     return next.id
   }
   const results = current && (
-    <Discovery
-      key={id}
-      expanded={manage && id === pairId}
-      {...{ current, update, links, projects, scan, apply, draft, revise }}
-    />
+    <Discovery key={id} {...{ current, update, links, projects, scan, apply, draft, revise }} />
   )
   return (
     <div className="access">

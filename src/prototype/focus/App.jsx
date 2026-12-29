@@ -432,12 +432,7 @@ export function App() {
                     sections.map((t) => (
                       <button
                         className={
-                          page === '接入管理' &&
-                          (install === '网站'
-                            ? '手动接入'
-                            : install === 'Agent 管理'
-                              ? 'Agent 接入'
-                              : install) === t
+                          page === '接入管理' && (install === '网站' ? '手动接入' : install) === t
                             ? 'on'
                             : ''
                         }
@@ -488,8 +483,7 @@ export function App() {
           <Connect
             key={step}
             Dialog={Dialog}
-            source={install === 'Agent 管理' ? 'Agent 接入' : install}
-            manage={install === 'Agent 管理'}
+            source={install}
             pairId={pairId}
             projects={projects}
             catalog={catalog}
@@ -566,7 +560,7 @@ export function App() {
               links
                 .filter((c) => c.kind === '服务器' && p.refs?.includes(c.id))
                 .map((c) => (
-                  <button key={c.id} className="plain" onClick={() => add('Agent 管理', c.id)}>
+                  <button key={c.id} className="plain" onClick={() => add('Agent 接入', c.id)}>
                     Agent 管理 · {c.name}
                     <ArrowRight />
                   </button>

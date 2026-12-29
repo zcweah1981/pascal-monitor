@@ -35,7 +35,8 @@ export function seed(mode) {
     status,
     auto: true,
     synced: status !== '授权失效',
-    scopes: [available(account)[0].id],
+    scopes:
+      mode === 'issue' && kind === '服务器' ? ['pine', 'shop', 'notes'] : [available(account)[0].id],
     last: '12 分钟前',
   }))
 }
@@ -62,7 +63,7 @@ export function discover(connections, projects) {
         old,
       }
       if (c.kind === '网站') Object.assign(q, { path: c.path, http: c.http })
-      q.bindings.push(c)
+      q.bindings.push(c.workerSite && c.workerSite !== id ? { ...c, worker: false } : c)
       groups.set(id, q)
     }
   }
