@@ -140,7 +140,9 @@ func (db *Store) recordProbe(tx *sql.Tx, p probeIdentity, report webprobe.Report
 	}
 	v := webPoint(q.Target, report.Result, now)
 	v.Seconds = seconds
-	applyThresholds(&v, pol)
+	if e = applyCheckThresholds(tx, p.space, key, q.Kind, &v, pol); e != nil {
+		return e
+	}
 	raw, e := json.Marshal(v)
 	if e != nil {
 		return e

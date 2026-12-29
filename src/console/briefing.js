@@ -93,6 +93,9 @@ export function coverageLabel(n) {
     if (/按需任务/.test(v.Text || '')) return '按需等待'
     if (/未授权|授权失效|访问受限|权限|撤销/.test(v.Text || '')) return '授权受限'
     if (/过期|离线|未上报|采样中断/.test(v.Text || '')) return '读数中断'
+    if (n.kind === 'domain' && n.dns?.State === 'ok') return 'DNS 正常 · 到期待核实'
+    if (n.kind === 'site' && /未跟随跳转/.test(v.Text || '')) return '跳转待核实'
+    if (n.kind === 'platform' && v.Text === '部署中') return '部署中'
     return '状态未知'
   }
   return v.At ? '有检测结果' : '等待首检'

@@ -79,7 +79,18 @@ export function incidentScope(event, catalog, nodes) {
     if (node.kind === 'container' && node.projects?.length > 1 && sharedHops.has(node.key)) continue
     for (const project of node.projects || []) projects.add(project)
   }
-  return { incoming, target, context, impacted, projects, entries }
+  // Compare independent checks even during loss of authorization. They do not expand the impact set.
+  const compare = []
+  if (target?.kind === 'platform' || target?.kind === 'site') {
+    const paths = impactPaths(catalog.edges || [], event.Key)
+    const upstream = target.kind === 'platform' && event.Rule === 'authorization'
+      ? impactPaths(catalog.edges || [], event.Key, true) : incoming
+    for (const n of resources) {
+      if ((n.kind === 'platform' && paths.has(n.key)) ||
+          (target.kind === 'platform' && n.kind === 'site' && upstream.has(n.key))) compare.push(n)
+    }
+  }
+  return { incoming, target, context, impacted, projects, entries, compare }
 }
 
 // This is an investigation order, not a probability. Only follow confirmed routes.

@@ -18,6 +18,9 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   const [result, finish] = useState('')
   const [error, warn] = useState('')
   const active = (data.Devices || []).filter((d) => d.State !== 'revoked')
+  const [confirmed, complete] = useState(null)
+  const receipt = React.useRef(null)
+  useEffect(() => { if (confirmed) receipt.current?.scrollIntoView({ block: 'nearest' }) }, [confirmed])
   const [desk, update] = useState(null)
   const [failure, fail] = useState(false)
   const managing = initial === '@sources'
@@ -214,10 +217,16 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
           <button className="border" onClick={() => go('discovery')}>继续连接来源</button>
           <button onClick={() => go('discovery', managing ? '@results' : '@sources')}>{managing ? '查看发现结果' : '管理已连接来源'}</button>
         </div>
-        {desk && !hasSources && !(managing && catalog.hosted?.length) &&
+        {confirmed && <section className="taskSummary" role="status" ref={receipt}>
+          <b>{confirmed.text}</b>
+          {confirmed.projects.map(p => <button key={p.id} onClick={() => go('projects', p.id)}>
+            查看项目拓扑 · {p.title}
+          </button>)}
+        </section>}
+        {!confirmed && desk && !hasSources && !(managing && catalog.hosted?.length) &&
           <p>还没有可核对的来源。连接服务器、DNS 或云平台后，在这里查看结果。</p>}
         {desk ? hasSources && (
-          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, managing, page, collected: sourceNotice }} />
+          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, managing, page, finish: complete, collected: confirmed ? "" : sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}

@@ -164,7 +164,7 @@ function Trial({ existing, catalog, titles, sources, pending, options, rows, dra
   )
 }
 
-export function Desk({ managing, desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page }) {
+export function Desk({ managing, desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page, finish }) {
   const heading = React.useRef(null)
   useEffect(() => {
     if (collected) heading.current?.scrollIntoView({block: 'center'})
@@ -176,7 +176,6 @@ export function Desk({ managing, desk, update, sources, scans, data, request, ca
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
   const [notice, tell] = useState('')
-  const [done, finish] = useState([])
   const [filter, search] = useState('')
   const [link, edit] = useState({})
   const [forget, ask] = useState('')
@@ -255,7 +254,7 @@ export function Desk({ managing, desk, update, sources, scans, data, request, ca
     warn('')
     tell('')
     preview(null)
-    finish([])
+    finish(null)
   }
   function choose(nodes, checked) {
     const next = new Map(selected)
@@ -291,7 +290,7 @@ export function Desk({ managing, desk, update, sources, scans, data, request, ca
     warn('')
     tell('')
     ask('')
-    finish([])
+    finish(null)
     try {
       const writes = ['save', 'preview'].includes(action)
       const r = await request('desk-' + action, {
@@ -322,11 +321,11 @@ export function Desk({ managing, desk, update, sources, scans, data, request, ca
       if (writes || action === 'confirm' || action === 'load') set(null)
       preview(action === 'preview' ? { ...r.Catalog, previewID: r.Desk.PreviewID } : null)
       if (action === 'confirm') {
-        finish(r.Catalog.projects.filter((p) => titles.includes(p.title)))
+        const projects = r.Catalog.projects.filter((p) => titles.includes(p.title))
         const items = r.Catalog.resources.filter(n => n.projects.some(t => titles.includes(t)))
         const checked = items.filter(n => n.checks.length).length
         const shared = items.filter(n => n.projects.length > 1).length
-        tell(`本次涉及的项目共 ${items.length} 项资源，已设检查 ${checked} 项，仅登记 ${items.length-checked} 项。其中 ${shared} 项共享，按资源计一次。${checked ? '首次读数返回前显示待验证。' : '仅登记不会触发检查。'}`)
+        finish({ projects, text: `本次涉及的项目共 ${items.length} 项资源，已设检查 ${checked} 项，仅登记 ${items.length-checked} 项。其中 ${shared} 项共享，按资源计一次。${checked ? '首次读数返回前显示待验证。' : '仅登记不会触发检查。'}` })
         if (!catalog.resources.length && page === 'daily')
           go('projects', titles.length === 1 ? r.Catalog.projects.find(p => p.title === titles[0]).id : '')
         else reload()
@@ -503,11 +502,6 @@ export function Desk({ managing, desk, update, sources, scans, data, request, ca
         </button>
       )}
       {notice && <div role="status">{notice}</div>}
-      {done.map((p) => (
-        <button key={p.id} onClick={() => go('projects', p.id)}>
-          查看项目拓扑 · {p.title}
-        </button>
-      ))}
       {expanded && (
         <>
           {validTrial ? (

@@ -343,7 +343,7 @@ function GapNotice({ data, gaps, go, request, brief, reload }) {
     <b className="warn">新增监控盲区 · {items.length} 项</b>
     <small>连续两次核对未取得有效读数。已读会同步到你的其他设备，盲区列表仍会保留。</small>
     {items.slice(0,3).map(n=><button key={n.key} onClick={()=>go('resources',n.key)}>
-      {n.name} · {coverageLabel(n)} <ArrowRight />
+      {n.name} · {coverageLabel(n)}{coverageLabel(n) === '状态未知' && n.latest?.Text ? ' · ' + n.latest.Text : ''} <ArrowRight />
     </button>)}
     {failed && <small role="alert">同步失败，请重试。</small>}
     <button className="border" disabled={busy} onClick={read}>全部标为已读</button>

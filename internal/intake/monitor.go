@@ -290,6 +290,22 @@ func (p *point) taskHealth(prev point, seconds int64) {
 	}
 }
 
+func applyCheckThresholds(tx *sql.Tx, space, key, kind string, p *point, pol policy) error {
+	// When the certificate has its own monitored node, keep HTTP availability independent.
+	if kind == "http" && p.Days != nil {
+		var separate bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM dependencies d JOIN checks c ON c.space=d.space AND c.resource=d.source
+   WHERE d.space=? AND d.target=? AND d.evidence='tls-site' AND c.kind='tls')`, space, key).Scan(&separate); err != nil {
+			return err
+		}
+		if separate {
+			pol.TLS = 0
+		}
+	}
+	applyThresholds(p, pol)
+	return nil
+}
+
 func applyThresholds(p *point, pol policy) {
 	if p.State == "ok" && p.RestartDelta != nil && *p.RestartDelta > 0 {
 		p.State = "warn"
@@ -391,18 +407,9 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if e != nil {
 		return e
 	}
-	// When the certificate has its own monitored node, keep HTTP availability independent.
-	if kind == "http" && p.Days != nil && pol.TLSMilestones {
-		var separate bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM dependencies d JOIN checks c ON c.space=d.space AND c.resource=d.source
-   WHERE d.space=? AND d.target=? AND d.evidence='tls-site' AND c.kind='tls')`, space, key).Scan(&separate); err != nil {
-			return err
-		}
-		if separate {
-			pol.TLS = 0
-		}
+	if e = applyCheckThresholds(tx, space, key, kind, &p, pol); e != nil {
+		return e
 	}
-	applyThresholds(&p, pol)
 	var holding bool
 	if kind == "host" || kind == "container" {
 		holding, e = pressureHold(tx, space, key, &p, pol)

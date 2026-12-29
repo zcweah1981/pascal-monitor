@@ -117,6 +117,10 @@ test('跨越明细上限的组先合并再排名，同主机离线与性能告�
 
 test('覆盖分类保留实测异常，按需空闲与中断分开', () => {
   const label = (State, Text) => coverageLabel({ checks: [{}], latest: { At: 1, State, Text } })
+  const missing = { checks: [{}], latest: { State: 'unknown', Text: 'HTTP 302 · 未跟随跳转' } }
+  assert.equal(coverageLabel({...missing,kind:'site'}), '跳转待核实')
+  assert.equal(coverageLabel({...missing,kind:'domain',dns:{State:'ok'}}), 'DNS 正常 · 到期待核实')
+  assert.equal(coverageLabel({...missing,kind:'domain'}), '状态未知')
   assert.equal(coverageLabel({ checks: [] }), '仅登记')
   assert.equal(coverageLabel({ checks: [{}] }), '等待首检')
   assert.equal(label('bad','响应异常'), '有检测结果')

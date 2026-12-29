@@ -6,6 +6,33 @@ import (
 	"testing"
 )
 
+func TestSeparateCertificateWithoutMilestones(t *testing.T) {
+	db := probeStore(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("INSERT INTO dependencies VALUES('a','tls','site','tls-site')"); err != nil {
+		t.Fatal(err)
+	}
+	days := 1
+	for _, tc := range []struct{ key, state, want string }{
+		{"site", "ok", "ok"}, {"tls", "ok", "bad"}, {"private", "ok", "bad"}, {"site", "bad", "bad"},
+	} {
+		at := int64(fleetNow)
+		if tc.state == "bad" {
+			at += 60
+		}
+		if err := db.record(tx, "a", tc.key, point{State: tc.state, Days: &days, At: at}, at); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := lastPoint(tx, "a", tc.key, 0); err != nil || p.State != tc.want {
+			t.Fatalf("%s: %+v %v", tc.key, p, err)
+		}
+	}
+}
+
 func TestCertificateMilestones(t *testing.T) {
 	db := probeStore(t)
 	tx, e := db.Begin()

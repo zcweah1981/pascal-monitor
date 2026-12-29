@@ -408,10 +408,11 @@ export function Candidates({ event, catalog, choose }) {
   )
 }
 
+const stamp = t => t ? new Date(t * 1000).toLocaleString('zh-CN', {hour12:false}) : '时间未知'
+
 function ExplainIncident({ event, target, projects, entries, go }) {
   const [question, ask] = useState('')
   const latest = target?.latest
-  const stamp = t => t ? new Date(t * 1000).toLocaleString('zh-CN', {hour12:false}) : '时间未知'
   const next = event.Ended ? '打开项目历史回放，核对故障期间的读数和当时的依赖。'
     : event.Rule === 'offline' ? '先核对设备心跳和网络，再独立检查公网入口。'
     : event.Rule === 'authorization' ? '先核对来源授权。读取受限时无法判断服务是否中断。'
@@ -444,7 +445,7 @@ function ExplainIncident({ event, target, projects, entries, go }) {
 
 export function Impact({ event, catalog, go }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
-  const { incoming, target, context, impacted, projects, entries } = incidentScope(event, catalog, nodes)
+  const { incoming, target, context, impacted, projects, entries, compare } = incidentScope(event, catalog, nodes)
   const signals = [...context, event.Key].map(k => nodes.get(k)).filter(Boolean)
   const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
   const internal = ['host','container', 'systemd','database'].includes(target?.kind)
@@ -506,6 +507,16 @@ export function Impact({ event, catalog, go }) {
             <button key={n.key} className="border" onClick={() => go('resources',n.key)}>{n.name} · {n.latest?.Text || '暂无读数'}</button>
           )}
         </div>
+      </div>}
+      {(target?.kind === 'platform' || compare.length > 0) && <div className="taskSummary">
+        <b>当前平台与公网对照</b>
+        {[target, ...compare].map(n => <button key={n.key} onClick={() => go('resources', n.key)}>
+          {origin(n)} · {n.name} · {n.latest?.Text || (n.checks.length ? '等待首检' : '仅登记')}
+          {n.latest?.At ? ' · ' + stamp(n.latest.At) : ''}
+        </button>)}
+        <small>{target.kind === 'platform' && !compare.some(n => n.kind === 'site')
+          ? '没有已关联的公网入口，无法判断用户能否访问。'
+          : '部署与公网响应分别检测。先核对环境和检查时间，平台同步失败不代表网站中断。'}</small>
       </div>}
       {internal && <div className="row">
         <b>当前主机 · {target.host}</b>

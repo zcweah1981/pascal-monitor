@@ -74,6 +74,8 @@ test('托管授权失效只影响同步，不能作为网站停机原因', () =>
   const outage = {Key:'site', Rule:'check', Opened:20}
   const catalog = {resources:[site,api],edges:[{from:'site',to:'api',evidence:'manual:source:production'}],events:[auth,outage]}
   const index = new Map(catalog.resources.map(n=>[n.key,n]))
+  assert.deepEqual(incidentScope(auth,catalog,index).compare, [site])
+  assert.deepEqual(incidentScope(outage,catalog,index).compare, [api])
   assert.deepEqual([...incidentScope(auth,catalog,index).projects], ['托管'])
   assert.deepEqual(rankCauses(outage,catalog).map(r=>r.node.key), ['site'])
   assert.deepEqual([...incidentScope({...auth,Rule:'check'},catalog,index).projects].sort(), ['托管','网站'].sort())

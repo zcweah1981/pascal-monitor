@@ -401,6 +401,27 @@ async function flow(browser) {
     return
   }
   if (process.env.PM_DESK_FLOW === '1') {
+    if (process.env.PM_SINGLE_CLOUD === '1') {
+      stage = 'last cloud source'
+      await nav(page,'安装与集成')
+      await click('连接云平台')
+      await page.getByLabel('API Token',{exact:true}).fill('test-fixture')
+      await click('验证授权')
+      await click('读取发现结果')
+      await click('保存到工作台，继续接入')
+      await click('预览推荐方案')
+      assert.equal((await catalog()).resources.length,0)
+      await click('确认并开始监控')
+      await page.getByText(/本次涉及.*已设检查/).waitFor()
+      assert.equal(await page.getByText(/还没有可核对的来源/).count(),0)
+      await page.getByRole('button',{name:/查看项目拓扑 · /}).first().click()
+      await button(page,'历史回放').waitFor()
+      await page.reload()
+      assert.equal((await catalog()).hosted.length,1)
+      assert.deepEqual(errors,[])
+      console.log('PASS single cloud confirmation and topology')
+      return
+    }
     assert.equal(process.env.PM_LOCAL_CLOCK, '1')
     stage = 'desk · VPS'
     const host = 'west'
