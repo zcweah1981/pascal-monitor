@@ -12,7 +12,7 @@ path = Path(sys.argv[1])
 digest = hashlib.sha256(path.read_bytes()).hexdigest()
 with tarfile.open(path) as tar:
     members = tar.getmembers()
-    expected = {"ARCH", "README.md", "compose.template", "install.sh", "inventory.json", "pascal-server", "SHA256SUMS"}
+    expected = {"ARCH", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "compose.template", "install.sh", "inventory.json", "pascal-server", "SHA256SUMS"}
     assert len(members) == len(expected) and {m.name for m in members} == expected
     for entry in members:
         assert entry.isfile() and entry.uid == entry.gid == 0

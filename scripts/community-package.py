@@ -1,4 +1,4 @@
-"""Build a private Linux candidate using only the named files below."""
+"""Build a Linux Community package using only the named files below."""
 import argparse
 import gzip
 import hashlib
@@ -41,6 +41,8 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
         "compose.template": compose.encode(),
         "install.sh": Path("deploy/community-install.sh").read_bytes(),
         "README.md": Path("docs/community.md").read_bytes(),
+        "LICENSE": Path("LICENSE").read_bytes(),
+        "THIRD-PARTY-NOTICES.txt": Path("THIRD-PARTY-NOTICES.txt").read_bytes(),
         "ARCH": (args.arch + "\n").encode(),
     }
 

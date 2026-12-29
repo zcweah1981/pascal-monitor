@@ -1,10 +1,18 @@
-# Community 内部候选安装手册
+# Pascal Monitor Community 公开 Beta 安装手册
 
-仅供授权隔离环境试用。尚未签名或公开发行。适用 Linux、原生 Docker Engine 和 Compose v2，主机需要 Bash、GNU tar、OpenSSL、curl 和 /etc/ssl/certs/ca-certificates.crt。使用对应架构安装包。服务端和两种 Linux Agent 均在包内，安装无需拉取镜像。
+v0.1.0-beta.1 供隔离试用。仅验证 Linux amd64，ARM64 为实验构建。适用 Linux、原生 Docker Engine 和 Compose v2，主机需要 Bash、GNU tar、OpenSSL、curl 和 /etc/ssl/certs/ca-certificates.crt。使用对应架构安装包。服务端和两种 Linux Agent 均在包内，安装无需拉取镜像。
 
 ## 从新目录启动
 
-从可信的内部构建记录独立核对压缩包 SHA-256。以 root 在新的 0700 私有目录解压，不能在共享可写目录安装。运行以下命令。
+从 [GitHub Release](https://github.com/zcweah1981/pascal-monitor/releases/tag/v0.1.0-beta.1) 下载两个压缩包、SHA256SUMS 和 SHA256SUMS.sig 到同一个私有空目录。从可信的同版源码获取 scripts/verify-community.sh 和 docs/community.allowed_signers，放在下载目录之外。需要支持 -Y 的 OpenSSH 和 GNU coreutils。独立核实签名公钥指纹 `SHA256:r/CVQm/zJfwpRYx4vOnuy1DavBsbzUBXBH6aJKMWrBo`，签名或摘要不符立即停止。
+
+在同版源码目录执行以下命令，将最后一个参数替换成实际下载目录。
+
+```sh
+bash scripts/verify-community.sh docs/community.allowed_signers /path/to/downloads
+```
+
+验签通过后仅解压与本机架构匹配的包。以 root 在新的 0700 私有目录解压，不能在共享可写目录安装。运行以下命令。
 
 ```sh
 bash install.sh
