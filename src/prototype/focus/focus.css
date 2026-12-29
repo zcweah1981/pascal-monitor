@@ -279,8 +279,7 @@ button.primary:not(:disabled):hover {
 }
 .hero,
 .sheets,
-.box,
-.map {
+.box {
   border: 1px solid var(--line);
   border-radius: 15px;
 }
@@ -310,7 +309,7 @@ button.primary:not(:disabled):hover {
 .projectRow {
   width: 100%;
   display: grid;
-  grid-template-columns: 44px minmax(120px, 1.5fr) 1fr 0.6fr 100px 18px;
+  grid-template-columns: 44px minmax(120px, 1.5fr) 1fr minmax(170px, 0.8fr) 100px 18px;
   padding: 18px 6px;
   border-radius: 0;
   gap: 14px;
@@ -385,96 +384,12 @@ nav .chosen {
   border-color: var(--accent);
   color: var(--accent);
 }
-.topology {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 268px;
-  align-items: start;
-  gap: 18px;
-}
-.map {
-  padding: 24px 16px;
-  background: var(--soft);
-}
-.path {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-.column {
-  flex: 1;
-  display: grid;
-  gap: 10px;
-  max-width: 205px;
-  min-width: 0;
-  text-align: center;
-}
-.node {
-  display: grid;
-  gap: 5px;
-  text-align: center;
-  justify-items: center;
-  align-content: center;
-  background: var(--bg);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px 5px;
-  font-size: 14px;
-  width: 100%;
-  min-height: 108px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.node > svg {
-  color: var(--accent);
-  width: 23px;
-  height: 23px;
-}
-.node strong {
-  font-size: 12px;
-}
-.node b {
-  max-width: 100%;
-}
-.node.failed {
-  border-color: var(--warn);
-}
-.node.chosen {
-  box-shadow: 0 0 0 3px var(--tint);
-  border-color: var(--accent);
-  background: var(--tint);
-}
-.connector {
-  color: var(--sub);
-  margin-top: 30px;
-}
-.map section {
-  padding-top: 16px;
-}
-.map section .node {
-  flex: 1;
-  min-width: 120px;
-  margin-top: 8px;
-}
-.map section .node:only-child {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 14px;
-  min-height: 54px;
-}
 .box,
 dialog section {
   display: grid;
   gap: 18px;
   padding: 23px;
   grid-template-columns: minmax(0, 1fr);
-}
-.detail {
-  gap: 14px;
-}
-.full {
-  width: 100%;
 }
 .chart {
   height: 230px;
@@ -486,7 +401,7 @@ dialog section {
   gap: 14px;
   overflow-wrap: anywhere;
 }
-.jump span:not(.tile) {
+.jump > span:not(.tile) {
   margin-left: auto;
 }
 .jump span + svg:last-child {
@@ -567,15 +482,6 @@ dialog::backdrop,
   background: #00162b66;
 }
 @media (max-width: 1190px) {
-  .topology {
-    grid-template-columns: 1fr;
-  }
-  .detail {
-    grid-template-columns: 1fr;
-  }
-  .map {
-    min-width: 0;
-  }
   .hero {
     padding: 20px;
   }
@@ -688,27 +594,6 @@ dialog::backdrop,
   .projectRow strong {
     font-size: 12px;
   }
-  .path {
-    flex-direction: column;
-  }
-  .column {
-    width: 100%;
-    max-width: none;
-  }
-  .connector {
-    transform: rotate(90deg);
-    margin: 0;
-  }
-  .node {
-    display: flex;
-    justify-content: center;
-    min-height: 60px;
-    gap: 9px;
-    flex-wrap: wrap;
-  }
-  .topology {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .box {
     padding: 16px;
   }
@@ -730,29 +615,6 @@ dialog::backdrop,
     max-width: 100%;
   }
 }
-.map section:not(:first-child) {
-  margin-top: 18px;
-  border-top: 1px solid var(--line);
-}
-.map section .node {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 64px;
-  flex-wrap: wrap;
-  padding: 12px;
-  gap: 8px;
-}
-.map section .node b {
-  overflow-wrap: anywhere;
-}
-.node.failed.chosen {
-  border-color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 8%, var(--bg));
-}
-.node.failed svg {
-  color: var(--warn);
-}
 aside,
 dialog {
   scrollbar-width: thin;
@@ -767,25 +629,7 @@ dialog section:has(input) {
 dialog input {
   margin-block: 8px;
 }
-@media (max-width: 1190px) {
-  .detail {
-    display: none;
-  }
-  .map .node.chosen {
-    border-color: var(--line);
-    box-shadow: none;
-  }
-}
 @media (max-width: 720px) {
-  .topology .detail {
-    display: none;
-  }
-  .map section .node {
-    flex-basis: 100%;
-  }
-  .map section .line {
-    gap: 0;
-  }
   .hero {
     padding: 16px;
   }
