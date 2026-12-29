@@ -5,7 +5,10 @@ package webprobe
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -72,8 +76,22 @@ type Result struct {
 	Code           int
 	MS, Days       *int
 	ResponseVia    string `json:"-"` // local hint only, never retain header values
+	probeID        string
+	calls          map[string]int
 	redirectStatus int
 	TLSExpires     int64 `json:"-"` // local TLS evidence only, never accepted from a reporter
+}
+
+// Match only caller-supplied public endpoints. A correlation digest is a
+// service report, not authentication or permission to probe a destination.
+func (r Result) HasCalls() bool { return len(r.calls) > 0 }
+
+func (r Result) CallStatus(source, target string) int {
+	if !r.HasCalls() {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(r.probeID + "\n" + source + "\n" + target))
+	return r.calls[hex.EncodeToString(sum[:])]
 }
 
 func responseVia(h http.Header) string {
@@ -225,6 +243,12 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 		return p
 	}
 	req.Header.Set("User-Agent", "PascalMonitor/1")
+	if q.Kind == "http" && q.Scheme == "https" && !a.redirect() {
+		var id [16]byte
+		rand.Read(id[:])
+		p.probeID = hex.EncodeToString(id[:])
+		req.Header.Set("Pascal-Probe", p.probeID)
+	}
 	start := time.Now()
 	resp, e := client.Do(req)
 	if e != nil {
@@ -247,6 +271,23 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	}
 	if q.Kind == "http" && q.Scheme == "https" && resp.TLS != nil {
 		p.ResponseVia = responseVia(resp.Header)
+		if p.probeID != "" && resp.Header.Get("Pascal-Call") != "" {
+			values := strings.Split(strings.Join(resp.Header.Values("Pascal-Call"), ","), ",")
+			if len(values) <= 8 {
+				p.calls = make(map[string]int)
+				for _, v := range values {
+					key, code, _ := strings.Cut(strings.TrimSpace(v), " ")
+					status, err := strconv.Atoi(code)
+					if err != nil || len(key) != 64 || len(code) != 3 || status < 200 || status > 599 {
+						continue
+					}
+					if _, dup := p.calls[key]; dup {
+						status = 0
+					}
+					p.calls[key] = status
+				}
+			}
+		}
 	}
 	if q.Kind == "http" && a.redirect() {
 		p.Code, p.Outcome = resp.StatusCode, "location"

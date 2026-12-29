@@ -66,6 +66,41 @@ const dueProbeSQL = `SELECT c.space,c.resource,c.kind,coalesce(p.scheme,'https')
  WHERE c.kind IN ('http','tls','dns') AND c.since<=? AND NOT EXISTS(SELECT 1 FROM samples s WHERE s.space=c.space AND s.resource=c.resource AND s.received+0>=c.since AND s.at>?-c.seconds)
  ORDER BY coalesce((SELECT max(at) FROM samples s WHERE s.space=c.space AND s.resource=c.resource),0) LIMIT 16`
 
+// Only a known, monitored endpoint in a shared project can match. Neither
+// the nonce nor a digest from an untrusted server enters sample history.
+func callEvidence(tx *sql.Tx, q probe, r webprobe.Result) map[string]int {
+	const prefix = "@web/site/https/"
+	if !r.HasCalls() || !strings.HasPrefix(q.key, prefix) {
+		return nil
+	}
+	rows, err := tx.Query(`SELECT DISTINCT b.resource FROM project_resources a
+ JOIN project_resources b ON b.space=a.space AND b.project=a.project
+ JOIN checks c ON c.space=b.space AND c.resource=b.resource
+ WHERE a.space=? AND a.resource=? AND c.kind='http' AND b.resource LIKE '@web/site/https/%' AND a.resource<>b.resource`, q.space, q.key)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var calls map[string]int
+	for rows.Next() {
+		var key string
+		if rows.Scan(&key) != nil {
+			return nil
+		}
+		target := strings.TrimPrefix(key, prefix)
+		if code := r.CallStatus(q.domain, target); code != 0 {
+			if calls == nil {
+				calls = map[string]int{}
+			}
+			calls[key] = code
+		}
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return calls
+}
+
 func (db *Store) runProbes(ctx context.Context) error {
 	now := db.now().Unix()
 	rows, e := db.Query(dueProbeSQL, now, now)
@@ -105,7 +140,8 @@ func (db *Store) runProbes(ctx context.Context) error {
 			domain, path, _ := strings.Cut(q.domain, "/")
 			target := webprobe.Target{Kind: q.kind, Scheme: q.scheme, Domain: domain}
 			at := db.now().Unix()
-			p := webPoint(target, webprobe.MeasureWith(ctx, target, "/"+path, q.rule), at)
+			result := webprobe.MeasureWith(ctx, target, "/"+path, q.rule)
+			p := webPoint(target, result, at)
 			if ctx.Err() != nil {
 				return
 			}
@@ -118,6 +154,7 @@ func (db *Store) runProbes(ctx context.Context) error {
 			if tx.QueryRow("SELECT since FROM checks WHERE space=? AND resource=? AND kind=?", q.space, q.key, q.kind).Scan(&since) != nil || since != q.since {
 				return
 			}
+			p.Calls = callEvidence(tx, q, result)
 			if db.record(tx, q.space, q.key, p, db.now().Unix()) == nil {
 				tx.Commit()
 			}

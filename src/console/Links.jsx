@@ -81,9 +81,9 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
       {!!suggestions.length && (
         <details>
           <summary>待确认依赖 · {suggestions.length}</summary>
-          <small>优先参考已验证跳转和响应标记。代理可能转发标记，不能证明内部调用。确认后才计入影响范围。</small>
+          <small>服务端回报表示本次检查中服务报告了下游调用。跳转和代理标记只说明入口路径。请核对后再计入故障影响。</small>
           {suggestions.map(({left, right, type}) => (
-            <div key={left.key} className="row">
+            <div key={JSON.stringify([left.key,right.key])} className="row">
               <span>{type} · {left.name} → {right.name}</span>
               <button className="border" onClick={() => {
                 edit({mode:'link',source:left.key,target:right.key,env:project.stage === 'testing' ? 'preview' : 'production',generation:catalog.generation})

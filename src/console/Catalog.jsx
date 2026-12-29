@@ -686,7 +686,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
           )}
           {!!(proofs.length || observed.length) && (
             <details>
-              <summary>平台关联证据 · {proofs.length}{!!observed.length && ` · 实测入口 ${observed.length}`}</summary>
+              <summary>平台关联证据 · {proofs.length}{!!observed.length && ` · 实测线索 ${observed.length}`}</summary>
               <small>来自当前项目的有效平台快照。绑定和同环境关系不参与故障传播。点击节点查看详情。</small>
               {[...observed,...proofs].map(({left, right, type}) => (
                 <div className="row scanGroups" key={JSON.stringify([left.key, right.key,type])}>

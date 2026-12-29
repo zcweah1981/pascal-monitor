@@ -25,6 +25,18 @@ export function observedRoutes(nodes,catalog,project) {
     const sample = left.latest
     if (left.kind !== 'site' || (left.protocol || 'https') !== 'https' || !sample?.At) continue
     const host = left.name.split('/')[0].toLowerCase()
+    const source = targets.get(host)
+    if (source && sample.Calls && sample.At <= Date.now()/1000 && Date.now()/1000 - sample.At <= 600) {
+      for (const [key,status] of Object.entries(sample.Calls)) {
+        const endpoint = nodes.find(n => n.key === key && n.kind === 'site' && (n.protocol || 'https') === 'https')
+        if (!endpoint || !Number.isInteger(status) || status < 200 || status > 599) continue
+        const [domain,...parts] = endpoint.name.split('/')
+        const dest = targets.get(domain.toLowerCase())
+        if (!dest || dest === source || source.environment && dest.environment && source.environment !== dest.environment) continue
+        if (dest.provider === 'supabase_public' && !/^(auth|rest)\/v1\//.test(parts.join('/'))) continue
+        routes.push({left,right:endpoint,type:'服务端回报调用 · 下游 HTTP ' + status})
+      }
+    }
     const rule = left.assertion
     const target = rule?.Contains?.split(' 307 ')[0]
     const dest = target?.startsWith('https://') && URL.canParse(target) ? new URL(target) : null

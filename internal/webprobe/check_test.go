@@ -2,11 +2,41 @@ package webprobe
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestCallEvidence(t *testing.T) {
+	var last string
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("Pascal-Probe")
+		if len(id) != 32 {
+			t.Error("missing challenge")
+		}
+		if last == "" {
+			last = fmt.Sprintf("%x 503", sha256.Sum256([]byte(id+"\ngateway.example/check\napi.example/login")))
+		}
+		w.Header().Set("Pascal-Call", last)
+		w.WriteHeader(503)
+	}))
+	defer s.Close()
+	run := func() Result {
+		return webCheck(t.Context(), Target{"http", "https", s.Listener.Addr().String()}, s.Client(), "/check")
+	}
+	a := run()
+	if a.Code != 503 || a.CallStatus("gateway.example/check", "api.example/login") != 503 || a.CallStatus("other.example", "api.example/login") != 0 || run().CallStatus("gateway.example/check", "api.example/login") != 0 {
+		t.Fatal("endpoint or replay mismatch")
+	}
+	raw, _ := json.Marshal(a)
+	if strings.Contains(string(raw), last[:64]) || strings.Contains(string(raw), a.probeID) {
+		t.Fatal("probe metadata leaked")
+	}
+}
 
 func TestResponseVia(t *testing.T) {
 	h := http.Header{"X-Vercel-Id": {"private"}}

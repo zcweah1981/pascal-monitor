@@ -97,3 +97,27 @@ test('服务端调用只关联同一链路、同环境、授权明确的直接�
   src.environment='preview'
   assert.deepEqual(find(spans),[])
 })
+
+test('服务端回报需当前项目双方授权、精确端点、近十分钟和一致环境', () => {
+  const src = {...right,key:'@web/platform/gateway',provider:'railway',environment:'production'}
+  const binding = {...app,ID:'gateway',Provider:'railway',Snapshot:{ID:'gate',Domains:[left.name]}}
+  const dest = {...left,key:'oidc',name:'shop.supabase.co/auth/v1/discovery'}
+  const site = {...left,latest:{At:Math.floor(Date.now()/1000),State:'warn',Code:503,Calls:{oidc:200}}}
+  const find = () => observedRoutes([site,src,right,dest],{hosted:[binding,app]},project)
+  assert.equal(find()[0].right,dest)
+  assert.match(find()[0].type,/下游 HTTP 200/)
+  binding.Issue='denied'
+  assert.deepEqual(find(),[])
+  binding.Issue=''
+  binding.Project='other'
+  assert.deepEqual(find(),[])
+  binding.Project='p'
+  src.environment='preview'
+  assert.deepEqual(find(),[])
+  src.environment='production'
+  site.latest.At-=601
+  assert.deepEqual(find(),[])
+  site.latest.At+=601
+  dest.name='shop.supabase.co/private'
+  assert.deepEqual(find(),[])
+})

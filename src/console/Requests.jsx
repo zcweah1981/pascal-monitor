@@ -24,6 +24,7 @@ export function Requests({ nodes, catalog, project, focus, review, busy, eligibl
   }
   return <details className="requestProof">
     <summary>核对实际请求{pairs && ' · ' + pairs.length + ' 条关联'}</summary>
+    <small>已监控的 HTTPS 接口支持 Pascal-Call 回报时，检查后会自动列出同项目的跨平台调用，确认前不影响告警。没有回报时，可用下方文件补充核对。</small>
     <small>浏览器请求可从开发者工具的「网络」导出已清理的 HAR。服务端调用请选择脱敏的 OpenTelemetry 链路文件（OTLP JSON）。仅在本机分析近 24 小时的 HTTPS 请求，文件不会上传。</small>
     <input type="file" accept=".har,.json" aria-label="选择本地请求记录" disabled={reading || busy} onChange={read} />
     {error && <small className="warn">{error}</small>}
