@@ -1,6 +1,7 @@
 package intake
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -637,6 +638,15 @@ func (db *Store) monitorAction(tx *sql.Tx, o *overview, op string, in input, now
 }
 
 func (db *Store) checkOffline(now int64) error {
+	return db.checkOfflineContext(context.Background(), now)
+}
+func (db *Store) checkOfflineContext(ctx context.Context, now int64) error {
+	// Reconnects or another SQLite writer can invalidate the TEMP counters.
+	if !db.postgres && now-db.lastPrune >= 300 {
+		if err := db.prepareHistory(ctx); err != nil {
+			return err
+		}
+	}
 	tx, e := db.Begin()
 	if e != nil {
 		return e

@@ -159,8 +159,12 @@ func (db *Store) policyAction(tx *sql.Tx, o *overview, op string, in input, now 
 		return e
 	}
 	o.Policy = &p
-	o.Usage, e = db.sampleUsage(tx, o.Space)
-	if e != nil {
+	if db.postgres {
+		o.Usage, e = countSamples(tx, o.Space)
+	} else {
+		o.Usage, e = sqliteUsageBatch(tx, o.Space)
+	}
+	if e != nil || o.Usage == nil {
 		return e
 	}
 	return tx.QueryRow("SELECT count(*) FROM incidents WHERE space=?", o.Space).Scan(&o.Usage.Events)

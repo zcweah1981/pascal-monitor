@@ -266,7 +266,7 @@ export function Policy({ request, data, Modal }) {
                   下方为库内实际条数，含尚未过期的停采记录。达到期限或条数上限后，从最早记录开始清理。历史拓扑与事件使用同一保留天数，当前版本和活动事件保留。
                 </small>
                 <div className="trendValues">
-                  {[
+                  {!u ? <span>正在统计历史记录，稍后刷新查看。</span> : [
                     ['Raw', '站内原始样本'],
                     ...(u.Probes == null ? [] : [['Probes', '外部探针样本']]),
                     ['Minutes', '分钟汇总'],

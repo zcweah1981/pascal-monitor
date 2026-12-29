@@ -207,8 +207,7 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 	if _, err := db.Exec("UPDATE deliveries SET status='uncertain' WHERE status='sending'"); err != nil {
 		return nil, err
 	}
-	// SQLite rebuilds connection-local history counts on the first prune.
-	// Keep that scan off the listening path, retaining the normal five-minute interval.
+	// Keep SQLite retention off the listening path.
 	if !db.postgres && db.lastPrune == 0 {
 		db.lastPrune = db.now().Unix()
 	}
@@ -231,6 +230,14 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 		}
 	}()
 	var nextGapScan time.Time
+	if !db.postgres {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Yield the connection between batches. A failed warmup resumes at the next sweep.
+			_ = db.prepareHistory(ctx)
+		}()
+	}
 	for _, work := range []func(){
 		func() {
 			if !db.now().Before(nextGapScan) {
@@ -239,7 +246,7 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 			}
 		},
 		func() {
-			if db.checkOffline(db.now().Unix()) == nil && db.expireJobs() == nil {
+			if db.checkOfflineContext(ctx, db.now().Unix()) == nil && db.expireJobs() == nil {
 				db.checked.Store(db.now().Unix())
 			}
 		},

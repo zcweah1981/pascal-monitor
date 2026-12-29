@@ -835,3 +835,65 @@ func backupDuringReport(t *testing.T, db *Store, dst string) {
 		}
 	}
 }
+
+func TestSQLiteHistoryBatchInterleaved(t *testing.T) {
+	db, _ := capacityFixture(t)
+	if db.postgres {
+		t.Skip("SQLite counters")
+	}
+	const space = "space12345678901234567890"
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<45)
+ INSERT INTO samples SELECT space,key,i,i,'{}' FROM seq CROSS JOIN resources;
+ INSERT INTO aggregates SELECT space,resource,60,at,'{}' FROM samples;
+ INSERT INTO probe_samples SELECT space,'one',resource,at,'{}' FROM samples`)
+	step := func() {
+		t.Helper()
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if u, err := sqliteUsageBatch(tx, space); err != nil || u != nil {
+			t.Fatal("partial totals leaked", u, err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step()
+	// A whole timestamp tie is covered. Late writes behind the cursor must
+	// change the counter now, writes ahead must only enter the next batch.
+	exec(`DELETE FROM samples WHERE at IN (21,38);
+ INSERT INTO samples SELECT space,key,100,10,'{}' FROM resources;
+ INSERT INTO samples SELECT space,key,101,90,'{}' FROM resources`)
+	step()
+	step()
+	exec(`DELETE FROM probe_samples WHERE at IN (15,33);
+ INSERT INTO probe_samples SELECT space,'two',key,10,'{}' FROM resources`)
+	step()
+	step()
+	exec(`DELETE FROM aggregates WHERE at IN (5,35);
+ INSERT INTO aggregates SELECT space,key,3600,1,'{}' FROM resources`)
+	if err := db.prepareHistory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	got, err := sqliteUsageBatch(tx, space)
+	if err != nil || got == nil {
+		t.Fatal(err)
+	}
+	want, err := countSamples(tx, space)
+	if err != nil || *want != *got {
+		t.Fatal(got, want, err)
+	}
+}
