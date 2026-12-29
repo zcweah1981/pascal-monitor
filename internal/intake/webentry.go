@@ -221,15 +221,22 @@ func sharePublic(tx *sql.Tx, space string, scan *scanView, p *importPlan) error 
 }
 
 func (o *overview) createProject(tx *sql.Tx, title string, now int64) error {
+	if err := o.insertProject(tx, secret()[:24], title); err != nil {
+		return err
+	}
+	return o.changed(tx, "project-create", title, now)
+}
+
+func (o *overview) insertProject(tx *sql.Tx, id, title string) error {
 	if !businessTitle(title) {
 		return badBody
 	}
-	result, err := tx.Exec("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(space,title) DO NOTHING", o.Space, secret()[:24], title)
+	result, err := tx.Exec("INSERT INTO projects VALUES(?,?,?) ON CONFLICT(space,title) DO NOTHING", o.Space, id, title)
 	if err != nil {
 		return err
 	}
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		return conflict
 	}
-	return o.changed(tx, "project-create", title, now)
+	return nil
 }

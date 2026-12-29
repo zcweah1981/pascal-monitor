@@ -155,7 +155,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         <small>
           {cross ? (proof === 'manual:cross-host' ? '跨主机依赖' : envName(proof.slice(14))) + (scan.trial ? ' · 预览关系' : ' · 管理员已确认') : proof
             ? (proof.endsWith('/conditional') ? '条件路由' : '默认路由') + (proof === 'systemd-socket' || proof.includes('/@unix/') ? ' · systemd 套接字' : ' · 共享网络 ' + proof.split('/')[1])
-            : '上游待确认'}
+            : chain.every(n => n.evidence === 'public-url') ? '公网独立检测' : '上游待确认'}
         </small>
       </div>
     )
@@ -481,7 +481,7 @@ export function Discovery({ data, initial, request, query, states, add, initiali
             </button>
             {initialize && scan && current === latest && device.State !== 'revoked' && !device.AwaitingScan && (
               <button className="primary" disabled={busy || waiting} onClick={() => initialize(scan)}>
-                {review.initial ? '选择资源并初始化' : '核对并更新资源'}
+                {review.initial ? '选择监控范围' : '核对并更新资源'}
               </button>
             )}
             {!!rev && <button onClick={() => version(0)}>最新</button>}

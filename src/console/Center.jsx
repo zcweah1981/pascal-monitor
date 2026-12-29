@@ -429,7 +429,7 @@ function ExplainIncident({ event, target, projects, entries, go }) {
       <small>根据当前空间的监控记录整理 · 未调用 AI</small>
       {question === '影响谁' && <>
         <b>{projects.size ? '按当前关系可能涉及 ' + [...projects].join('、') : '没有足够的项目归属证据'}</b>
-        <span>{entries.length ? '需独立核对的公网入口 · ' + entries.map(n => n.name).join('、') : '缺少关联入口证据，不能判定公网中断。'}</span>
+        {(entries.length > 0 || !target?.job) && <span>{entries.length ? '需独立核对的公网入口 · ' + entries.map(n => n.name).join('、') : '缺少关联入口证据，不能判定公网中断。'}</span>}
       </>}
       {question === '判断依据' && <>
         <b>{stamp(event.Opened)} · {event.Message}</b>
@@ -449,6 +449,13 @@ export function Impact({ event, catalog, go }) {
   const active = (catalog.events || []).filter((e) => !e.Ended && e.Cluster === event.Cluster)
   const internal = ['host','container', 'systemd','database'].includes(target?.kind)
   const publicSites = internal ? entries : []
+  const job = target?.job
+  const task = job && ['worker','openclaw','hermes','n8n'].includes(job.Source)
+  const failures = task && !event.Ended && job.Phase === 'failure' ? [
+    job.Model === 'failed' && '模型调用失败，请检查模型服务与授权',
+    job.Tool === 'failed' && '工具执行失败，请检查工具连接和权限',
+    job.Channel === 'failed' && '消息发送失败，请核对接收地址和渠道授权',
+  ].filter(Boolean) : []
   return (
     <section className="event impactPanel">
       <div className="between">
@@ -457,6 +464,16 @@ export function Impact({ event, catalog, go }) {
           定位拓扑
         </button>}
       </div>
+      {task && <div className="taskSummary">
+        <b>{target.name} · {event.Message}</b>
+        <span>{new Date(event.Opened * 1000).toLocaleString('zh-CN')} · {Array.from(projects).join('、') || '未确认项目归属'}</span>
+        {failures.length ? <span>最近一次失败回执 · {failures.join('。')}</span> :
+          <span>{event.Ended ? '事件已恢复，请回看当时的任务记录。' :
+            event.Message === '未按时开始' ? '核对任务调度和开始回执。' :
+            event.Message === '执行超时' ? '核对执行耗时和结束回执。' : '失败阶段未知，请核对该次执行的分步回执。'}</span>}
+        <small>任务消息与 Pascal 告警分别送达。心跳不能证明任务已完成。</small>
+        <button onClick={() => go('resources',target.key)}>查看任务记录</button>
+      </div>}
       <p>
         {event.Rule === 'offline' ? '采集中断涉及' : '可能影响'} {projects.size} 个项目或环境
         {active.length > 1 ? ' · 已合并 ' + active.length + ' 条关联告警' : ''}
@@ -474,9 +491,9 @@ export function Impact({ event, catalog, go }) {
         当前多点对照 · {compareChecks(target)} · 查看各地读数
       </button>}
       <ExplainIncident key={event.ID} {...{event, target, projects, entries, go}} />
-      {event.Rule !== 'offline' && <IssueAdvice node={target} {...{event,catalog,go}} />}
+      {!task && event.Rule !== 'offline' && <IssueAdvice node={target} {...{event,catalog,go}} />}
       <ProjectEffects node={target} {...{event,catalog,go}} />
-      {target?.job && <div>
+      {job && !task && <div>
         <b>{event.Message}</b>
         <p>{event.Message === '超过采样期限'
           ? '观察器未及时上报。先检查观察器、网络和本地缓冲，再对照关联服务。'

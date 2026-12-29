@@ -442,9 +442,12 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
               {act('delete-device', { host: d.Host, history: d })}
             </>}
             {!['pending','revoked'].includes(d.State) && act('maintenance', { host: d.Host }, '管理 Agent')}
-            {act('rotate', { host: d.Host }, '重新配对')}
-            {!!d.Expires && act('cancel-pair', { host: d.Host })}
-            {!['pending', 'revoked'].includes(d.State) && act('revoke', { host: d.Host }, '撤销')}
+            <details key={d.Host}>
+              <summary>配对与撤销</summary>
+              {act('rotate', { host: d.Host }, '重新配对')}
+              {!!d.Expires && act('cancel-pair', { host: d.Host })}
+              {!['pending', 'revoked'].includes(d.State) && act('revoke', { host: d.Host }, '撤销')}
+            </details>
           </>
         ),
     },
@@ -679,13 +682,14 @@ function App() {
   const mark = light
   const [target, focusHost] = useState('')
   function discover(host) {
-    go('discovery')
-    focusHost(host)
+    go('discovery', host)
     refresh(data.Space)
   }
-  function go(p, focus = '', record = true) {
+  const [sourceNotice, setSourceNotice] = useState('')
+  function go(p, focus = '', record = true, notice = '') {
+    setSourceNotice(notice)
     if (record) {
-      const hash = data?.Space && focus && ['projects', 'resources', 'events', 'notifications'].includes(p)
+      const hash = data?.Space && focus && ['projects', 'resources', 'events', 'notifications', 'discovery'].includes(p)
         ? '#' + new URLSearchParams({ space: data.Space, page: p, id: focus })
         : data?.Space && p !== 'daily' && !focus
           ? '#' + new URLSearchParams({ space: data.Space, page: p, view: 'list' }) : ''
@@ -828,7 +832,10 @@ function App() {
   const ready = !!data?.Role
   const manage = data?.Role !== 'viewer'
   function link(id, label = pages[id][0], focus = '', Icon = pages[id][1]) {
-    const selected = page === id && (id !== 'resources' || (focus ? target === focus : !target.startsWith('@group/')))
+    const section = page === 'discovery' && (!manage || (target && target !== '@sources')) ? '@results' : target
+    const selected = page === 'devices' && focus === '@group/host' ||
+      page === id && (id === 'discovery' ? section === focus :
+        id !== 'resources' || (focus ? target === focus : !target.startsWith('@group/')))
     return (
       <button key={id + focus} title={label} aria-label={label} aria-current={selected ? 'page' : undefined}
         className={selected ? 'on' : ''} onClick={() => go(id, focus)}>
@@ -847,13 +854,17 @@ function App() {
           <Icon /><span>{label}</span><CaretRight className="navArrow" />
         </button>
         {opened && <div className="navLeaves">
-          {link(id, '全部' + label)}
+          {id === 'discovery' ? <>
+            {manage && link(id, '连接来源')}
+            {link(id, '发现结果', '@results', Stack)}
+            {manage && link(id, '已连接来源', '@sources', HardDrives)}
+          </> : link(id, '全部' + label)}
           {id === 'resources' && Object.entries(resourceGroups).map(([key, [name]]) =>
             link('resources', name, '@group/' + key, {
               domain: Globe, certificate: ShieldCheck, site: Pulse, host: DesktopTower,
               container: Cube, platform: Stack, database: Database, job: ListChecks,
             }[key]))}
-          {children.slice(1).map(child => link(child))}
+          {children.slice(1).filter(child => child !== 'devices').map(child => link(child))}
           {id === 'projects' && shortcuts.map(p => (
             <button key={p.id} title={p.title} aria-label={'打开项目 ' + p.title} onClick={() => go('projects', p.id)}>
               <Cube /><span>{p.title}</span>
@@ -871,7 +882,7 @@ function App() {
         {group('projects', ['projects'])}
         {group('resources', ['resources', 'devices', 'probes'])}
         {link('events')}
-        {link('discovery')}
+        {group('discovery', ['discovery'])}
       </nav>
       <div className="sideActions">
         {manage && link('policy')}
@@ -964,7 +975,7 @@ function App() {
           <main className="content adminPage">
             <section className="between heading">
               <div>
-                <h1>{page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
+                <h1>{page === 'discovery' ? (!manage || (target && target !== '@sources') ? '发现结果' : target ? '已连接来源' : '连接来源') : page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
                 <p>
                   {space.Title} ·{' '}
                   {
@@ -989,6 +1000,7 @@ function App() {
                 <button className="border" aria-label="刷新" onClick={() => refresh(data.Space)}>
                   <ArrowsClockwise />
                 </button>
+                {page === 'devices' && <button onClick={() => go('resources','@group/host')}>服务器健康</button>}
                 {page === 'devices' && data.Role !== 'viewer' && (
                   <button className="border" onClick={() => show({ action: 'pair-hosts' })}>批量添加设备</button>
                 )}
@@ -1018,6 +1030,7 @@ function App() {
                 key={data.Space + page + target}
                 data={data}
                 initial={target}
+                sourceNotice={sourceNotice}
                 request={request}
                 states={states}
                 query={query}

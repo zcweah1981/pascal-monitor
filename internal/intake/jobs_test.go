@@ -215,3 +215,42 @@ func TestReceipt(t *testing.T) {
 	manage("lifecycle-confirm")
 	send(401, "heartbeat", 0)
 }
+
+func TestJobWithNewProject(t *testing.T) {
+	db := fleetStore(t)
+	in := input{Space: "a", Title: "Digest", NewProject: "Weekly", Operation: "openclaw", Revision: 3900, Cursor: 300}
+	if _, err := db.manage("job-create", "viewer", in); err != invalid {
+		t.Fatal(err)
+	}
+	fail, reset := "CREATE TRIGGER failjob BEFORE INSERT ON job_monitors BEGIN SELECT RAISE(ABORT,'fail'); END", "DROP TRIGGER failjob"
+	if db.postgres {
+		fail, reset = "ALTER TABLE job_monitors ADD CONSTRAINT failjob CHECK(false)", "ALTER TABLE job_monitors DROP CONSTRAINT failjob"
+	}
+	if _, err := db.Exec(fail); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.manage("job-create", "admin", in); err == nil {
+		t.Fatal("missing insert failure")
+	}
+	before, err := db.manage("catalog", "admin", input{Space: "a"})
+	if err != nil || len(before.Catalog.Projects) != 0 || len(before.Catalog.Resources) != 0 || before.Catalog.Generation != 0 {
+		t.Fatal("partial job creation", err)
+	}
+	if _, err := db.Exec(reset); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.manage("job-create", "admin", in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.manage("job-create", "admin", in); err != conflict {
+		t.Fatal(err)
+	}
+	in.Generation++
+	if _, err := db.manage("job-create", "admin", in); err != conflict {
+		t.Fatal(err)
+	}
+	o, err := db.manage("catalog", "admin", input{Space: "a"})
+	if err != nil || len(o.Catalog.Projects) != 1 || len(o.Catalog.Resources) != 1 || o.Catalog.Generation != 1 {
+		t.Fatal("inconsistent catalog", err)
+	}
+}

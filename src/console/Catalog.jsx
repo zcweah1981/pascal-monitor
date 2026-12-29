@@ -150,6 +150,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
   }
   const index = new Map(rows.map((r) => [r.key, r.node]))
   const planned = (plan?.rows || []).filter(included)
+  const checked = planned.some(r => r.checks.length > 0)
   const graph = plan && { ...scan.graph, edges:plan.edges, candidates:planned.map(r=>({...index.get(r.key),projects:r.projects,checks:r.checks})) }
   const model = graph && routes(graph, '')
   const titles = [...new Set(planned.flatMap((r) => r.projects))]
@@ -175,17 +176,17 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
   return (
     <section className="scanPage">
       <div className="between scanGroups">
-        <h2>{plan ? '初始化预览' : '确认归属与监控范围'}{scan.business && ' · ' + scan.business}</h2>
+        <h2>{plan ? '监控范围预览' : '确认归属与监控范围'}{scan.business && ' · ' + scan.business}</h2>
         <div className="row">
           <button disabled={busy} onClick={() => (plan && !changed ? submit('cancel-preview') : exit())}>
-            {changed ? '重新核对最新发现' : plan ? '返回修改' : '退出初始化'}
+            {changed ? '重新核对最新发现' : plan ? '返回修改' : '退出核对'}
           </button>
           <button
             className="primary"
             disabled={busy || changed || waiting || active.some((r) => !canReactivate(r)) || (!active.length && !remember) || !!missing.length}
             onClick={() => submit(plan ? 'confirm' : 'preview')}
           >
-            {plan ? '确认入库' : '初始化预览'}
+            {plan ? checked ? '确认并开始监控' : active.length ? '仅保存资源' : '保存偏好' : '预览监控范围'}
           </button>
         </div>
       </div>
@@ -214,7 +215,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
             项资源 · {plan.edges.length} 条依赖 · {planned.flatMap((r) => r.checks).length} 项检查计划
           </p>
           <small>
-            新启用的检查等待首次采样，已有检查保留读数和告警。预览有效至 {new Date(plan.expires * 1000).toLocaleTimeString()}
+            {checked ? '新启用的检查等待首次采样，已有检查保留读数和告警。' : '本次不启用检查。'}预览有效至 {new Date(plan.expires * 1000).toLocaleTimeString()}
             ，快照须在 15 分钟内。
           </small>
           {!!model.nodes.length && <>
@@ -486,7 +487,8 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   if (!resources.length && !inactive.length && page !== 'projects')
     return (
       <div className="empty">
-        <h3>还没有确认入库的资源</h3>
+        <h3>还没有已保存的资源</h3>
+        {category === 'host' && <button className="border" onClick={() => go('devices')}>设备管理</button>}
         <button className="primary" onClick={() => go('discovery')}>
           查看资源发现
         </button>
@@ -591,7 +593,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
             <button onClick={() => choose()}>全部项目</button>
             <h2>{projects.find(p => p.id === project.parent)?.title || project.title}</h2>
             <Environments {...{ project, catalog, data, choose, request, reload, Modal }} />
-            <small>{hosts.length} 台主机 · {list.length} 项资源</small>
+            <small>{hosts.length > 0 && hosts.length + ' 台主机 · '}{list.length} 项资源</small>
           </div>
           {data.Role !== 'viewer' && (
             <div className="row">
@@ -788,6 +790,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                   )}
                 </Asset>
               )}
+              {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项 · 下方覆盖统计按整个范围计算</small>}
               {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
                 change={value => { resetFilters(); select(''); setCoverage(value) }} />}
               {!!grouped.size && <button onClick={()=>toggleProbes(!showProbes)}>{showProbes?'收起':'展开'} {grouped.size} 项正常探针 · 已汇入容器详情</button>}
@@ -857,7 +860,7 @@ export function CatalogPage(props) {
     <DiscoveredProjects {...props} catalog={catalog} report={report} start={start} />
   </Entry>
   if (page === 'discovery' && (!scan || data.Role === 'viewer'))
-    return <>{entry}{(data.Devices?.some(d => d.State !== 'revoked' || d.Host === props.initial) || !entry) ? <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} /> : null}</>
+    return <>{(!props.initial || props.initial.startsWith('@')) && entry}{(!entry || (props.initial && !props.initial.startsWith('@'))) ? <Discovery {...props} catalog={catalog} initialize={data.Role === 'viewer' ? null : start} /> : null}</>
   if (page === 'daily' && entry && !scan && !catalog.resources.length) return <div className="dailyMonitor">{entry}</div>
   if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
   if (!scan && ['daily', 'events'].includes(page))

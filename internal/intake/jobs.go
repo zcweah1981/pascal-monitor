@@ -61,7 +61,18 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	if in.Operation == "health_udp" && (in.Target == "" || in.Cursor != 1) {
 		return badBody
 	}
-	if in.Target != "" {
+	if in.NewProject != "" {
+		if in.Target != "" || in.Name != "" {
+			return badBody
+		}
+		in.Name = secret()[:24]
+		if err := o.insertProject(tx, in.Name, in.NewProject); err != nil {
+			return err
+		}
+		if err := audit(tx, now, o.User, o.Space, "project-create", in.NewProject); err != nil {
+			return err
+		}
+	} else if in.Target != "" {
 		if in.Name != "" || (in.Operation != "health_http" && in.Operation != "health_tcp" && in.Operation != "health_udp") || in.Revision < 30 {
 			return badBody
 		}

@@ -9,7 +9,7 @@ import { Review } from './Review.jsx'
 import { Desk } from './Desk.jsx'
 import { savedSources } from './desk.js'
 
-export function Entry({ page, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children }) {
+export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children }) {
   const [mode, show] = useState('')
   const [busy, lock] = useState(false)
   const [input, edit] = useState('')
@@ -20,7 +20,9 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
   const active = (data.Devices || []).filter((d) => d.State !== 'revoked')
   const [desk, update] = useState(null)
   const [failure, fail] = useState(false)
-  const [collected, report] = useState('')
+  const managing = initial === '@sources'
+  const results = initial === '@results'
+  const connecting = !managing && !results
   useEffect(() => {
     let live = true
     request('desk-load', { space: data.Space })
@@ -38,6 +40,7 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
     }
   }, [data, request])
   const sources = savedSources(desk)
+  const hasSources = sources.length > 0 || active.length > 0
   const pending = sources.filter((s) => !s.stale)
   const fresh = additions(catalog, pending)
   async function collect(binding, digest, choices) {
@@ -61,13 +64,12 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
     }
     if (failed.length === targets.length) throw Error('本次未能加入来源，请核对授权或刷新工作台。')
     open('')
-    report('已保存 ' + (targets.length - failed.length) + ' 个来源，尚未开启监控。' +
+    go('discovery', '@results', true, '已保存 ' + (targets.length - failed.length) + ' 个来源，尚未开启监控。' +
       (failed.length ? '未能加入，需重新读取：' + failed.join('、') : '可以继续连接其他来源，或直接预览。'))
   }
   const created = catalog.projects.find((p) => p.title === result)
   const ready = active.find((d) => d.Revision && !d.AwaitingScan && d.State === 'online')
   function open(next) {
-    report('')
     show(next)
     change('')
     choose('')
@@ -131,7 +133,7 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
   }
   return (
     <section className="scanPage entry">
-      {!mode && (
+      {!mode && connecting && (
         <>
           <h2>{catalog.resources.length ? '添加监控来源' : '你想先监控什么？'}</h2>
           <small>按任意顺序连接服务器、DNS 或云平台。我们会自动整理项目，确认前不会开启监控。</small>
@@ -151,6 +153,8 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
               )}
             </div>
           )}
+          {scans.length + sources.length > 0 && <button className="border" onClick={() => go('discovery', '@results')}>查看发现结果 · {scans.length} 台服务器 · {sources.length} 个平台来源</button>}
+          <JobEntry key={data.Space} {...{ catalog, data, request, reload }} current={catalog.projects[0]} />
           <div className="entryOptions">
             <section className="taskSummary">
               <b><Globe /> 网站与接口</b>
@@ -205,19 +209,23 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
           )}
         </>
       )}
-      <div hidden={!!mode}>
-        {desk ? (
-          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page }} />
+      {!mode && !connecting && <>
+        <div className="row">
+          <button className="border" onClick={() => go('discovery')}>继续连接来源</button>
+          <button onClick={() => go('discovery', managing ? '@results' : '@sources')}>{managing ? '查看发现结果' : '管理已连接来源'}</button>
+        </div>
+        {desk && !hasSources && !(managing && catalog.hosted?.length) &&
+          <p>还没有可核对的来源。连接服务器、DNS 或云平台后，在这里查看结果。</p>}
+        {desk ? hasSources && (
+          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, managing, page, collected: sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}
-        {active.length > 0 && (
-          <details>
-            <summary>按主机单独核对</summary>
-            {children}
-          </details>
-        )}
-      </div>
+      </>}
+      {active.some(d => d.Revision && !d.AwaitingScan) && <details hidden={!results || !!mode}>
+        <summary>按主机单独核对</summary>
+        {children}
+      </details>}
       {mode === 'web' &&
         (url ? (
           review({
@@ -264,7 +272,7 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
             手动创建空项目
             <input autoFocus required value={input} maxLength={48} onChange={(e) => edit(e.target.value)} />
           </label>
-          <small>适用于单独接收任务回执的业务。不会创建资源或开启检查。</small>
+          <small>仅预留项目名称，不会创建资源或开启检查。接入任务也可以在确认时直接建项。</small>
           {error && (
             <p role="alert" className="red">
               {error}
@@ -282,16 +290,14 @@ export function Entry({ page, scans, rescan, catalog, data, request, go, add, re
       )}
       {mode === 'changes' && review({ domains: fresh.map((r) => r.domain), label: '增量发现', back: () => open('') })}
       {connect.provider && <Hosted key={mode} {...{ catalog, data, request, reload, go, attach, connect }} />}
-      {!mode && (
-        <>
-          <details>
-            <summary>已连接平台与授权管理 · {catalog.hosted?.length || 0}</summary>
-            <Hosted {...{ catalog, data, request, reload, go, attach, connect }} />
-          </details>
-          <JobEntry key={data.Space} {...{ catalog, data, request, reload }} current={catalog.projects[0]} />
-          <button onClick={() => open('manual')}>手动创建空项目</button>
-        </>
-      )}
+      {!mode && managing && !!catalog.hosted?.length && <section>
+        <h2>已连接平台与授权管理 · {catalog.hosted.length}</h2>
+        <Hosted {...{ catalog, data, request, reload, go, attach, connect }} />
+      </section>}
+      {!mode && connecting && <details>
+        <summary>其他方式</summary>
+        <button onClick={() => open('manual')}>手动创建空项目</button>
+      </details>}
     </section>
   )
 }

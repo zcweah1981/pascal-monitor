@@ -79,7 +79,7 @@ export function consoleLink(hash, space, role = 'viewer') {
     return { page, focus: '' }
   }
   if (space && params.get('space') === space && page &&
-      (['projects', 'resources', 'events'].includes(page) || (page === 'notifications' && ['owner','admin'].includes(role))) &&
+      (['projects', 'resources', 'events', 'discovery'].includes(page) || (page === 'notifications' && ['owner','admin'].includes(role))) &&
       focus && focus.length <= 1024) return { page, focus }
   return { page: 'daily', focus: '' }
 }

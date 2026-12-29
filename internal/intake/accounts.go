@@ -64,6 +64,7 @@ type input struct {
 	Space       string   `json:"space"`
 	Name        string   `json:"name"`
 	Title       string   `json:"title"`
+	NewProject  string   `json:"newProject,omitempty"`
 	Password    string   `json:"password"`
 	NewPassword string   `json:"newPassword"`
 	Code        string   `json:"code"`

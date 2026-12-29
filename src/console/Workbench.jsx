@@ -425,6 +425,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const recent = monitored.filter((n) => n.latest?.At)
   const services = monitored.filter((n) => n.kind === 'site')
   const inside = monitored.filter((n) => ['container', 'systemd', 'database', 'host'].includes(n.kind))
+  const waiting = services.filter(n => !n.latest?.At)
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
   const event = incidents.find((e) => e.ID === fault) || incidents[0]
@@ -464,7 +465,12 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
       ) : (
         <>
           {view === '拓扑图' && <div className="between scanGroups">
-            <strong>公网入口 · {services.length ? summary(services) : '未配置'}　内部服务 · {inside.length ? summary(inside) : '未配置'}</strong>
+            <div>
+              {!!services.length && <strong>公网入口 · {summary(services)} </strong>}
+              {!!inside.length && <strong>内部服务 · {summary(inside)}</strong>}
+              {!services.length && !inside.length && <strong>{recent.length} / {monitored.length} 项检查有读数</strong>}
+              {!!waiting.length && <p role="status">已接入，等待首次网站检测 · {waiting.map(n => n.name).join('、')}。解析、证书和访问结果分别更新。</p>}
+            </div>
             <button onClick={() => openView('事件记录')}>活动告警 · {incidents.length} <ArrowRight /></button>
           </div>}
           {policy && <Strategy {...{ board, project, list, data, request, reload }} />}

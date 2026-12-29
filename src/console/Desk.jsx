@@ -9,7 +9,7 @@ import { Topology } from './Discovery.jsx'
 
 const unique = (a) => [...new Set(a.filter(Boolean))]
 const parse = (s) => unique(s.split(/[,，、]/).map((x) => x.trim()))
-function Trial({ catalog, titles, sources, pending, options, rows, draft, busy, revise, confirm, back }) {
+function Trial({ existing, catalog, titles, sources, pending, options, rows, draft, busy, revise, confirm, back }) {
   const [shown, show] = useState(titles[0])
   const title = titles.includes(shown) ? shown : titles[0]
   const [key, pick] = useState('')
@@ -32,6 +32,9 @@ function Trial({ catalog, titles, sources, pending, options, rows, draft, busy, 
   const describe = id => rows.find(r => r.key === id)?.name || catalog.resources.find(n => n.key === id)?.name
   const total = catalog.resources.filter(n => n.projects.some(t => titles.includes(t)))
   const planned = total.filter(n => n.checks.length).length
+  const previous = new Map(existing.resources.map(n => [n.key, n.checks]))
+  const added = total.flatMap(n => n.checks.filter(c => !previous.get(n.key)?.some(old => old.kind === c.kind)))
+  const pickedKeys = new Set(draft.Picks.map(p => p.Key))
   const groups = new Map()
   for (const n of pending) {
     if (n.stale || draft.Picks.some(p => p.Key === n.key)) continue
@@ -148,12 +151,12 @@ function Trial({ catalog, titles, sources, pending, options, rows, draft, busy, 
           <span>{l.Project} · {describe(l.From)} → {describe(l.To)}</span>
           <button disabled={busy || !!editing} onClick={() => revise(null,null,l,true)}>撤回本次关联</button>
         </div>)}
-        <small>以上项目去重后共 {total.length} 个节点，{planned} 个有检查计划，{total.length-planned} 个仅登记。包含已在管资源。</small>
+        <small>以上项目去重后共 {total.length} 个节点，{planned} 个有检查计划，{total.length-planned} 个仅登记。包含已在管资源。本次新增 {added.length} 项检查。</small>
       </div>
       <div className="row">
         <button className="border" disabled={busy} onClick={back}>返回纠正</button>
-        <button className="primary" disabled={busy || !!editing} onClick={confirm}>确认批量监控</button>
-        <small>全部 {titles.length} 个项目范围，{draft.Picks.length} 项选择。确认后开始检查，仅监控有权访问的目标。
+        <button className="primary" disabled={busy || !!editing} onClick={confirm}>{planned ? '确认并开始监控' : '仅保存资源'}</button>
+        <small>全部 {titles.length} 个项目范围，{draft.Picks.length} 项选择，未选 {rows.filter(r => !pickedKeys.has(r.key)).length} 项。{planned ? '保留已有检查，仅启用新增检查。' : '仅保存归属，不开启检查。'}
           {Object.entries(draft.Parents || {}).map(([test,prod]) => <span key={test}> {test} 将作为 {prod} 的测试环境，告警独立判断。</span>)}
         </small>
       </div>
@@ -161,7 +164,7 @@ function Trial({ catalog, titles, sources, pending, options, rows, draft, busy, 
   )
 }
 
-export function Desk({ desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page }) {
+export function Desk({ managing, desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page }) {
   const heading = React.useRef(null)
   useEffect(() => {
     if (collected) heading.current?.scrollIntoView({block: 'center'})
@@ -367,11 +370,63 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
     picks.filter((p) => p.Key.startsWith('https://')).length > 32
   const validTrial =
     trial && desk.PreviewID && trial.previewID === desk.PreviewID && desk.Generation === catalog.generation && desk.Expires > Date.now() / 1000
+  if (managing) return (
+          <section className="taskSummary">
+            <h2>来源与增量更新</h2>
+            {notice && <p role="status">{notice}</p>}
+            {error && <p role="alert" className="red">{error} <button onClick={() => run('load')}>重新读取</button></p>}
+            {devices.map((d) => (
+              <div className="between" key={d.Host}>
+                <span>
+                  {d.Host} ·{' '}
+                  {scans.some((s) => s.scan.graph.host === d.Host)
+                    ? '可核对'
+                    : d.State === 'online'
+                      ? '等待最新快照'
+                      : '未在线'}
+                </span>
+                <button
+                  disabled={busy || d.State !== 'online' || d.Rescan === 'pending'}
+                  onClick={() => rescan([d.Host])}
+                >
+                  重新发现
+                </button>
+              </div>
+            ))}
+            {sources.map((s) => (
+              <div className="between" key={s.ID}>
+                <span>
+                  {s.label} · {s.domains.length} 个域名 · {new Date(s.Checked * 1000).toLocaleString()}{' '}
+                  {s.Issue ? '读取失败' : s.stale ? '需要更新' : ''}
+                </span>
+                <div className="row">
+                  <button disabled={busy} onClick={() => run('follow', {source: s.ID, operation: s.Follow ? 'stop' : 'start'})}>
+                    {s.Follow ? '停止自动更新' : '每 5 分钟更新'}
+                  </button>
+                  <button disabled={busy} onClick={() => run('refresh', {source: s.ID})}>
+                    更新发现
+                  </button>
+                  {forget === s.ID ? (
+                    <>
+                      <button onClick={() => ask('')}>取消</button>
+                      <button disabled={busy} onClick={() => run('forget', {source: s.ID})}>
+                        确认移除草稿授权
+                      </button>
+                    </>
+                  ) : (
+                    <button onClick={() => ask(s.ID)}>移除来源</button>
+                  )}
+                </div>
+              </div>
+            ))}
+            <small>仅本人可见。云平台与 DNS 结果保留，超过 10 分钟需更新。移除草稿授权不会停止已确认的监控。</small>
+          </section>
+  )
   return (
     <section className="desk">
       <div className="between">
         <h2 ref={heading}>
-          <TreeStructure /> 统一发现工作台
+          <TreeStructure /> 按项目核对
         </h2>
         <button className="border" onClick={() => expand(!expanded)}>
           {expanded ? '收起工作台' : '集中核对'}
@@ -455,57 +510,9 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
       ))}
       {expanded && (
         <>
-          <details>
-            <summary>来源与增量更新</summary>
-            {devices.map((d) => (
-              <div className="between" key={d.Host}>
-                <span>
-                  {d.Host} ·{' '}
-                  {scans.some((s) => s.scan.graph.host === d.Host)
-                    ? '可核对'
-                    : d.State === 'online'
-                      ? '等待最新快照'
-                      : '未在线'}
-                </span>
-                <button
-                  disabled={busy || d.State !== 'online' || d.Rescan === 'pending'}
-                  onClick={() => rescan([d.Host])}
-                >
-                  重新发现
-                </button>
-              </div>
-            ))}
-            {sources.map((s) => (
-              <div className="between" key={s.ID}>
-                <span>
-                  {s.label} · {s.domains.length} 个域名 · {new Date(s.Checked * 1000).toLocaleString()}{' '}
-                  {s.Issue ? '读取失败' : s.stale ? '需要更新' : ''}
-                </span>
-                <div className="row">
-                  <button disabled={busy} onClick={() => run('follow', {source: s.ID, operation: s.Follow ? 'stop' : 'start'})}>
-                    {s.Follow ? '停止自动更新' : '每 5 分钟更新'}
-                  </button>
-                  <button disabled={busy} onClick={() => run('refresh', {source: s.ID})}>
-                    更新发现
-                  </button>
-                  {forget === s.ID ? (
-                    <>
-                      <button onClick={() => ask('')}>取消</button>
-                      <button disabled={busy} onClick={() => run('forget', {source: s.ID})}>
-                        确认移除草稿授权
-                      </button>
-                    </>
-                  ) : (
-                    <button onClick={() => ask(s.ID)}>移除来源</button>
-                  )}
-                </div>
-              </div>
-            ))}
-            <small>仅本人可见。云平台与 DNS 结果保留，超过 10 分钟需更新。移除草稿授权不会停止已确认的监控。</small>
-          </details>
           {validTrial ? (
             <>
-              <Trial catalog={trial} {...{ titles, sources, options, rows, draft }} pending={uncertain}
+              <Trial existing={catalog} catalog={trial} {...{ titles, sources, options, rows, draft }} pending={uncertain}
                 busy={busy || !!lost.length} back={() => preview(null)} confirm={() => run('confirm')}
                 revise={(items,owners,edge,remove) => run('preview', {
                   remember: items && owners.length && owners.length <= 32 && owners.every(t=>catalog.projects.some(p=>p.title===t))
