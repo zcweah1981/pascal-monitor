@@ -18,7 +18,7 @@ import { Site } from './Site'
 import { providers, belongs } from './providers'
 import './connect.css'
 
-export const sections = ['安装 Agent', '外部平台', '发现结果']
+export const sections = ['自动发现', '外部平台']
 const scopeName = (id) => targets.find((t) => t.id === id)?.domain || id
 function Platforms({ links, save, scan, update, add, Dialog }) {
   const [filter, choose] = useState('全部')
@@ -85,7 +85,7 @@ function Platforms({ links, save, scan, update, add, Dialog }) {
           {message && (
             <div className="row" role="status">
               <span className="ok">{message}</span>
-              <button className="plain" onClick={() => add('发现结果')}>
+              <button className="plain" onClick={() => add()}>
                 查看发现结果 <ArrowRight />
               </button>
             </div>
@@ -226,20 +226,22 @@ function Platforms({ links, save, scan, update, add, Dialog }) {
   )
 }
 
-function Discovery({ guided, links, projects, add, scan, apply, draft, revise }) {
+function Discovery({ guided, addServer, links, projects, add, scan, apply, draft, revise }) {
   const { skip = [], names = {}, reader = '' } = draft
   const [tab, switchTo] = useState('待确认')
   const { ignored = [] } = draft
   const groups = changes(links, projects, ignored)
   const hidden = changes(links, projects).filter((q) => ignored.includes(changeKey(q)))
   const handled = projects.filter((p) => p.refs?.length)
-  const daily = !guided && (handled.length > 0 || hidden.length > 0)
+  const daily = !guided
   const host = links.find(
     (c) =>
       c.kind === '服务器' && usable(c) && !c.worker && projects.some((p) => p.refs?.includes(c.id)),
   )
   const agents = links.filter((c) => c.kind === '服务器' && usable(c))
   const accounts = links.filter((c) => ['云平台', 'DNS'].includes(c.kind) && usable(c))
+  const synced = links.filter((c) => usable(c) && c.synced)
+  const last = synced.find((c) => c.last === '刚刚')?.last || synced[0]?.last
   const chosen = groups.map((q) => {
     const ids = q.bindings.filter((c) => !skip.includes(q.siteKey + c.id)).map((c) => c.id)
     return ids.length
@@ -274,33 +276,62 @@ function Discovery({ guided, links, projects, add, scan, apply, draft, revise })
   return (
     <>
       <div className="row">
-        {guided ? <h2>核对项目与监控范围</h2> : <h1>{daily ? '增量发现' : '发现结果'}</h1>}
+        {guided ? <h2>核对项目与监控范围</h2> : <h1>自动发现</h1>}
         <div className="line">
-          <button className="plain" onClick={() => add()}>
+          <button
+            className="primary"
+            onClick={() => {
+              switchTo('待确认')
+              addServer()
+            }}
+          >
             <Plus />
             添加服务器
           </button>
-          <button className="outline" onClick={() => add('外部平台')}>
-            外部平台
+          <button className="outline" onClick={() => add('网站')}>
+            直接监控网址
           </button>
         </div>
       </div>
       {daily && (
-        <nav>
-          {[
-            ['待确认', groups.length],
-            ['已处理', handled.length],
-            ['已忽略', hidden.length],
-          ].map(([name, count]) => (
-            <button key={name} className={tab === name ? 'chosen' : ''} onClick={() => switchTo(name)}>
-              {name} · {count}
-            </button>
-          ))}
-        </nav>
-      )}
-      {daily && tab === '已处理' ? (
         <>
-          <p>已确认的项目与来源。后续发现只提示新增部分。</p>
+          <div className="row">
+            <p>
+              已连接 {agents.length} 台服务器 · {accounts.length} 个外部账号
+              {last && ' · 最近同步 ' + last}
+            </p>
+            <button
+              className="plain"
+              disabled={!links.some(usable)}
+              onClick={() => {
+                scan()
+                switchTo('待确认')
+              }}
+            >
+              <ArrowsClockwise />
+              重新发现
+            </button>
+          </div>
+          <nav>
+            {[
+              ['待确认', groups.length],
+              ['已纳入监控', handled.length],
+              ['已忽略', hidden.length],
+            ].map(([name, count]) => (
+              <button
+                key={name}
+                className={tab === name ? 'chosen' : ''}
+                onClick={() => switchTo(name)}
+              >
+                {name} · {count}
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
+      {daily && tab === '已纳入监控' ? (
+        <>
+          <p>这里仅列出通过接入管理确认的项目及来源。</p>
           {handled.map((p) => (
             <details className="box" key={p.siteKey}>
               <summary>
@@ -349,14 +380,15 @@ function Discovery({ guided, links, projects, add, scan, apply, draft, revise })
           )}
           <div className="row">
             <p>
-              {links.filter((c) => usable(c) && c.synced).length} 个来源 ·{' '}
-              {groups.filter((q) => !q.old).length} 个新项目 · {groups.filter((q) => q.old).length}{' '}
-              个项目有新增
+              {synced.length} 个来源 · {groups.filter((q) => !q.old).length} 个新项目 ·{' '}
+              {groups.filter((q) => q.old).length} 个项目有新增
             </p>
-            <button className="plain" disabled={!links.some(usable)} onClick={() => scan()}>
-              <ArrowsClockwise />
-              重新发现
-            </button>
+            {guided && (
+              <button className="plain" disabled={!links.some(usable)} onClick={() => scan()}>
+                <ArrowsClockwise />
+                重新发现
+              </button>
+            )}
           </div>
           {links.some((c) => !usable(c)) && <small>已跳过失效或断开的连接，原有监控不会被删除。</small>}
           {!groups.length ? (
@@ -367,11 +399,6 @@ function Discovery({ guided, links, projects, add, scan, apply, draft, revise })
                   ? '原有监控继续运行。连接的来源出现变化时，只需确认新增部分。'
                   : '安装 Agent、接入外部平台或直接输入网址。'}
               </p>
-              {!projects.length && (
-                <button className="plain" onClick={() => add('网站')}>
-                  直接监控网址
-                </button>
-              )}
             </div>
           ) : (
             <>
@@ -526,12 +553,19 @@ export function Connect({
   draft,
   revise,
 }) {
-  const [phase, setPhase] = useState(0)
+  const [phase, setPhase] = useState(links.some((c) => usable(c) && c.synced) ? 2 : 0)
+  const [drawer, openDrawer] = useState(pairId || (source === '添加服务器' ? 'new' : ''))
   const [device, select] = useState('')
   const platforms = links.filter((c) => ['云平台', 'DNS'].includes(c.kind))
-  const agent = source === '安装 Agent'
+  const discovery = source !== '外部平台' && source !== '网站'
+  const first = !projects.length && !draft.ignored?.length
+  const guided =
+    discovery &&
+    first &&
+    (phase === 0 || links.some((c) => c.kind === '服务器' && usable(c) && c.synced))
   const steps = ['安装 Agent', '自动发现', '确认监控']
   const tasks = ['读取服务器环境', '识别 Docker 容器和系统服务', '解析代理路由和域名', '整理项目与依赖']
+  if (platforms.some((c) => usable(c) && c.synced)) tasks.splice(3, 0, '关联已授权的平台与 DNS')
   const [index, advance] = useState(0)
   useEffect(() => {
     if (phase !== 1) return
@@ -542,6 +576,8 @@ export function Connect({
     return () => clearTimeout(timer)
   }, [phase, index, tasks.length])
   function start(label) {
+    openDrawer('')
+    report('')
     select(label)
     advance(0)
     setPhase(1)
@@ -550,9 +586,9 @@ export function Connect({
   function update(c) {
     setLinks((old) => old.map((x) => (x.id === c.id ? c : x)))
   }
-  const [refreshed, report] = useState(false)
+  const [refreshed, report] = useState('')
   function scan(one) {
-    report(true)
+    report('已重新发现可用来源，未更改原有监控。')
     setLinks((old) =>
       old.map((x) => {
         if (one && x.id !== one.id) return x
@@ -583,16 +619,21 @@ export function Connect({
         : updated.map((x) => (now && x.auto && usable(x) ? { ...x, synced: true, last: '刚刚' } : x)),
     )
     if (now) {
-      if (source === '网站') add('发现结果')
-      else if (agent) start(next.name)
+      if (source === '网站') add()
+      else if (first) start(next.name)
+      else {
+        openDrawer('')
+        report(next.name + ' 已连接，已更新待确认清单。')
+        window.scrollTo(0, 0)
+      }
     }
   }
-  const review = phase === 2 || source === '发现结果'
+  const review = discovery && (!guided || phase === 2)
   return (
-    <div className={'access ' + ((agent && !review) || source === '网站' ? 'connect' : '')}>
-      {agent && (
+    <div className={'access ' + ((guided && !review) || source === '网站' ? 'connect' : '')}>
+      {guided && (
         <>
-          <h1>安装轻量 Agent</h1>
+          <h1>自动发现</h1>
           <ol className="stages" aria-label="接入进度">
             {steps.map((title, i) => (
               <li
@@ -621,12 +662,16 @@ export function Connect({
         </section>
       ) : review ? (
         <>
-          {refreshed && !agent && <small role="status">已重新发现可用来源，未更改原有监控。</small>}
-          <Discovery guided={agent} {...{ links, projects, apply, add, scan, draft, revise }} />
+          {refreshed && <small role="status">{refreshed}</small>}
+          <Discovery
+            guided={guided}
+            addServer={() => openDrawer('new')}
+            {...{ links, projects, apply, add, scan, draft, revise }}
+          />
         </>
-      ) : agent ? (
+      ) : guided ? (
         <>
-          <Server existing={links.find((c) => c.id === pairId)} links={links} save={save} />
+          <Server links={links} save={save} />
           <div className="line">
             <small>没有服务器？</small>
             <button className="plain" onClick={() => add('外部平台')}>
@@ -647,6 +692,18 @@ export function Connect({
         </>
       ) : (
         <Platforms links={platforms} {...{ save, scan, update, add, Dialog }} />
+      )}
+      {drawer && (
+        <Dialog
+          className="grantDrawer serverDrawer"
+          title={drawer !== 'new' ? '重新配对 Agent' : '添加服务器'}
+          close={() => openDrawer('')}
+        >
+          <Server existing={links.find((c) => c.id === drawer)} links={links} save={save} />
+          <button className="back" onClick={() => openDrawer('')}>
+            取消
+          </button>
+        </Dialog>
       )}
       <small>交互原型 · 只使用示例凭据，不发起真实授权或检测。刷新后重置。</small>
     </div>

@@ -99,8 +99,7 @@ export function App() {
   const pendingChanges = changes(links, projects, draft.ignored).length
   const notices = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
   const [install, start] = useState(
-    { connections: '外部平台', discover: '发现结果', website: '网站' }[query.get('page')] ||
-      '安装 Agent',
+    { connections: '外部平台', website: '网站' }[query.get('page')] || '自动发现',
   )
   const [step, restart] = useState(0)
   const paused = (q) => suspended(q, links)
@@ -136,7 +135,7 @@ export function App() {
     window.scrollTo(0, 0)
   }
   const [pairId, pair] = useState('')
-  function add(source = '安装 Agent', device = '') {
+  function add(source = '自动发现', device = '') {
     pair(device)
     start(source)
     restart((x) => x + 1)
@@ -330,12 +329,12 @@ export function App() {
           ? '已有待确认的项目，核对归属和拓扑后开始监控。'
           : '安装轻量 Agent，自动发现服务器上的网站、容器和服务。'}
       </p>
-      <button className="primary" onClick={() => add(pendingChanges ? '发现结果' : '安装 Agent')}>
+      <button className="primary" onClick={() => add()}>
         {pendingChanges ? '查看发现结果' : '安装 Agent'} <ArrowRight />
       </button>
       <div className="line">
         {pendingChanges > 0 && (
-          <button className="plain" onClick={() => add()}>
+          <button className="plain" onClick={() => add('添加服务器')}>
             继续安装 Agent
           </button>
         )}
@@ -404,7 +403,7 @@ export function App() {
                     sections.map((t) => (
                       <button
                         className={
-                          page === '接入管理' && (install === '网站' ? '安装 Agent' : install) === t
+                          page === '接入管理' && (install === '外部平台' ? install : '自动发现') === t
                             ? 'on'
                             : ''
                         }
@@ -412,7 +411,7 @@ export function App() {
                         onClick={() => add(t)}
                       >
                         {t}
-                        {t === '发现结果' && pendingChanges > 0 && <em>{pendingChanges}</em>}
+                        {t === '自动发现' && pendingChanges > 0 && <em>{pendingChanges}</em>}
                         {t === '外部平台' && notices.length > 0 && <em>{notices.length}</em>}
                       </button>
                     ))
@@ -473,7 +472,7 @@ export function App() {
               </button>
             </div>
             {pendingChanges > 0 && (
-              <button className="jump" onClick={() => add('发现结果')}>
+              <button className="jump" onClick={() => add()}>
                 发现 {pendingChanges} 个项目有待确认的资源 <ArrowRight />
               </button>
             )}
@@ -519,7 +518,7 @@ export function App() {
               links
                 .filter((c) => c.kind === '服务器' && p.refs?.includes(c.id))
                 .map((c) => (
-                  <button key={c.id} className="plain" onClick={() => add('安装 Agent', c.id)}>
+                  <button key={c.id} className="plain" onClick={() => add('自动发现', c.id)}>
                     重新配对 Agent · {c.name}
                     <ArrowRight />
                   </button>
