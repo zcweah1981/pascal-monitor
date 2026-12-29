@@ -135,6 +135,19 @@ test('项目影响仅统计匹配路径的公网证据，离线与入口异常�
   assert.equal(projectEffects(db,catalog)[0].status,'关联入口异常')
 })
 
+test('单容器、共享容器与主机失联各自限定受影响项目，另一台同名容器不受牵连', () => {
+  const host = resource('east','host','shop'), cache = resource('cache','container','shop')
+  const web = resource('web','container','shop')
+  for (const n of [host,cache]) n.projects.push('photos')
+  const other = {...resource('west-cache','container','journal'),host:'west',name:cache.name}
+  const catalog = {resources:[host,cache,web,other],edges:[]}
+  for (const [node,rule,titles] of [[web,'check',['shop']],[cache,'check',['photos','shop']],[host,'offline',['photos','shop']]]) {
+    const event = {Key:node.key,Rule:rule}
+    assert.deepEqual(projectEffects(node,catalog,event).map(e=>e.title).sort(),titles)
+    assert.deepEqual(nodeImpact(node,catalog,event).projects.sort(),titles)
+  }
+})
+
 test('端口与健康路径独立判断，探针异常不改写公网入口健康度', () => {
   const site = resource('entry','site','P'), app = resource('app','container','P')
   const tcp = resource('tcp','job','P'), http = resource('http','job','P')

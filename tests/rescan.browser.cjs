@@ -545,8 +545,25 @@ async function flow(browser) {
     await page.setViewportSize({width:1440,height:900})
     await click('切换深色')
     await layout(page)
+    await post('hosted-bind',{name:c.projects[0].id,target:'pine',operation:'preview',
+      access:{Provider:'vercel',Scope:'team',Token:'test-fixture'},generation:(await catalog()).generation})
+    const apps = (await catalog()).hosted
+    const previewID = apps.find(a=>a.Snapshot.Env==='preview').ID
+    await page.reload()
+    await nav(page,'安装与集成')
+    await page.locator('summary').filter({hasText:'已连接平台与授权管理'}).click()
+    const production = page.locator('.hosted summary').filter({hasText:apps.find(a=>a.ID===original).Snapshot.Label})
+    await production.click()
+    await click('断开授权')
+    await page.getByText(/公网检查保留/).waitFor()
+    assert.equal((await catalog()).hosted.length,2)
+    await click('确认断开')
+    await production.waitFor({state:'hidden'})
+    const removed = await catalog()
+    assert.deepEqual(removed.hosted.map(a=>a.ID),[previewID])
+    assert.equal(removed.projects[0].id,c.projects[0].id)
     assert.deepEqual(errors,[])
-    console.log('PASS hosted renewal, original ID, cleared field and layouts')
+    console.log('PASS hosted renewal, original ID, cleared field, layouts and confirmed disconnect')
     await ctx.close()
     return
   }
