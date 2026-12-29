@@ -241,63 +241,67 @@ export function Trend({ p, m }) {
     />
   )
 }
+function MetricRow({ m, p, enter, initial }) {
+  const ref = React.useRef(null)
+  const [expanded, setExpanded] = useState(initial)
+  React.useLayoutEffect(() => {
+    if (initial) {
+      ref.current.querySelector('summary').focus({ preventScroll: true })
+      ref.current.scrollIntoView({ block: 'center' })
+    }
+  }, [])
+  return (
+    <details
+      className="metric"
+      ref={ref}
+      open={expanded}
+      onToggle={(e) => setExpanded(e.currentTarget.open)}
+    >
+      <summary>
+        <span className="line">
+          <b>{m.label}</b>
+          <Hint text={m.help} />
+        </span>
+        <Scale m={m} />
+        <CaretDown />
+      </summary>
+      {expanded && (
+        <section>
+          <div className="row">
+            <h3>{m.n.name} · 近 24 小时</h3>
+            <button className="plain" onClick={() => enter(m.n)}>
+              进入{m.n.type}详情
+              <ArrowRight />
+            </button>
+          </div>
+          <p>{m.help}</p>
+          {m.failed ? (
+            <p className="critical">连接超时，未获得查询耗时。请先检查数据库连接。</p>
+          ) : m.rank < 0 || p.added ? (
+            <p>暂时没有足够的历史记录。</p>
+          ) : (
+            <Trend m={m} p={p} />
+          )}
+        </section>
+      )}
+    </details>
+  )
+}
 export function Performance({ list, p, problem, waiting, enter, target }) {
   const rows = list
     .flatMap((n) => metrics(n, waiting, problem(n)))
     .sort((x, y) => (y.failed ? 3 : y.rank) - (x.failed ? 3 : x.rank))
-  const [id, select] = useState(
-    () => rows.find((r) => r.n.type === target?.type && r.n.name === target.name)?.id || '',
-  )
-  React.useLayoutEffect(() => {
-    if (target) document.getElementById('history')?.scrollIntoView({ block: 'center' })
-  }, [target])
-  const m = rows.find((r) => r.id === id) || rows[0]
-  if (!m) return <p>当前仅有部署或解析状态，尚无性能读数。</p>
+  const selected = rows.find((r) => r.n.type === target?.type && r.n.name === target.name)
+  if (!rows.length) return <p>当前仅有部署或解析状态，尚无性能读数。</p>
   return (
     <section className="report">
       <div className="row">
         <h2>性能体检</h2>
         <small>示例参考范围 · 单次超限不等于持续故障</small>
       </div>
-      {rows.map((r) => (
-        <section className={'metric ' + (m === r ? 'selectedMetric' : '')} key={r.id}>
-          <div className="line">
-            <b>{r.label}</b>
-            <Hint text={r.help} />
-          </div>
-          <Scale m={r} />
-          <button
-            className="plain"
-            onClick={() => {
-              select(r.id)
-              requestAnimationFrame(() =>
-                document.getElementById('history')?.scrollIntoView({ block: 'nearest' }),
-              )
-            }}
-          >
-            看趋势
-            <ArrowRight />
-          </button>
-        </section>
+      {rows.map((m) => (
+        <MetricRow key={m.id} m={m} p={p} enter={enter} initial={m === selected} />
       ))}
-      <section className="box" id="history">
-        <div className="row">
-          <h3>{m.label} · 近 24 小时</h3>
-          <button className="plain" onClick={() => enter(m.n)}>
-            进入{m.n.type}详情
-            <ArrowRight />
-          </button>
-        </div>
-        <Scale m={m} />
-        <p>{m.help}</p>
-        {m.failed ? (
-          <p className="critical">连接超时，未获得查询耗时。请先检查数据库连接。</p>
-        ) : m.rank < 0 || p.added ? (
-          <p>暂时没有足够的历史记录。</p>
-        ) : (
-          <Trend m={m} p={p} />
-        )}
-      </section>
     </section>
   )
 }

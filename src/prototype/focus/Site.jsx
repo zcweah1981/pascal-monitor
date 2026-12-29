@@ -59,7 +59,59 @@ export function State({ n, waiting, problem }) {
     </strong>
   )
 }
+function MapLines() {
+  const svg = React.useRef(null)
+  const [links, draw] = React.useState([])
+  React.useLayoutEffect(() => {
+    const tree = svg.current.parentElement
+    const observer = new ResizeObserver(() => {
+      const frame = tree.getBoundingClientRect()
+      const edges = []
+      for (const fork of tree.querySelectorAll('.fork')) {
+        const start = fork.previousElementSibling.getBoundingClientRect()
+        const x = start.right - frame.left,
+          y = start.top - frame.top + start.height / 2
+        for (const node of fork.querySelectorAll(':scope > div > .mapNode')) {
+          const end = node.getBoundingClientRect()
+          const u = end.left - frame.left,
+            v = end.top - frame.top + end.height / 2
+          const bend = (u - x) * 0.55
+          edges.push({
+            tone: node.dataset.tone,
+            d: `M ${x} ${y} C ${x + bend} ${y}, ${u - bend} ${v}, ${u} ${v}`,
+          })
+        }
+      }
+      draw(edges)
+    })
+    observer.observe(tree)
+    tree.querySelectorAll('.mapNode').forEach((n) => observer.observe(n))
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <svg className="mapLines" ref={svg} aria-hidden="true">
+      {links.map(({ tone, d }, i) => (
+        <g key={i} className={tone}>
+          <path d={d} />
+          {tone === 'ok' && (
+            <path
+              d={d}
+              className="pulse"
+              pathLength="100"
+              style={{ animationDelay: -i * 0.43 + 's' }}
+            />
+          )}
+        </g>
+      ))}
+    </svg>
+  )
+}
 export function Site({ list, table, enter, owners, problem, waiting, inspect, target }) {
+  const [picked, pick] = React.useState(null)
+  const panel = React.useRef(null)
+  React.useLayoutEffect(() => {
+    if (picked) panel.current?.scrollIntoView({ block: 'nearest' })
+  }, [picked])
   const selected = React.useRef(null)
   React.useLayoutEffect(() => {
     if (selected.current) {
@@ -111,6 +163,8 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
     )
   }
   if (table) return <div className="assetTable">{list.map(row)}</div>
+  const current = list.find((n) => n.type === picked?.type && n.name === picked.name)
+  const readings = current ? metrics(current, waiting, problem(current)) : []
   function node(n) {
     const Icon = kinds[n.type][0]
     const [m] = metrics(n, waiting, problem(n)).sort((a, b) => b.rank - a.rank)
@@ -118,7 +172,13 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
     const tone = ['ok', 'risk', 'critical'][rank] || 'pending'
     const status = waiting ? '待检查' : ['正常', '需关注', '异常'][rank] || '未知'
     return (
-      <button key={n.type + n.name} className={'mapNode ' + tone} onClick={() => inspect(1, n)}>
+      <button
+        key={n.type + n.name}
+        className={'mapNode ' + tone}
+        data-tone={tone}
+        aria-pressed={picked?.type === n.type && picked.name === n.name}
+        onClick={() => pick(n)}
+      >
         <Icon weight="duotone" />
         <span>
           <small>
@@ -130,7 +190,7 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
         <strong>{status}</strong>
         <span className="mapTip" role="tooltip">
           <State {...{ n, waiting, problem }} />
-          <small>点击查看资源明细 →</small>
+          <small>点击查看节点概况</small>
         </span>
       </button>
     )
@@ -142,10 +202,11 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
           <TreeStructure />
           站点拓扑
         </h3>
-        <small>悬停看读数 · 点击查看明细</small>
+        <small>悬停看读数 · 点击看下方概况</small>
       </div>
       <div className="mapScroll">
         <div className="mapTree">
+          <MapLines key={waiting ? 'pending' : list.some(problem) ? 'issue' : 'ready'} />
           <div className="mapEntry">
             {domain ? (
               list
@@ -175,6 +236,46 @@ export function Site({ list, table, enter, owners, problem, waiting, inspect, ta
           </div>
         </div>
       </div>
+      {current && (
+        <section className="nodeInfo" ref={panel} aria-live="polite">
+          <div className="row">
+            <h3>
+              {current.name}
+              <small>
+                {current.type}
+                {current.shared ? ' · 共享' : ''}
+              </small>
+            </h3>
+            <div className="line">
+              <button className="plain" onClick={() => inspect(1, current)}>
+                资源明细
+                <ArrowRight />
+              </button>
+              {readings.length > 0 && (
+                <button className="plain" onClick={() => inspect(2, current)}>
+                  性能趋势
+                  <ArrowRight />
+                </button>
+              )}
+            </div>
+          </div>
+          <p>
+            {kinds[current.type][1]}
+            {current.shared && '共同使用 · ' + owners.map((q) => q.name).join('、')}
+          </p>
+          {problem(current) && <b className="critical">连续三次连接超时，应用读写可能受影响。</b>}
+          <div className="nodeStats">
+            {readings.length ? (
+              readings.map((m) => <Scale m={m} compact name key={m.id} />)
+            ) : (
+              <State n={current} problem={problem} waiting={waiting} />
+            )}
+            {readings.length < 2 && (
+              <Fields fields={Object.fromEntries(Object.entries(current.fields).slice(0, 2))} />
+            )}
+          </div>
+        </section>
+      )}
     </section>
   )
 }
