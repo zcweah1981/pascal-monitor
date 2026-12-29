@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 366" width="1200" height="366" role="img" aria-labelledby="title desc">
+  <title id="title">Pascal Monitor · 自托管项目监控</title>
+  <desc id="desc">一个共享的 Caddy 代理停止，需要核对两个项目的三个环境。三个应用容器仍在运行。</desc>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" fill="#304853"/></pattern>
+    <path id="box" d="M0 7 12 0 24 7V21L12 28 0 21ZM0 7 12 14 24 7M12 14V28" stroke="#58e5bf" stroke-width="2" stroke-linejoin="round" fill="none"/>
+  </defs>
+  <rect width="1200" height="366" rx="22" fill="#0c191f"/>
+  <rect x="527" y="15" width="650" height="336" fill="url(#dots)"/>
+  <g font-family="Segoe UI, PingFang SC, Microsoft YaHei, sans-serif">
+    <g transform="translate(48 54) scale(1.48)">
+      <circle cx="32" cy="8" r="7" fill="#164be8"/>
+      <path d="M3 34V16a9 9 0 0 1 9-9h14a8 8 0 0 1 8 8v5a7 7 0 0 1-7 7h-7c-6 0-4 10-11 10z" fill="#2868ff"/>
+      <path d="M3 34q0-6 8-6h7c-4 1-1 11-9 11-3.5 0-6-2-6-5" fill="#1645e2"/>
+      <path d="M14 12h5.6c7.5 0 7.5 9 0 9H17v3h-3zm3 2.6v3.8h2.6c3.6 0 3.6-3.8 0-3.8z" fill="white" fill-rule="evenodd"/>
+    </g>
+    <text x="126" y="100" fill="#f5faff" font-size="48" font-weight="700" letter-spacing="-1.6">Pascal Monitor</text>
+    <text x="52" y="188" fill="#f5faff" font-size="36" font-weight="600">从一次告警，看清影响范围</text>
+    <text x="54" y="237" fill="#aac1cd" font-size="23">自托管监控 · 项目拓扑 · 故障定位</text>
+    <path d="M55 298h35l10-12 11 26 11-41 10 27h53" fill="none" stroke="#58e5bf" stroke-width="3" stroke-linejoin="round"/>
+    <text x="203" y="305" fill="#58e5bf" font-size="18" font-weight="600" letter-spacing="3">COMMUNITY</text>
+    <path d="M787 183H836V73Q836 65 844 65H882M836 183H882M836 183V293Q836 301 844 301H882" fill="none" stroke="#8ba8ba" stroke-width="2.5"/>
+    <circle cx="836" cy="183" r="5" fill="#aac1cd"/>
+    <rect x="575" y="114" width="212" height="138" rx="15" stroke="#ffae81" stroke-width="2" fill="#221f20"/>
+    <g fill="#ffae81" font-size="20"><circle cx="605" cy="148" r="6"/><text x="621" y="155">共享代理</text><text x="599" y="229">容器停止</text></g>
+    <text x="598" y="197" fill="#f5faff" font-size="32" font-weight="700">Caddy</text>
+    <g fill="#12262e" stroke="#36525e" stroke-width="1.5">
+      <rect x="882" y="22" width="278" height="86" rx="13"/>
+      <rect x="882" y="140" width="278" height="86" rx="13"/>
+      <rect x="882" y="258" width="278" height="86" rx="13"/>
+    </g>
+    <use href="#box" x="903" y="51"/><use href="#box" x="903" y="169"/><use href="#box" x="903" y="287"/>
+    <g fill="#f5faff" font-size="24" font-weight="600">
+      <text x="948" y="60">Alpha · 生产</text><text x="948" y="178">Alpha · 测试</text><text x="948" y="296">Bravo · 生产</text>
+    </g>
+    <g fill="#aac1cd" font-size="18">
+      <text x="948" y="88">入口待核对</text><text x="948" y="206">入口待核对</text><text x="948" y="324">入口待核对</text>
+    </g>
+  </g>
+</svg>

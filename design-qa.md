@@ -4,7 +4,7 @@
 
 ## 先发现再确认监控
 
-[连接来源](docs/design/qa/discover-start.png) · [项目建议](docs/design/qa/discover-groups.png) · [候选拓扑](docs/design/qa/discover-route.png) · [手机预览](docs/design/qa/discover-mobile.png) · [增量复扫](docs/design/qa/discover-changes.png) · [可点击原型](README.md#交互原型)
+[连接来源](docs/design/qa/discover-start.png) · [项目建议](docs/design/qa/discover-groups.png) · [候选拓扑](docs/design/qa/discover-route.png) · [手机预览](docs/design/qa/discover-mobile.png) · [增量复扫](docs/design/qa/discover-changes.png) · [可点击原型](DEVELOPMENT.md#交互原型)
 
 - 入口从工作空间开始。首次可选 VPS、DNS、云平台或网址。用「添加来源」继续补充。「全部项目」以发现项目为主，手动创建仅作补充。
 - 空空间演示依次连接 VPS、Cloudflare DNS 和 Vercel 生产环境，核对归并的公网入口。预览复用项目工作台画布，可按环境和入口查看。切换视图仅筛选预览，确认范围按项目计算。点击节点可以查看依据、调整环境、跳过或恢复。排除连线不会删除节点。
@@ -14,7 +14,7 @@
 
 ## 按项目确认发现结果
 
-[蓝白清单](docs/design/qa/findings.png) · [确认环境](docs/design/qa/findings-adjust.png) · [查看关联依据](docs/design/qa/findings-evidence.png) · [复扫增量](docs/design/qa/findings-increment.png) · [手机清单](docs/design/qa/findings-foundmobile.png) · [可点击原型](README.md#交互原型)
+[蓝白清单](docs/design/qa/findings.png) · [确认环境](docs/design/qa/findings-adjust.png) · [查看关联依据](docs/design/qa/findings-evidence.png) · [复扫增量](docs/design/qa/findings-increment.png) · [手机清单](docs/design/qa/findings-foundmobile.png) · [可点击原型](DEVELOPMENT.md#交互原型)
 
 - 首屏先看项目、入口、环境与下一步。蓝鲸相册和星桥商城默认勾选。松果文档有冲突，只展开需要处理的 pine-web。可以纠正、跳过、忽略或恢复建议。共享设施和未归类项默认收起。
 - 星桥商城演示两个 DNS 账号去重、四个公网入口与三项托管部署。按完整域名关联网站与部署，保留来源依据。没有绑定证据的数据库和 Worker 单列。主机和代理随关联资源接入，不独立成项目。
@@ -23,7 +23,7 @@
 
 ## 快捷安装与多服务商 DNS 发现
 
-[快捷安装](docs/design/qa/quick-agent.png) · [手机体验](docs/design/qa/quick-mobile.png) · [服务商选择](docs/design/qa/quick-dns.png) · [归属核对](docs/design/qa/quick-review.png) · [可点击原型](README.md#交互原型)
+[快捷安装](docs/design/qa/quick-agent.png) · [手机体验](docs/design/qa/quick-mobile.png) · [服务商选择](docs/design/qa/quick-dns.png) · [归属核对](docs/design/qa/quick-review.png) · [可点击原型](DEVELOPMENT.md#交互原型)
 
 - 在服务器页复制智能体安装说明，或切换到 VPS 终端。原型的终端示例是注释，只展示安装程序的最后一步。正式命令由控制台附带下载校验，配对码只在终端输入。安装后按只读范围发现，模拟超时、权限不足、名称与重扫在折叠项中查看。
 - 网站与域名支持批量发现。模拟连接两个不同平台的账号，合并同名记录、展示来源、排除非网站候选、调整归属和测试环境。确认后演示公网检查。断开区域保留独立检查。样例不请求服务商 API，不验证真实权限或域名委派。
@@ -31,7 +31,7 @@
 
 ## 跨平台关联与故障影响
 
-[交互入口](README.md#交互原型) · [接入前后对照](docs/design/qa/platform-compare.png) · [窄屏接入](docs/design/qa/platform-mobile.png)。沿用独立通栏、统一蓝色 P、蓝白与墨绿主题。「安装与集成」和项目的「管理依赖」都能进入关联向导。演示平台信息来自内置样例，不要求输入密钥。
+[交互入口](DEVELOPMENT.md#交互原型) · [接入前后对照](docs/design/qa/platform-compare.png) · [窄屏接入](docs/design/qa/platform-mobile.png)。沿用独立通栏、统一蓝色 P、蓝白与墨绿主题。「安装与集成」和项目的「管理依赖」都能进入关联向导。演示平台信息来自内置样例，不要求输入密钥。
 
 | 操作 | 可核对的结果 |
 | --- | --- |
@@ -46,7 +46,7 @@
 
 ## 环境识别与日常监控
 
-[原型入口](README.md#交互原型) · [同尺寸前后对照](docs/design/qa/env-compare.png) · [手机核对页](docs/design/qa/env-mobile.png)。以原有接入向导为设计依据，保留独立顶栏、两套主题、蓝色 P 和二级菜单。冲突项排在最前，手机只展开当前步骤的文字。确认和演练只写当前浏览器的示例空间。
+[原型入口](DEVELOPMENT.md#交互原型) · [同尺寸前后对照](docs/design/qa/env-compare.png) · [手机核对页](docs/design/qa/env-mobile.png)。以原有接入向导为设计依据，保留独立顶栏、两套主题、蓝色 P 和二级菜单。冲突项排在最前，手机只展开当前步骤的文字。确认和演练只写当前浏览器的示例空间。
 
 | 操作 | 验收结果 |
 | --- | --- |

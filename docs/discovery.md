@@ -18,7 +18,7 @@
 
 单次任务的正常退出不等于故障。新入库禁止用常驻进程规则监控此类节点，使用任务回执核对执行结果。旧版 Agent 可在个人工作台手动标记，标记不会改变已启用的检查。
 
-[运行示例](../README.md#发现预览) · [输入样本](../internal/discovery/testdata/orion.json) · [协议](../internal/discovery/snapshot.go) · [归类](../internal/discovery/classify.go) · [测试](../internal/discovery/discovery_test.go)
+[运行示例](../DEVELOPMENT.md#发现预览) · [输入样本](../internal/discovery/testdata/orion.json) · [协议](../internal/discovery/snapshot.go) · [归类](../internal/discovery/classify.go) · [测试](../internal/discovery/discovery_test.go)
 
 ## v4 本机服务
 

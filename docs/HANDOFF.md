@@ -33,7 +33,7 @@ git remote
 npm run dev
 ```
 
-入口为 [本机工作台](http://127.0.0.1:5206/)。在另一个终端运行 `npm run offline` 后运行 `npm test`，生成的 `Pascal-Monitor.html` 可离线打开。离线文件和 dist 均为构建产物。测试覆盖静态托管和工作空间模型，另有独立的 [浏览器回归](../README.md#浏览器回归)。它们没有验证 Agent、支付、租户隔离或真实告警。
+入口为 [本机工作台](http://127.0.0.1:5206/)。在另一个终端运行 `npm run offline` 后运行 `npm test`，生成的 `Pascal-Monitor.html` 可离线打开。离线文件和 dist 均为构建产物。测试覆盖静态托管和工作空间模型，另有独立的 [浏览器回归](../DEVELOPMENT.md#浏览器回归)。它们没有验证 Agent、支付、租户隔离或真实告警。
 
 | 操作入口 | 核对内容 |
 | --- | --- |
@@ -83,7 +83,7 @@ npm run dev
 
 ## 5. M1 首个可交付功能
 
-**第 1 项已在本地验证。** 按 [README](../README.md#发现预览) 运行 Go 测试和脱敏样本。13 项候选中推荐 10 项，生成 8 条有证据的关系。第 2 至 5 项的 Linux 与 SQLite 路径见[控制台](console.md)和[监控与告警](monitoring.md)。[PostgreSQL 双库契约与恢复](storage.md)和[资源生命周期](lifecycle.md)由 M1.4 补充。
+**第 1 项已在本地验证。** 按 [README](../DEVELOPMENT.md#发现预览) 运行 Go 测试和脱敏样本。13 项候选中推荐 10 项，生成 8 条有证据的关系。第 2 至 5 项的 Linux 与 SQLite 路径见[控制台](console.md)和[监控与告警](monitoring.md)。[PostgreSQL 双库契约与恢复](storage.md)和[资源生命周期](lifecycle.md)由 M1.4 补充。
 
 | 次序 | 工程交付 | 完成条件 |
 | --- | --- | --- |
