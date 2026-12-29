@@ -105,10 +105,10 @@
 .linkItem .vendor > span:nth-child(3) {
   font-size: 14px;
 }
-.linkItem .vendor[aria-expanded='true'] {
+.linkItem[open] .vendor {
   background: var(--tint);
 }
-.linkItem .vendor[aria-expanded='true'] > svg {
+.linkItem[open] .vendor > svg {
   transform: rotate(180deg);
 }
 .linkItem section {
@@ -156,10 +156,7 @@
     grid-column: 2;
     font-size: 12px;
   }
-  .linkItem .vendor strong {
-    grid-area: 1/3;
-    font-size: 13px;
-  }
+
   .linkItem section {
     padding: 14px;
   }
@@ -337,16 +334,80 @@
     animation: none;
   }
 }
-.account {
-  display: grid;
-  gap: 8px;
-  padding-block: 12px;
-  border-bottom: 1px solid var(--line);
+
+.platformEmpty {
+  justify-items: center;
+  text-align: center;
+  padding-block: 64px;
 }
-.linkItem section.grant {
-  padding: 12px 0;
-  gap: 15px;
-  max-width: 780px;
+dialog.grantDrawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(100vw, 560px);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  overscroll-behavior: contain;
+}
+body:has(.grantDrawer[open]) {
+  overflow: hidden;
+}
+.grantDrawer > section {
+  min-height: 100%;
+  align-content: start;
+  padding: 24px;
+  gap: 22px;
+}
+.grantDrawer > section > .row {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+}
+.grantDrawer section.grant {
+  padding: 0;
+  gap: 18px;
+}
+.grantDrawer input {
+  margin: 0;
+}
+.grantDrawer .line {
+  flex-wrap: wrap;
+}
+.grantDrawer .back {
+  justify-self: start;
+}
+.grantDrawer .grantFields label {
+  align-content: start;
+}
+.linkItem .vendor small {
+  display: block;
+}
+.linkItem .vendor {
+  list-style: none;
+}
+.linkItem .vendor::-webkit-details-marker {
+  display: none;
+}
+.linkItem .vendor strong {
+  font-size: 14px;
+}
+.linkItem .vendor > span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .grantDrawer > section {
+    padding: 18px;
+  }
+  .linkItem .vendor strong {
+    grid-area: 2/3;
+    font-size: 12px;
+  }
+  .linkItem .vendor b {
+    grid-column: 2/4;
+  }
 }
 .grantFields {
   display: grid;
@@ -363,7 +424,7 @@
 .how summary {
   font-weight: 600;
 }
-.linkItem .how p {
+.grantDrawer .how p {
   margin: 10px 0;
 }
 @media (max-width: 720px) {

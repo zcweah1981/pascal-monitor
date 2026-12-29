@@ -3,7 +3,7 @@ import { Copy, ArrowRight, CheckCircle, TerminalWindow } from '@phosphor-icons/r
 import { vendorName } from './providers'
 import { identities, available, targets } from './connections'
 
-export function Authorize({ provider, existing, links, save, cancel }) {
+export function Authorize({ provider, existing, links, save }) {
   const [method, change] = useState(
     existing?.mode ||
       provider.modes.find(([m]) => vendorName(provider, m) === existing?.vendor)?.[0] ||
@@ -48,14 +48,6 @@ export function Authorize({ provider, existing, links, save, cancel }) {
   }
   return (
     <section className="grant">
-      <div className="row">
-        <h3>
-          {existing ? '更新授权' : '连接账号'} · {provider.name}
-        </h3>
-        <button className="back" onClick={cancel}>
-          取消
-        </button>
-      </div>
       {provider.modes.length > 1 && (
         <nav>
           {provider.modes.map(([mode]) => (

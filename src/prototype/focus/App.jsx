@@ -30,7 +30,7 @@ import { incidents, inScope } from './incidents'
 import { Site, Asset, State } from './Site'
 import { Performance, Trend, Scale, metrics } from './Performance'
 
-function Dialog({ children, close, title }) {
+function Dialog({ children, close, title, className }) {
   const ref = useRef()
   useEffect(() => {
     const d = ref.current
@@ -39,6 +39,9 @@ function Dialog({ children, close, title }) {
   }, [])
   return (
     <dialog
+      className={className}
+      aria-label={title}
+      onKeyDown={(e) => e.stopPropagation()}
       ref={ref}
       onCancel={close}
       onClick={(e) => {
@@ -451,6 +454,7 @@ export function App() {
         {page === '接入管理' ? (
           <Connect
             key={step}
+            Dialog={Dialog}
             source={install}
             pairId={pairId}
             projects={projects}

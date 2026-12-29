@@ -20,225 +20,208 @@ import './connect.css'
 
 export const sections = ['安装 Agent', '外部平台', '发现结果']
 const scopeName = (id) => targets.find((t) => t.id === id)?.domain || id
-function Platforms({ links, save, scan, update }) {
+function Platforms({ links, save, scan, update, add, Dialog }) {
   const [filter, choose] = useState('全部')
   const [text, find] = useState('')
-  const [opened, open] = useState('')
   const [form, edit] = useState(null)
   const [cut, ask] = useState('')
-  function show(p, c = null) {
-    open(p)
-    edit(c)
+  const [message, notify] = useState('')
+  function show(c) {
     ask('')
+    edit({ existing: c, provider: c ? providers.find((p) => belongs(p, c)) : null })
   }
-  const warning = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
-  const rows = providers
-    .map((p) => ({
-      p,
-      accounts: links.filter((c) => belongs(p, c)),
-      category:
-        p.name === 'Supabase'
-          ? '数据服务'
-          : p.modes[0][0] === 'DNS' && p.name !== 'Cloudflare'
-            ? 'DNS'
-            : '云部署',
-    }))
-    .filter(
-      ({ p, accounts, category }) =>
-        (filter === '全部' ||
-          (filter === '已连接' && accounts.some(usable)) ||
-          category === filter ||
-          (filter === 'DNS' && p.name === 'Cloudflare')) &&
-        [p.name, ...accounts.flatMap((c) => [c.name, identity(c)])]
-          .join(' ')
-          .toLowerCase()
-          .includes(text.trim().toLowerCase()),
-    )
+  function store(c, now) {
+    save(c, now)
+    edit(null)
+    choose('全部')
+    find('')
+    notify(c.name + (now ? ' 已保存，已完成自动发现' : ' 已保存，尚未同步'))
+  }
+  function category(c) {
+    return c.kind === 'DNS' ? 'DNS' : c.vendor === 'Supabase' ? '数据服务' : '云部署'
+  }
+  const rows = links.filter(
+    (c) =>
+      (filter === '全部' || filter === category(c)) &&
+      [c.name, c.vendor, identity(c), ...c.scopes.map(scopeName)]
+        .join(' ')
+        .toLowerCase()
+        .includes(text.trim().toLowerCase()),
+  )
   return (
     <>
       <div className="row">
-        <p>选择服务商，授权读取项目或域名。可连接多个账号。</p>
-        {links.some(usable) && (
-          <button className="outline" onClick={() => scan()}>
-            <ArrowsClockwise />
-            同步全部平台
-          </button>
-        )}
+        <h1>外部平台</h1>
+        <button className="primary" onClick={() => show(null)}>
+          <Plus />
+          新增
+        </button>
       </div>
-
-      {warning.length > 0 && (
-        <div className="renew">
-          <WarningCircle />
-          <div>
-            <b>授权提醒</b>
-            {warning.map((c) => (
-              <button
-                className="plain"
-                key={c.id}
-                onClick={() => {
-                  choose('全部')
-                  find('')
-                  show(providers.find((p) => belongs(p, c)).name, c)
-                }}
-              >
-                {c.name} · {c.status === '即将到期' ? '3 天后到期' : c.status}
-                <ArrowRight />
-              </button>
-            ))}
+      {!links.length ? (
+        <section className="box platformEmpty">
+          <span className="tile">
+            <Cloud />
+          </span>
+          <h2>还没有添加平台账号</h2>
+          <p>点击「新增」，连接云平台、DNS 或数据服务。授权后先发现资源，由你确认监控。</p>
+        </section>
+      ) : (
+        <>
+          <div className="linkFilters">
+            <nav>
+              {['全部', '云部署', 'DNS', '数据服务'].map((k) => (
+                <button className={k === filter ? 'chosen' : ''} key={k} onClick={() => choose(k)}>
+                  {k}
+                </button>
+              ))}
+            </nav>
+            <input
+              aria-label="搜索平台"
+              placeholder="搜索平台、账号或域名"
+              value={text}
+              onChange={(e) => find(e.target.value)}
+            />
           </div>
-        </div>
-      )}
-      <div className="linkFilters">
-        <nav>
-          {['全部', '已连接', '云部署', 'DNS', '数据服务'].map((k) => (
-            <button
-              className={k === filter ? 'chosen' : ''}
-              key={k}
-              onClick={() => {
-                choose(k)
-                show('')
-              }}
-            >
-              {k}
-            </button>
-          ))}
-        </nav>
-        <input
-          aria-label="搜索平台"
-          placeholder="搜索服务商、账号或备注"
-          value={text}
-          onChange={(e) => find(e.target.value)}
-        />
-      </div>
-      <div className="assetTable">
-        {rows.map(({ p, accounts, category }) => {
-          const Icon = category === 'DNS' ? Globe : category === '数据服务' ? Database : Cloud
-          const alerts = accounts.filter((c) => warning.includes(c))
-          const expanded = opened === p.name
-          return (
-            <div key={p.name} className="linkItem">
-              <button
-                className="vendor"
-                aria-expanded={expanded}
-                onClick={() => show(expanded ? '' : p.name, accounts.length ? null : {})}
-              >
-                <span className="tile">
-                  <Icon />
-                </span>
-                <b>
-                  {p.name}
-                  <small>
-                    {p.name === 'Cloudflare'
-                      ? 'DNS · Pages · Workers'
-                      : category === 'DNS'
-                        ? '域名与解析记录'
-                        : category === '数据服务'
-                          ? '数据库与 API 健康'
-                          : '项目、部署与域名'}
-                  </small>
-                </b>
-                <span>{accounts.length ? accounts.length + ' 个账号' : '未连接'}</span>
-                <strong className={alerts.length ? 'risk' : 'plain'}>
-                  {alerts.length
-                    ? alerts.length + ' 项提醒'
-                    : accounts.length
-                      ? '管理账号'
-                      : '连接账号'}
-                </strong>
-                <CaretDown />
+          {message && (
+            <div className="row" role="status">
+              <span className="ok">{message}</span>
+              <button className="plain" onClick={() => add('发现结果')}>
+                查看发现结果 <ArrowRight />
               </button>
-              {expanded && (
-                <section>
-                  {accounts.map((c) => (
-                    <div key={c.id} className="account">
-                      <div className="row">
-                        <b>
-                          {c.name} · {c.mode || c.vendor}
-                        </b>
-                        <strong className={c.status === '正常' ? 'ok' : 'risk'}>
-                          {c.status}
-                          {c.status === '即将到期' ? ' · 3 天' : ''}
-                        </strong>
-                      </div>
-                      <small>
-                        {identity(c)} · {c.scopes.map(scopeName).join('、')} ·{' '}
-                        {c.auto ? '自动发现' : '手动发现'} ·{' '}
-                        {c.synced ? '上次同步 ' + c.last : '未同步'}
-                      </small>
-                      {!usable(c) && <p>同步暂停，原有记录保留。独立公网检查继续运行。</p>}
-                      {cut === c.id ? (
-                        <div className="line">
-                          断开将停止此账号同步，不会撤销服务商令牌。
-                          <button onClick={() => ask('')}>取消</button>
-                          <button
-                            className="outline"
-                            onClick={() => {
-                              update({ ...c, status: '已断开', synced: false })
-                              ask('')
-                            }}
-                          >
-                            确定断开
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="line">
-                          <button className="plain" onClick={() => show(p.name, c)}>
-                            {usable(c) ? '更新授权与范围' : '重新授权'}
-                          </button>
-                          {usable(c) && (
-                            <>
-                              <button className="plain" onClick={() => scan(c)}>
-                                立即同步
-                              </button>
-                              <button
-                                className="back"
-                                onClick={() => {
-                                  show(p.name)
-                                  update({ ...c, status: '授权失效', synced: false })
-                                }}
-                              >
-                                模拟失效
-                              </button>
-                              <button
-                                className="back"
-                                onClick={() => {
-                                  edit(null)
-                                  ask(c.id)
-                                }}
-                              >
-                                断开连接
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                  {form ? (
-                    <Authorize
-                      key={p.name + (form.id || 'new')}
-                      provider={p}
-                      existing={form.id ? form : null}
-                      links={links}
-                      save={(c, now) => {
-                        save(c, now)
-                        edit(null)
-                      }}
-                      cancel={() => show(accounts.length ? p.name : '')}
-                    />
-                  ) : (
-                    <button className="plain" onClick={() => show(p.name, {})}>
-                      <Plus />
-                      连接其他账号
-                    </button>
-                  )}
-                </section>
-              )}
             </div>
-          )
-        })}
-        {!rows.length && <p className="box">没有匹配的服务商或账号</p>}
-      </div>
+          )}
+          <div className="assetTable">
+            {rows.map((c) => {
+              const Icon = c.kind === 'DNS' ? Globe : c.vendor === 'Supabase' ? Database : Cloud
+              return (
+                <details
+                  className="linkItem"
+                  key={c.id}
+                  onToggle={(e) => {
+                    if (!e.currentTarget.open && cut === c.id) ask('')
+                  }}
+                >
+                  <summary className="vendor">
+                    <span className="tile">
+                      <Icon />
+                    </span>
+                    <b>
+                      {c.name}
+                      <small>
+                        {!c.name.startsWith(c.vendor + ' · ') && c.vendor + ' · '}
+                        {identity(c)}
+                      </small>
+                    </b>
+                    <span>
+                      {c.scopes.length === 1 ? scopeName(c.scopes[0]) : c.scopes.length + ' 项授权'}
+                      <small>{c.synced ? '同步于 ' + c.last : '未同步'}</small>
+                    </span>
+                    <strong className={c.status === '正常' ? 'ok' : 'risk'}>
+                      {c.status === '正常' ? <CheckCircle weight="fill" /> : <WarningCircle />}
+                      {c.status === '即将到期' ? '3 天后到期' : c.status}
+                    </strong>
+                    <CaretDown />
+                  </summary>
+                  <section>
+                    <b>授权范围 · {c.mode || c.vendor}</b>
+                    <small>
+                      {c.scopes.map(scopeName).join('、')} · {c.auto ? '自动发现' : '手动发现'}
+                    </small>
+                    {!usable(c) && <p>同步已暂停，历史记录和独立公网检查保留。</p>}
+                    {cut === c.id ? (
+                      <div className="line">
+                        断开后停止同步，不会注销服务商令牌。
+                        <button onClick={() => ask('')}>取消</button>
+                        <button
+                          className="outline"
+                          onClick={() => {
+                            update({ ...c, status: '已断开', synced: false })
+                            ask('')
+                            notify('')
+                          }}
+                        >
+                          确定断开
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="line">
+                        <button className="plain" onClick={() => show(c)}>
+                          {usable(c) ? '管理授权' : '重新授权'}
+                        </button>
+                        {usable(c) && (
+                          <>
+                            <button
+                              className="plain"
+                              onClick={() => {
+                                scan(c)
+                                notify(c.name + ' 已同步')
+                              }}
+                            >
+                              立即同步
+                            </button>
+                            <button
+                              className="back"
+                              onClick={() => {
+                                update({ ...c, status: '授权失效', synced: false })
+                                notify('')
+                              }}
+                            >
+                              模拟失效
+                            </button>
+                            <button className="back" onClick={() => ask(c.id)}>
+                              断开连接
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                </details>
+              )
+            })}
+            {!rows.length && <p className="box">没有匹配的账号</p>}
+          </div>
+        </>
+      )}
+      {form && (
+        <Dialog
+          className="grantDrawer"
+          title={form.existing ? '管理授权' : '新增外部平台'}
+          close={() => edit(null)}
+        >
+          <label>
+            服务商
+            <select
+              disabled={!!form.existing}
+              value={form.provider?.name || ''}
+              onChange={(e) =>
+                edit({ ...form, provider: providers.find((p) => p.name === e.target.value) })
+              }
+            >
+              <option value="" disabled>
+                选择服务商
+              </option>
+              {providers.map((p) => (
+                <option key={p.name}>{p.name}</option>
+              ))}
+            </select>
+          </label>
+          {form.provider ? (
+            <Authorize
+              key={form.provider.name}
+              provider={form.provider}
+              existing={form.existing}
+              links={links}
+              save={store}
+            />
+          ) : (
+            <small>选择服务商后，在这里配置账号、只读凭据和允许发现的范围。</small>
+          )}
+          <button className="back" onClick={() => edit(null)}>
+            取消
+          </button>
+        </Dialog>
+      )}
     </>
   )
 }
@@ -531,16 +514,24 @@ function Discovery({ guided, links, projects, add, scan, apply, draft, revise })
   )
 }
 
-export function Connect({ source, pairId, links, setLinks, projects, apply, add, draft, revise }) {
+export function Connect({
+  Dialog,
+  source,
+  pairId,
+  links,
+  setLinks,
+  projects,
+  apply,
+  add,
+  draft,
+  revise,
+}) {
   const [phase, setPhase] = useState(0)
   const [device, select] = useState('')
   const platforms = links.filter((c) => ['云平台', 'DNS'].includes(c.kind))
-  const guided = source !== '发现结果' && source !== '网站'
-  const steps = [source === '安装 Agent' ? '安装 Agent' : '授权平台', '自动发现', '确认监控']
   const agent = source === '安装 Agent'
-  const tasks = agent
-    ? ['读取服务器环境', '识别 Docker 容器和系统服务', '解析代理路由和域名', '整理项目与依赖']
-    : ['读取已授权范围', '匹配域名与部署', '整理项目与依赖']
+  const steps = ['安装 Agent', '自动发现', '确认监控']
+  const tasks = ['读取服务器环境', '识别 Docker 容器和系统服务', '解析代理路由和域名', '整理项目与依赖']
   const [index, advance] = useState(0)
   useEffect(() => {
     if (phase !== 1) return
@@ -564,13 +555,11 @@ export function Connect({ source, pairId, links, setLinks, projects, apply, add,
     report(true)
     setLinks((old) =>
       old.map((x) => {
-        if ((one && x.id !== one.id) || (!one && source === '外部平台' && !platforms.includes(x)))
-          return x
+        if (one && x.id !== one.id) return x
         const c = one || x
         return usable(c) ? { ...c, synced: true, last: '刚刚' } : c
       }),
     )
-    if (source === '外部平台') start(one?.name || '外部平台')
   }
   function save(c, now) {
     const prior = links.find(
@@ -583,21 +572,27 @@ export function Connect({ source, pairId, links, setLinks, projects, apply, add,
       synced: now,
       last: now ? '刚刚' : '',
     }
-    const updated = prior ? links.map((x) => (x.id === prior.id ? next : x)) : [...links, next]
+    const updated = prior
+      ? links.map((x) => (x.id === prior.id ? next : x))
+      : source === '外部平台'
+        ? [next, ...links]
+        : [...links, next]
     setLinks(
-      updated.map((x) => (now && x.auto && usable(x) ? { ...x, synced: true, last: '刚刚' } : x)),
+      source === '外部平台'
+        ? updated
+        : updated.map((x) => (now && x.auto && usable(x) ? { ...x, synced: true, last: '刚刚' } : x)),
     )
     if (now) {
       if (source === '网站') add('发现结果')
-      else start(next.name)
+      else if (agent) start(next.name)
     }
   }
   const review = phase === 2 || source === '发现结果'
   return (
     <div className={'access ' + ((agent && !review) || source === '网站' ? 'connect' : '')}>
-      {guided && (
+      {agent && (
         <>
-          <h1>{agent ? '安装轻量 Agent' : '外部平台'}</h1>
+          <h1>安装轻量 Agent</h1>
           <ol className="stages" aria-label="接入进度">
             {steps.map((title, i) => (
               <li
@@ -626,8 +621,8 @@ export function Connect({ source, pairId, links, setLinks, projects, apply, add,
         </section>
       ) : review ? (
         <>
-          {refreshed && !guided && <small role="status">已重新发现可用来源，未更改原有监控。</small>}
-          <Discovery {...{ guided, links, projects, apply, add, scan, draft, revise }} />
+          {refreshed && !agent && <small role="status">已重新发现可用来源，未更改原有监控。</small>}
+          <Discovery guided={agent} {...{ links, projects, apply, add, scan, draft, revise }} />
         </>
       ) : agent ? (
         <>
@@ -651,7 +646,7 @@ export function Connect({ source, pairId, links, setLinks, projects, apply, add,
           <Website save={save} />
         </>
       ) : (
-        <Platforms links={platforms} {...{ save, scan, update }} />
+        <Platforms links={platforms} {...{ save, scan, update, add, Dialog }} />
       )}
       <small>交互原型 · 只使用示例凭据，不发起真实授权或检测。刷新后重置。</small>
     </div>
