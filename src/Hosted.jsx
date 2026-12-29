@@ -150,17 +150,28 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     try {
       const args = app ? { name: app.Project, target: app.ID } : {
         access: { Provider: provider === 'railway_project' ? 'railway' : provider, Scope: provider === 'railway_project' ? 'project:' + scope.trim() : provider === 'supabase_public' ? scope.trim().replace(/^https:\/\/([a-z]{20})\.supabase\.co\/?$/, '$1') + (table.trim() ? '/' + table.trim() : '') : scope.trim(), Token: token.trim() },
-        name: connect ? undefined : current?.id, target: selected?.ID, operation: selected?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
+        name: connect ? undefined : current?.id, target: (connect ? extra[0] : selected)?.ID, operation: (connect ? extra[0] : selected)?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
       }
       if (op === 'collect') {
-        await connect.collect({ access: args.access }, '', [selected, ...extra])
+        const failed = await connect.collect({ access: args.access }, '', extra)
+        if (failed.length) {
+          warn('已保存 ' + (extra.length - failed.length) + ' 个来源。以下范围未能加入，请核对授权后重试。')
+          list(failed)
+          include(failed)
+        }
         return
       }
       const { Hosted: result } = await request(op, { space: data.Space, ...args })
       if (result?.Issue) return warn(issues[result.Issue] || '未能核实授权范围，请检查账号和权限后重试。')
       if (op === 'hosted-list') {
         if (!result.Choices?.length) return warn(provider === 'database' ? '当前空间暂无已授权数据库，请检查服务端配置与文件权限。' : ['dns','digitalocean'].includes(provider) ? '没有可读取的区域，请核对区域标识和 DNS 读取权限。' : '授权范围内没有可选应用，请检查账号或项目。')
-        list(result.Choices); choose(result.Choices[0]); show(2)
+        list(result.Choices)
+        if (connect) {
+          const [only] = result.Choices
+          include(result.Choices.length === 1 && !/preview|test|staging|预览|测试/i.test(only.Env + ' ' + only.Label) ? result.Choices : [])
+        }
+        else choose(result.Choices[0])
+        show(2)
       } else if (op === 'hosted-preview') {
         remember(catalog.generation); view(connect ? { hosted: result, binding: { access: args.access, target:args.target, operation:args.operation } } : result.Snapshot); show(3)
       } else {
@@ -180,12 +191,12 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     </div>}
     {!!step && <fieldset disabled={busy}>
       <div className="between">
-        <b>{step} / 3 · {['','只读授权',connect?.provider === 'dns' ? '核对区域' : '选择项目与环境','确认关联'][step]}</b>
+        <b>{step} / {connect ? 2 : 3} · {['','只读授权',['dns','digitalocean'].includes(provider) ? '核对区域' : '选择项目与环境','确认关联'][step]}</b>
         <button onClick={() => connect ? connect.close() : reset(0)}>取消</button>
       </div>
       {step === 1 && <>
         <label>来源平台<select value={provider} onChange={e => {pick(e.target.value); reset(1)}}>
-          {Object.entries(platforms).filter(([k]) => !connect || ['dns','digitalocean'].includes(k) === (connect.provider === 'dns')).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
+          {Object.entries(platforms).filter(([k]) => !connect || ['dns','digitalocean'].includes(k) === ['dns','digitalocean'].includes(connect.provider)).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
         </select></label>
         {provider === 'database' ? <p><ShieldCheck /> {guide}</p> : <>
         <small><ShieldCheck /> API 令牌 · Pascal 仅读取数据。OAuth 一键授权暂未开放。</small>
@@ -202,33 +213,40 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         </>}</>}
         <div className="row"><button className="primary" disabled={!demo && provider !== 'database' && (!token.trim() || (provider === 'supabase_public' && (!/^https:\/\/[a-z]{20}\.supabase\.co\/?$/.test(scope.trim()) || (table.trim() && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(table.trim())))) || (!scope.trim() && !['vercel','railway','supabase'].includes(provider)))} onClick={() => act('hosted-list')}>{busy ? '验证中…' : provider === 'supabase_public' ? '选择项目' : '验证授权'}</button></div>
       </>}
-      {step === 2 && <>
-        <label>{connect?.provider === 'dns' ? 'DNS 区域' : '平台项目 / 服务'}<select value={selected.ID} onChange={e => { include([]); choose(choices.find(x => x.ID === e.target.value)) }}>
+      {step === 2 && connect && <>
+        <b>{name} · 选择要发现的范围</b>
+        <small>仅保存勾选的项目和环境。令牌将加密保存在服务端，移除来源可删除草稿授权。确认监控前不会检查这些网址。</small>
+        <div className="reviewList">
+          {choices.map(c => (
+            <label className="endpoint" key={JSON.stringify([c.Project,c.ID,c.Env])}>
+              <input type="checkbox" checked={extra.includes(c)} onChange={e =>
+                include(e.target.checked ? [...extra,c] : extra.filter(x => x !== c))} />
+              {c.Name} · {c.Label}
+            </label>
+          ))}
+        </div>
+        <div className="row">
+          <button onClick={() => reset(1)}>上一步</button>
+          {extra.length === 1 && <button onClick={() => act('hosted-preview')}>先看详情</button>}
+          <button className="primary" disabled={!extra.length} onClick={() => act('collect')}>
+            {busy ? '正在发现…' : extra.length > 1 ? '保存所选并发现 · ' + extra.length : '保存只读来源'}
+          </button>
+        </div>
+      </>}
+      {step === 2 && !connect && <>
+        <label>平台项目 / 服务<select value={selected.ID} onChange={e => { include([]); choose(choices.find(x => x.ID === e.target.value)) }}>
           {[...new Map(choices.map(c => [c.ID,c])).values()].map(c => <option key={c.ID} value={c.ID}>{c.Name}</option>)}
         </select></label>
         {provider === 'vercel' && <small>查看线上网站请选择生产。预览部署单独检查，下一步可核对绑定域名和项目归属。</small>}
         <label>环境<select value={selected.Env} onChange={e => { include([]); choose(choices.find(x => x.ID === selected.ID && x.Env === e.target.value)) }}>
           {choices.filter(c => c.ID === selected.ID).map(c => <option key={c.Env} value={c.Env}>{c.Label}</option>)}
         </select></label>
-        {connect && choices.length > 1 && <details>
-          <summary>同时发现其他项目或环境{extra.length > 0 && ' · 另选 ' + extra.length + ' 项'}</summary>
-          <small>当前选择已包含在内。勾选其他范围可共用本次只读授权，来源加密保存到工作台，确认前不开启监控。</small>
-          <div className="reviewList">
-            {choices.filter(c => c !== selected).map(c => (
-              <label className="endpoint" key={JSON.stringify([c.Project,c.ID,c.Env])}>
-                <input type="checkbox" checked={extra.includes(c)} onChange={e =>
-                  include(e.target.checked ? [...extra,c] : extra.filter(x => x !== c))} />
-                {c.Name} · {c.Label}
-              </label>
-            ))}
-          </div>
-        </details>}
-        {!connect && <><label>关联到 Pascal 项目<select value={current?.id || ''} onChange={e => select(e.target.value)}>
+        <label>关联到 Pascal 项目<select value={current?.id || ''} onChange={e => select(e.target.value)}>
           {catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}
         </select></label>
-        {!current && <small>请先在接入中心创建项目。</small>}</>}
-        <div className="row"><button onClick={() => reset(1)}>上一步</button>{extra.length ? <button className="primary" onClick={() => act('collect')}>{busy ? '正在读取…' : '加入工作台 · ' + (extra.length + 1) + ' 个来源'}</button>
-          : <button className="primary" disabled={!connect && !current} onClick={() => act('hosted-preview')}>{connect ? '读取发现结果' : '预览关联'}</button>}</div>
+        {!current && <small>请先在接入中心创建项目。</small>}
+        <div className="row"><button onClick={() => reset(1)}>上一步</button>
+          <button className="primary" disabled={!current} onClick={() => act('hosted-preview')}>预览关联</button></div>
       </>}
       {step === 3 && <>
         <small>{name} → {current?.title}</small>

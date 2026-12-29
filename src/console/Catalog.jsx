@@ -12,7 +12,7 @@ import { Lifecycle } from './Lifecycle.jsx'
 import { Asset, WebsiteRule } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
-import { observedRoutes } from './requests.js'
+import { groupEvidence, observedRoutes } from './requests.js'
 import { previewCoverage } from './desk.js'
 import { Links } from './Links.jsx'
 import { compareChecks } from './vantage.js'
@@ -458,6 +458,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     .filter(p => matches([p.left.name, p.right.name, p.type, p.left.provider, p.right.provider], query)) : []
   const missing = project && graph ? previewCoverage(list).missing : null
   const observed = project && graph ? observedRoutes(model.nodes,catalog,project) : []
+  const evidence = groupEvidence([...observed,...proofs])
   const health = project && graph ? projectHealth(model.nodes, catalog.events) : null
   const node = model.nodes.find((n) => n.key === key) || health?.issues[0] || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
@@ -688,11 +689,12 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
           )}
           {!!(proofs.length || observed.length) && (
             <details>
-              <summary>平台关联证据 · {proofs.length}{!!observed.length && ` · 实测线索 ${observed.length}`}</summary>
-              <small>绑定说明入口归属，实测线索说明访问路径。两者都不自动传播故障。未观测到的后台调用仍待核对。</small>
-              {[...observed,...proofs].map(({left, right, type}) => (
+              <summary>平台关联证据 · {evidence.length}{!!observed.length && ` · 实测线索 ${observed.length}`}</summary>
+              <small>域名绑定说明入口归属，响应标记与跳转只说明访问路径。没有调用证据时，后台依赖仍未知。仅确认过的依赖用于定位影响。</small>
+              {evidence.map(({left, right, type}) => (
                 <div className="row scanGroups" key={JSON.stringify([left.key, right.key,type])}>
                   <strong>{type}</strong>
+                  {observed.some(r=>r.left===left && r.right===right) && <small>检查于 {new Date(left.latest.At * 1000).toLocaleString('zh-CN')}</small>}
                   {[left, right].map(n => <button key={n.key} onClick={() => select(n.key)}>
                     {origin(n)} · {n.name}
                   </button>)}

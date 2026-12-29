@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { observedRoutes } from './requests.js'
+import { groupEvidence, observedRoutes } from './requests.js'
 import { Requests } from './Requests.jsx'
 import { dependencyHints } from './business.js'
 import { kinds, origin, envName } from './discovery.js'
@@ -16,11 +16,9 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
   )
   const sources = list.filter(n => ['site', 'container', 'systemd', 'database', 'job', 'platform'].includes(n.kind))
   const observed = observedRoutes(list,catalog,project)
-  const suggestions = dependencyHints(list, catalog, project).filter(h=>!observed.some(r=>r.left===h.left))
-  for (const r of observed) {
-    if (!catalog.edges.some(e=>e.from===r.left.key && e.to===r.right.key) &&
-        !catalog.dismissed?.some(([a,b])=>a===r.left.key && b===r.right.key)) suggestions.unshift(r)
-  }
+  const suggestions = groupEvidence([...observed, ...dependencyHints(list, catalog, project)])
+    .filter(({left,right}) => !catalog.edges.some(e=>e.from===left.key && e.to===right.key) &&
+      !catalog.dismissed?.some(([a,b])=>a===left.key && b===right.key))
   const mode = editing?.mode
   const sharing = mode === 'share' || mode === 'unshare'
   const options = catalog.resources.filter(n => n.kind !== 'host' && (mode === 'share'
@@ -81,7 +79,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
       {!!suggestions.length && (
         <details>
           <summary>待确认依赖 · {suggestions.length}</summary>
-          <small>服务端回报表示本次检查中服务报告了下游调用。跳转和代理标记只说明入口路径。请核对后再计入故障影响。</small>
+          <small>域名绑定和跳转只说明入口路径。服务端回报来自被检查的服务，不能独立证明完整链路。确认后才沿该方向分析影响。</small>
           {suggestions.map(({left, right, type}) => (
             <div key={JSON.stringify([left.key,right.key])} className="row">
               <span>{type} · {left.name} <span aria-label="待核对" style={{borderBottom:'1px dashed currentColor'}}>⟶</span> {right.name}</span>

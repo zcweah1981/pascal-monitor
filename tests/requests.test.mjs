@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { observedRoutes, requestPairs } from '../src/console/requests.js'
+import { groupEvidence, observedRoutes, requestPairs } from '../src/console/requests.js'
 
 const project = {id:'p',stage:'production'}
 const right = {key:'@web/platform/api',kind:'platform',provider:'supabase_public'}
@@ -24,8 +24,8 @@ const event = {_resourceType:'fetch',startedDateTime:'2026-01-02T00:00:00Z',requ
 const match = (entries, nodes=[left,right], hosted=[app]) =>
   requestPairs({log:{entries}},nodes,{hosted},project,Date.parse('2026-01-02T01:00:00Z'))
 test('平台响应标记需有效同项目绑定，实测跳转优先，无法匹配时不给建议',()=>{
-  const n={...left,latest:{At:100,State:'ok',Code:200,ResponseVia:'vercel'}}
-  const target={...right,provider:'vercel'}
+  const n={...left,latest:{At:Math.floor(Date.now()/1000),State:'ok',Code:200,ResponseVia:'vercel'}}
+  const target={...right,provider:'vercel',environment:'production'}
   const binding={...app,Provider:'vercel',Snapshot:{ID:'v',Domains:[n.name,'www.shop.example']}}
   const find=()=>observedRoutes([n,target],{hosted:[binding],edges:[]},project)
   assert.equal(find()[0].right,target)
@@ -132,4 +132,21 @@ test('服务端回报需当前项目双方授权、精确端点、近十分钟�
   site.latest.At+=601
   dest.name='shop.supabase.co/private'
   assert.deepEqual(find(),[])
+})
+
+test('按方向合并证据，过期、歧义、环境未知的读数不作推荐',()=>{
+  const t={...right,provider:'railway',environment:'prod'}
+  const b={...app,Provider:t.provider,Snapshot:{ID:'s',Domains:[left.name]}}
+  const n={...left,latest:{At:Math.floor(Date.now()/1000),ResponseVia:t.provider}}
+  const find=()=>observedRoutes([n,t],{hosted:[b]},project)
+  const route=find()[0]
+  assert.equal(route.right,t)
+  assert.equal(groupEvidence([route,route,{...route,type:'绑定域名'},{left:t,right:n,type:'反向'}]).length,2)
+  n.latest.At-=601
+  assert.deepEqual(find(),[])
+  n.latest.At+=601
+  t.environment=''
+  assert.deepEqual(find(),[])
+  t.environment='prod'
+  assert.deepEqual(observedRoutes([n,t,{...t,key:'@web/platform/z'}],{hosted:[b,{...b,ID:'z'}]},project),[])
 })

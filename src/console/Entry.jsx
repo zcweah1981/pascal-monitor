@@ -19,9 +19,11 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   const [error, warn] = useState('')
   const active = (data.Devices || []).filter((d) => d.State !== 'revoked')
   const [confirmed, complete] = useState(null)
+  const reviewPanel = React.useRef(null)
   const receipt = React.useRef(null)
   useEffect(() => { if (confirmed) receipt.current?.scrollIntoView({ block: 'nearest' }) }, [confirmed])
   const [desk, update] = useState(null)
+  const [saved, setSaved] = useState('')
   const [failure, fail] = useState(false)
   const managing = initial === '@sources'
   const results = initial === '@results'
@@ -46,12 +48,11 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   const hasSources = sources.length > 0 || active.length > 0
   const pending = sources.filter((s) => !s.stale)
   const fresh = additions(catalog, pending)
-  async function collect(binding, digest, choices) {
+  async function collect(binding, digest, targets) {
     if (!desk) throw Error('请先刷新工作台。')
     let current = desk
     const failed = []
-    const targets = choices || [{ ID: binding.target, Env: binding.operation }]
-    for (const target of targets) {
+    for (const target of targets || [{ID: binding.target, Env: binding.operation}]) {
       const args = { ...binding, space: data.Space, target: target.ID, operation: target.Env }
       try {
         const proof = digest || (await request('hosted-preview', args)).Hosted.Digest
@@ -60,19 +61,23 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
         if (r.Hosted.Issue) throw Error()
         current = r.Desk
         update(prev => prev.Version > r.Desk.Version ? prev : r.Desk)
-      } catch (e) {
-        if (!choices) throw e.status ? e : Error('来源验证失败，请核对授权后重试。')
-        failed.push(target.Name + ' · ' + target.Label)
+      } catch {
+        if (!targets) throw Error('来源未保存，请刷新核对范围与授权。')
+        failed.push(target)
       }
     }
-    if (failed.length === targets.length) throw Error('本次未能加入来源，请核对授权或刷新工作台。')
-    open('')
-    go('discovery', '@results', true, '已保存 ' + (targets.length - failed.length) + ' 个来源，尚未开启监控。' +
-      (failed.length ? '未能加入，需重新读取：' + failed.join('、') : '可以继续连接其他来源，或直接预览。'))
+    const count = (targets?.length || 1) - failed.length
+    if (count) {
+      complete(null)
+      setSaved('已保存 ' + count + ' 个来源，尚未开启监控。')
+    }
+    if (!failed.length) open('')
+    return failed
   }
   const created = catalog.projects.find((p) => p.title === result)
   const ready = active.find((d) => d.Revision && !d.AwaitingScan && d.State === 'online')
   function open(next) {
+    if (next) setSaved('')
     show(next)
     change('')
     choose('')
@@ -89,9 +94,8 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
     <Review {...{ catalog, data, request, schedule, stacks, done, pending, collect }} {...props} />
   )
   const connect = {
-    review,
-    collect,
-    provider: ['dns', 'vercel'].includes(mode) ? mode : '',
+    review, collect,
+    provider: ['dns', 'digitalocean', 'vercel', 'railway', 'supabase', 'pages'].includes(mode) ? mode : '',
     open: () => open('vercel'),
     close: () => open(''),
   }
@@ -156,7 +160,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
               )}
             </div>
           )}
-          {scans.length + sources.length > 0 && <button className="border" onClick={() => go('discovery', '@results')}>查看发现结果 · {scans.length} 台服务器 · {sources.length} 个平台来源</button>}
+          {scans.length + sources.length > 0 && <button className="border" onClick={() => reviewPanel.current?.scrollIntoView({block:'nearest'})}>查看发现结果 · {scans.length} 台服务器 · {sources.length} 个平台来源</button>}
           <JobEntry key={data.Space} {...{ catalog, data, request, reload }} current={catalog.projects[0]} />
           <div className="entryOptions">
             <section className="taskSummary">
@@ -187,18 +191,22 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
                 <Globe /> DNS 解析
               </b>
               <span>从 Cloudflare 或 DigitalOcean 读取域名，匹配服务器和云应用。</span>
-              <button className="border" onClick={() => open('dns')}>
-                连接 DNS
-              </button>
+              <div className="row">
+                <button className="border" onClick={() => open('dns')}>Cloudflare DNS</button>
+                <button className="border" onClick={() => open('digitalocean')}>DigitalOcean</button>
+              </div>
             </section>
             <section className="taskSummary">
               <b>
                 <Cloud /> 云平台与数据库
               </b>
               <span>读取 Vercel、Railway、Cloudflare 和 Supabase 的项目与环境。</span>
-              <button className="border" onClick={() => open('vercel')}>
-                连接云平台
-              </button>
+              <div className="row">
+                <button className="border" onClick={() => open('vercel')}>Vercel</button>
+                <button className="border" onClick={() => open('railway')}>Railway</button>
+                <button className="border" onClick={() => open('supabase')}>Supabase</button>
+                <button className="border" onClick={() => open('pages')}>Cloudflare 及其他</button>
+              </div>
             </section>
           </div>
           {!!fresh.length && (
@@ -212,9 +220,9 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
           )}
         </>
       )}
-      {!mode && !connecting && <>
+      {(!connecting || hasSources || confirmed) && <div ref={reviewPanel} hidden={!!mode}>
         <div className="row">
-          <button className="border" onClick={() => go('discovery')}>继续连接来源</button>
+          {!connecting && <button className="border" onClick={() => go('discovery')}>继续连接来源</button>}
           <button onClick={() => go('discovery', managing ? '@results' : '@sources')}>{managing ? '查看发现结果' : '管理已连接来源'}</button>
         </div>
         {confirmed && <section className="taskSummary" role="status" ref={receipt}>
@@ -226,11 +234,11 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
         {!confirmed && desk && !hasSources && !(managing && catalog.hosted?.length) &&
           <p>还没有可核对的来源。连接服务器、DNS 或云平台后，在这里查看结果。</p>}
         {desk ? hasSources && (
-          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, managing, page, finish: complete, collected: confirmed ? "" : sourceNotice }} />
+          <Desk {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, managing, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}
-      </>}
+      </div>}
       {active.some(d => d.Revision && !d.AwaitingScan) && <details hidden={!results || !!mode}>
         <summary>按主机单独核对</summary>
         {children}

@@ -39,7 +39,7 @@ async function flow(browser) {
   const page = await ctx.newPage()
   const click = async s => {
     try { await button(page, s).click() }
-    catch (e) { if (process.env.PM_ENV_FLOW === '1') stage += ' · ' + s; throw e }
+    catch (e) { if (process.env.PM_ENV_FLOW === '1' || process.env.PM_DESK_FLOW === '1') stage += ' · ' + s; throw e }
   }
   await page.goto(url)
   await click('使用邀请码')
@@ -404,17 +404,17 @@ async function flow(browser) {
     if (process.env.PM_SINGLE_CLOUD === '1') {
       stage = 'last cloud source'
       await nav(page,'安装与集成')
-      await click('连接云平台')
+      await click('Vercel')
       await page.getByLabel('API Token',{exact:true}).fill('test-fixture')
       await click('验证授权')
-      await click('读取发现结果')
-      await click('保存到工作台，继续接入')
+      const scopes = page.locator('.hosted .reviewList input')
+      await scopes.first().waitFor()
+      if (!(await scopes.first().isChecked())) await scopes.first().check()
+      await click('保存只读来源')
       await click('预览推荐方案')
       assert.equal((await catalog()).resources.length,0)
       await click('确认并开始监控')
-      await page.getByText(/本次涉及.*已设检查/).waitFor()
       assert.equal(await page.getByText(/还没有可核对的来源/).count(),0)
-      await page.getByRole('button',{name:/查看项目拓扑 · /}).first().click()
       await button(page,'历史回放').waitFor()
       await page.reload()
       assert.equal((await catalog()).hosted.length,1)
@@ -439,22 +439,31 @@ async function flow(browser) {
     await page.getByText(/2 项共享资源/).first().waitFor()
     await click('继续连接来源')
     stage = 'desk · DNS'
-    await click('连接 DNS')
+    await click('Cloudflare DNS')
     await page.getByLabel('Zone ID').fill('first')
     await page.getByLabel('API Token',{exact:true}).fill('fixture-first')
     await click('验证授权')
-    await click('读取发现结果')
-    await click('保存到工作台，继续接入')
+    await click('保存只读来源')
     await page.getByText(/已保存 1 个来源/).waitFor()
     stage = 'desk · multi-environment'
-    await click('继续连接来源')
-    await click('连接云平台')
+    await click('Vercel')
     await page.getByLabel('API Token',{exact:true}).fill('test-fixture')
     await click('验证授权')
-    await page.getByText('同时发现其他项目或环境').click()
-    await page.locator('.hosted input[type=checkbox]').check()
-    await click('加入工作台 · 2 个来源')
-    await page.getByText(/已保存 2 个来源/).waitFor()
+    const scopes = page.locator('.hosted .reviewList input')
+    await scopes.first().waitFor()
+    assert.equal(await scopes.count(),2)
+    assert(await button(page,'保存只读来源').isDisabled())
+    for (const scope of await scopes.all()) await scope.check()
+    let previews = 0
+    await page.route('**/hosted-preview',route => ++previews === 2
+      ? route.fulfill({status:403,json:{}}) : route.continue())
+    await click('保存所选并发现 · 2')
+    await page.getByText(/以下范围未能加入/).waitFor()
+    assert.equal(await scopes.count(),1)
+    await click('保存只读来源')
+    await page.getByText(/已保存 1 个来源/).waitFor()
+    assert.equal(previews,3)
+    await page.unroute('**/hosted-preview')
     const testEnv = page.getByRole('checkbox',{name:/同时预览测试环境/})
     assert(!await testEnv.isChecked())
     await testEnv.check()
@@ -563,7 +572,7 @@ async function flow(browser) {
       access:{Provider:'vercel',Scope:'team',Token:'test-fixture'},generation:c.generation})
     const original = (await catalog()).hosted[0].ID
     await nav(page,'安装与集成')
-    for (const [name,providers] of [['连接 DNS',['dns','digitalocean']],['连接云平台',['vercel','railway','pages','workers','supabase']]]) {
+    for (const [name,providers] of [['Cloudflare DNS',['dns','digitalocean']],['Vercel',['vercel','railway','pages','workers','supabase']]]) {
       await click(name)
       const choice = page.getByLabel('来源平台')
       for (const key of providers) {

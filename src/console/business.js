@@ -118,19 +118,29 @@ export function bindingProofs(nodes, hosted, projectID) {
   return proofs
 }
 
+// Same environment names accepted by validateStage. Unknown labels cannot establish a deployment.
+/** @param {string | undefined} env */
+export function deploymentStage(env) {
+  if (!env) return ''
+  if (/^(prod|production)$/i.test(env)) return 'production'
+  if (/^(test|testing|stage|staging|preview|development|dev)$/i.test(env)) return 'preview'
+  return ''
+}
+
 /** @param {Node[]} list @param {{hosted?:Binding[],edges:{from:string}[],dismissed?:string[][]}} catalog @param {Project} project */
 export function dependencyHints(list, catalog, project) {
   const bindings = bindingProofs(list, catalog.hosted, project.id)
   const connected = new Set(catalog.edges.map(e => e.from))
   const dismissed = new Set((catalog.dismissed || []).map(pair => JSON.stringify(pair)))
-  const hints = bindings.filter(({ left, right, type }) => type !== 'DNS 同名记录' && left.kind === 'site' && !left.host && !connected.has(left.key) &&
-    (!project.stage || !right.environment || right.environment === (project.stage === 'testing' ? 'preview' : 'production')))
+  const hints = bindings.filter(({ left, type }) => type !== 'DNS 同名记录' && left.kind === 'site' && !left.host && !connected.has(left.key))
   const seen = new Set(), ambiguous = new Set()
   for (const {left} of hints) {
     if (seen.has(left.key)) ambiguous.add(left.key)
     seen.add(left.key)
   }
-  return hints.filter(({left,right}) => !ambiguous.has(left.key) && !dismissed.has(JSON.stringify([left.key,right.key])))
+  const expected = project.stage === 'testing' ? 'preview' : 'production'
+  return hints.filter(({left,right}) => !ambiguous.has(left.key) && !dismissed.has(JSON.stringify([left.key,right.key])) &&
+    deploymentStage(right.environment) === expected)
 }
 
 /** @param {Node[]} list */
