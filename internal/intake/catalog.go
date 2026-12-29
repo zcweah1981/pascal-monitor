@@ -60,6 +60,7 @@ type resource struct {
 	Vantages     []vantage        `json:"vantages,omitempty"`
 	DNS          *point           `json:"dns,omitempty"`
 	Registration *registration    `json:"registration,omitempty"`
+	FirstPending bool             `json:"firstPending,omitempty"`
 	Latest       *point           `json:"latest,omitempty"`
 	Assertion    *httpAssertion   `json:"assertion,omitempty"`
 	Protocol     string           `json:"protocol,omitempty"`

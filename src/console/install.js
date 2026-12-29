@@ -6,11 +6,20 @@ function safePath(path) {
   return /^\/[a-zA-Z0-9_./-]+$/.test(path) && !path.includes('..') && !path.includes('//')
 }
 
+/** @param {string} origin */
+export function remoteOrigin(origin) {
+  if (!/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) || !URL.canParse(origin)) return false
+  const host = new URL(origin).hostname.replace(/\.$/, '')
+  return !/(^|\.)localhost$|^127\.|^0\.0\.0\.0$/.test(host)
+}
+
+const downloadError = ' || { echo "下载失败。请从目标主机检查控制台地址、DNS、网络及 HTTPS 证书信任链。请勿跳过证书验证。" >&2; exit 1; }'
+
 // The pairing secret never forms part of the copied command.
 /** @param {{origin:string,host:string,hashes:Hashes,mode:string,socket:string,proxy:string,file:string,network:string,resident?:boolean,domains?:string[]}} options */
 export function installCommand({ origin, host, hashes, mode, socket, proxy, file, network, resident = false, domains = [] }) {
   if (
-    !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||
+    !remoteOrigin(origin) ||
     !identifier.test(host) ||
     !['host', 'docker', 'caddy', 'nginx', 'probe'].includes(mode)
   )
@@ -87,7 +96,7 @@ export function installCommand({ origin, host, hashes, mode, socket, proxy, file
     'echo "安装目录 $dir"',
     'curl -q --proto "=https" -fsS --max-time 120 -o pascal-agent "' +
       origin +
-      '/downloads/pascal-agent-linux-$arch"',
+      '/downloads/pascal-agent-linux-$arch"' + downloadError,
     'printf "%s  pascal-agent\\n" "$sha" | sha256sum -c -',
     'chmod 700 pascal-agent',
     'read -r -s -p "请输入一次性配对码 " code',
@@ -123,12 +132,12 @@ export function publicDomain(domain) {
 /** @param {{origin:string,host:string,hashes:Hashes,scope:string,action:string}} options */
 export function quickCommand({ origin, host, hashes, scope, action }) {
   if (
-    !/^https:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(origin) ||
+    !remoteOrigin(origin) ||
     !identifier.test(host) ||
     !['host', 'docker', 'caddy', 'nginx', 'auto', 'systemd', 'full'].includes(scope) ||
     !['install', 'scope', 'upgrade', 'uninstall', 'check', 'status', 'enable-tasks', 'disable-tasks'].includes(action) ||
     !/^[a-f0-9]{64}$/.test(hashes?.installer)
   )
     return ''
-  return `(set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsS --max-time 60 ${origin}/downloads/install.sh -o "$f"; printf "%s  %s\\n" ${hashes.installer} "$f" | sha256sum -c -; if [ "$(id -u)" = 0 ]; then bash "$f" ${action} ${origin} ${host} ${scope}; else sudo bash "$f" ${action} ${origin} ${host} ${scope}; fi)`
+  return `(set -eu; f=$(mktemp); trap 'rm -f -- "$f"' EXIT; curl -q -fsS --max-time 60 ${origin}/downloads/install.sh -o "$f"${downloadError}; printf "%s  %s\\n" ${hashes.installer} "$f" | sha256sum -c -; if [ "$(id -u)" = 0 ]; then bash "$f" ${action} ${origin} ${host} ${scope}; else sudo bash "$f" ${action} ${origin} ${host} ${scope}; fi)`
 }

@@ -180,6 +180,15 @@ func TestDelayedWebReading(t *testing.T) {
 	if _, err := db.Exec("UPDATE checks SET seconds=60 WHERE kind='http'"); err != nil {
 		t.Fatal(err)
 	}
+	for _, age := range []int64{0, 75, 76} {
+		db.now = func() time.Time { return time.Unix(fleetNow+age, 0) }
+		current := call("catalog").Catalog
+		for _, n := range current.Resources {
+			if n.Kind == "site" && (n.Latest != nil || n.FirstPending != (age <= 75) || blindKeys(current)[n.Key] != (age > 75)) {
+				t.Fatalf("first check at %d: %+v", age, n)
+			}
+		}
+	}
 	_, err := db.Exec(`INSERT INTO samples(space,resource,at,received,payload) SELECT space,resource,?,?,? FROM checks WHERE kind='http'`, fleetNow, fleetNow, `{"State":"ok","At":1900000000,"Code":200}`)
 	if err != nil {
 		t.Fatal(err)

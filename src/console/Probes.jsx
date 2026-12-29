@@ -3,7 +3,7 @@ import { Copy, Plus } from '@phosphor-icons/react'
 import { Table } from './Discovery.jsx'
 import { describe, kinds } from './discovery.js'
 import { when } from './Monitor.jsx'
-import { installCommand, probeScope } from './install.js'
+import { installCommand, probeScope, remoteOrigin } from './install.js'
 import { compareChecks, localCheck } from './vantage.js'
 
 const states = { online: '在线', offline: '离线', paired: '等待心跳', pending: '待配对' }
@@ -170,7 +170,7 @@ function InstallProbe({ item, current, close }) {
               </button>
             </>
           ) : (
-            <small>{hashes ? '缺少可用的 Linux 安装包' : '正在校验安装包信息…'}</small>
+            <small>{!remoteOrigin(location.origin) ? '跨主机安装请从探针可访问且证书受信任的 HTTPS 地址登录。' : hashes ? '缺少可用的 Linux 安装包' : '正在校验安装包信息…'}</small>
           )}
           <small>终端提示时输入，签发后 5 分钟有效。关闭后无法再次查看。</small>
           <code>{item.code}</code>

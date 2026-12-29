@@ -139,3 +139,16 @@ test('probe install pins domains and never enables a reader or host control', ()
     assert.equal(installCommand({ ...options, domains }), '')
   }
 })
+
+test('回环和未指定地址不能用作跨机安装来源', () => {
+  const hashes = { installer: 'a'.repeat(64), amd64: 'b'.repeat(64), arm64: 'c'.repeat(64) }
+  for (const origin of ['https://localhost', 'https://127.0.0.1:19443', 'https://127.1', 'https://0.0.0.0']) {
+    assert.equal(quickCommand({ origin, action: 'install', scope: 'host', host: 'lab', hashes }), '')
+    assert.equal(installCommand({ origin, mode: 'host', host: 'lab', hashes }), '')
+  }
+  const options = { origin: 'https://monitor.example', host: 'lab', hashes }
+  for (const command of [quickCommand({ ...options, action: 'install', scope: 'host' }), installCommand({ ...options, mode: 'host' })]) {
+    assert.match(command, /下载失败.*DNS.*证书信任链/)
+    assert.doesNotMatch(command, /--insecure| -k\b/)
+  }
+})

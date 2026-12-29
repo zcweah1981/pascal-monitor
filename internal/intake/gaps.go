@@ -115,7 +115,7 @@ func blindKeys(c *catalog) map[string]bool {
 	}
 	for _, n := range c.Resources {
 		if len(n.Checks) > 0 {
-			if !measured(n) && !(n.Latest != nil && n.Latest.State == "unknown" && strings.Contains(n.Latest.Text, "按需任务")) {
+			if !n.FirstPending && !measured(n) && !(n.Latest != nil && n.Latest.State == "unknown" && strings.Contains(n.Latest.Text, "按需任务")) {
 				gaps[n.Key] = true
 			}
 			continue

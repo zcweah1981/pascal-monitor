@@ -64,7 +64,7 @@ export function coverageMap(catalog) {
     const hint = inventoryHint(n,catalog)
     const route = routes.get(n.key)
     let group = '监控盲区'
-    if (label === '有检测结果' || label === '按需等待') group = label
+    if (n.firstPending || label === '有检测结果' || label === '按需等待') group = label
     else if (hint?.peer) {
       if (coverageLabel(hint.peer) === '有检测结果') group = '可复用检查'
       else hint.text = '已有同类检查，但当前没有有效结果。先排查原检查，避免重复开启。'
@@ -115,7 +115,7 @@ export function projectHealth(nodes, events) {
     inventory = []
   for (const n of nodes) {
     if (!n.checks.length) inventory.push(n)
-    else if (coverageLabel(n) === '按需等待') waiting.push(n)
+    else if (n.firstPending || coverageLabel(n) === '按需等待') waiting.push(n)
     else if (coverageLabel(n) !== '有检测结果') gaps.push(n)
     if (active.has(n.key) || ['bad', 'warn'].includes(n.latest?.State)) issues.push(n)
   }

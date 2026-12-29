@@ -178,3 +178,11 @@ test('共享代理可对照全部入口，每个无健康检查的容器仅关�
   assert.deepEqual(map.get('workera').entries.map(n=>n.name),['a'])
   assert.deepEqual(map.get('workerb').entries.map(n=>n.name),['b'])
 })
+
+test('首检窗口内没有读数时既不算正常也不计盲区',()=>{
+ const n={name:'demo',key:'demo',kind:'site',projects:['demo'],checks:[{kind:'http'}],firstPending:true}
+ const c={resources:[n],edges:[]}
+ assert.equal(coverageMap(c).get(n.key).group,'等待首检')
+ n.firstPending=false
+ assert.equal(coverageMap(c).get(n.key).group,'监控盲区')
+})

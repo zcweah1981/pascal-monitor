@@ -260,7 +260,17 @@ export function Desk({ managing, desk, update, sources, scans, data, request, ca
   const uncertain = pending.filter(n => n.bucket === '待核对')
   const [includeTest, setIncludeTest] = useState(false)
   const hasTest = rows.some(n=>n.test && ['项目建议','共享资源'].includes(n.bucket))
-  const suggested = recommendedDraft(rows.filter(n=>includeTest || !n.test), catalog, data.Role === 'owner')
+  const recommend = withTests => recommendedDraft(rows, catalog, data.Role === 'owner', withTests)
+  const suggested = recommend(includeTest)
+  // Only offer a scope switch when the saved picks and relationships are still unedited.
+  function matchesDraft(plan) {
+    return !links.length && plan.Picks.length === picks.length && plan.Picks.every(p => {
+      const saved = selected.get(p.Key)
+      return saved && saved.Revision === p.Revision && saved.Host === p.Host &&
+        JSON.stringify(saved.Projects) === JSON.stringify(p.Projects)
+    }) && JSON.stringify(plan.Parents) === JSON.stringify(parents)
+  }
+  const canSwitch = hasTest && picks.length && (matchesDraft(suggested) || matchesDraft(recommend(!includeTest)))
   const projectNames = unique(suggested.Picks.flatMap(p => p.Projects))
   const shared = suggested.Picks.filter(p => p.Projects.length > 1).length
   const tooMany = suggested.Picks.length > 512 || suggested.Picks.filter(p => p.Key.startsWith('https://')).length > 32 ||
@@ -521,7 +531,12 @@ export function Desk({ managing, desk, update, sources, scans, data, request, ca
           })}
           {!!picks.length && <div className="row">
             <button className="primary" disabled={busy || !!invalid} onClick={()=>{expand(true);run('preview')}}>预览已选项目</button>
-            <small>其余候选暂不监控。可展开工作台逐项调整。</small>
+            <small>已保留上次选择。未选 {rows.filter(n=>!selected.has(n.key)).length} 项，可在工作台逐项调整。</small>
+            {!!canSwitch && <button disabled={busy} onClick={()=>{
+              const withTests = matchesDraft(recommend(false))
+              setIncludeTest(withTests)
+              change(recommend(withTests))
+            }}>{matchesDraft(recommend(false)) ? '同时纳入测试环境预览' : '只预览生产环境'}</button>}
           </div>}
           {!picks.length && projectNames.length > 0 && <small>{projectNames.slice(0, 5).join('、')}{projectNames.length > 5 ? ' 等' : ''}
             {shared > 0 && ` · ${shared} 项共享资源`}

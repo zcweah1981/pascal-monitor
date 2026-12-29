@@ -14,6 +14,7 @@ export interface Resource {
   kind: string
   projects: string[]
   checks: { seconds: number }[]
+  firstPending?: boolean
   latest?: Reading
   dns?: Reading
   vantages?: { State: string, Latest: Reading | null }[]

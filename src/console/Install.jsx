@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Copy, DownloadSimple, ArrowRight } from '@phosphor-icons/react'
-import { installCommand, quickCommand } from './install.js'
+import { installCommand, quickCommand, remoteOrigin } from './install.js'
 
 export function Install({ host, code, discovery }) {
   const [resident, select] = useState(false)
@@ -12,11 +12,20 @@ export function Install({ host, code, discovery }) {
   const [hashes, manifest] = useState(null)
   const [info, notify] = useState('')
   useEffect(() => {
+    if (!remoteOrigin(location.origin)) return
     fetch('/downloads/agents.json', { cache: 'no-store' })
       .then((r) => r.json())
       .then(manifest)
-      .catch(() => manifest({}))
+      .catch(() => manifest({ failed: true }))
   }, [])
+  if (!remoteOrigin(location.origin)) return (
+    <section className="taskSummary" role="status">
+      <strong>请先配置目标主机可访问的 HTTPS 地址</strong>
+      <p>当前地址不能用于跨主机安装。127.0.0.1 和 localhost 在 VPS 上指向它自己。请为控制台配置可达的域名和受目标主机信任的证书，再从该地址登录并获取安装命令。</p>
+      <small>也可以先在「安装与集成」中监控公网网址，无需 Agent。</small>
+      {code && <details><summary>已配置可信地址，手动配对</summary><small>仅在目标主机的配对提示中输入一次性配对码，5 分钟内有效。</small><code>{code}</code></details>}
+    </section>
+  )
   const command = quick
     ? quickCommand({ origin: location.origin, host, hashes, action, scope })
     : installCommand({ origin: location.origin, host, hashes, mode, resident, ...options })
@@ -201,6 +210,7 @@ export function Install({ host, code, discovery }) {
         <small>
           {!hashes
             ? '正在读取安装包信息…'
+            : hashes.failed ? '无法获取安装包信息，请检查网络和控制台证书后刷新。'
             : !hashes.amd64 || !hashes.arm64 || (quick && !hashes.installer)
               ? '服务端缺少 Linux 安装包'
               : '请补全授权信息。路径使用字母、数字、点、横线或下划线。'}

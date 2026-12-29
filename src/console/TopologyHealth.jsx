@@ -8,6 +8,7 @@ import { nodeImpact, projectEffects } from './topologyHealth.js'
 
 const explanations = {
   '有检测结果': '有读数也可能异常。容器可按仅存活、仅端口、自检或健康路径进一步筛选。',
+  '等待首检': '已启用检查，首个结果返回前不判断正常或异常。',
   '按需等待': '已启用检查，当前没有任务需要执行。等待期间不判断成功或失败。',
   '监控盲区': '入口、已关联资源或共享依赖缺少有效检测。打开资源可查看原因和下一步。',
   '可复用检查': '同项目已有同名、同类型的公网检测。复用前请核对协议和路径，源站健康仍需单独检查。',
@@ -88,13 +89,13 @@ function CoverageDetail({ node, info, go, review }) {
       <small>分别核对各环节的最近读数，公网响应不能证明源站正常。</small>
     </div>
   }
-  if (!hint) return group === '监控盲区' || group === '按需等待'
+  if (!hint) return group === '监控盲区' || group === '按需等待' || group === '等待首检'
     ? <small>{label} · {label === '按需等待' ? explanations[label] :
       label === 'DNS 正常 · 到期待核实' ? '域名可以解析，注册到期时间尚未核实。请在注册商处核对续费日期。' :
       label === '跳转待核实' ? '检查停在跳转响应。请核对最终网址或设置跳转断言。' :
       label === '部署中' ? '等待平台报告部署结果，当前版本能否访问请查看公网入口。' :
       label === '授权受限' ? '请在安装与集成核对只读权限。' :
-      label === '等待首检' ? '等待首个采样周期后再判断。' : '请核对采集来源和最近检查时间，当前无法判断服务是否正常。'}</small> : null
+      label === '等待首检' ? (group === '等待首检' ? explanations[label] : '首检已超时，请核对采集来源和检查计划。') : '请核对采集来源和最近检查时间，当前无法判断服务是否正常。'}</small> : null
   return <div className="impactList">
     <b>{group} · {hint.title}</b>
     {!!route?.length && <div className="row">
@@ -115,7 +116,7 @@ export function CoverageBar({ health, count, locate }) {
     ['issues', '异常与告警'],
     ['gaps', '暂无读数'],
     ['inventory', '仅登记'],
-    ...(health.waiting.length ? [['waiting','按需等待']] : []),
+    ...(health.waiting.length ? [['waiting','等待检查']] : []),
   ]
   const list = health[filter] || []
   return (
@@ -141,7 +142,7 @@ export function CoverageBar({ health, count, locate }) {
       {!!list.length && (
         <div className="row">
           <small>
-            {filter === 'waiting' ? explanations['按需等待'] : filter === 'inventory'
+            {filter === 'waiting' ? '等待首次检测或按需任务执行，暂不判断健康状态。' : filter === 'inventory'
               ? '只保留关联，不检查状态。'
               : filter === 'gaps'
                 ? '采集不足，不能据此判断服务故障。'

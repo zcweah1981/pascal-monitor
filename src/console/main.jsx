@@ -40,6 +40,7 @@ import '../prototype/shell.css'
 import './console.css'
 import { CatalogPage } from './Catalog.jsx'
 import { scanStatus } from './discovery.js'
+import { remoteOrigin } from './install.js'
 import { Install } from './Install.jsx'
 import { BatchInstall, HostBatch } from './Fleet.jsx'
 import { Device } from './Device.jsx'
@@ -127,7 +128,7 @@ const actions = {
 }
 const errors = {
   400: '请检查账号、密码或名称格式。',
-  401: '账号、密码或邀请码有误，或已过期。',
+  401: '请核对账号、密码及激活码或邀请码是否正确且有效。',
   403: '你没有此操作的权限。',
   409: '记录已存在或状态已变化，请刷新后重试。',
   429: '尝试次数过多，请稍后再试。',
@@ -232,7 +233,7 @@ function Login({ mark, run, busy, error }) {
         >
           <h1>{join ? '激活账号或加入空间' : '登录控制台'}</h1>
           <div className="tabs">
-            {['密码登录', '使用邀请码'].map((label, i) => (
+            {['密码登录', '首次激活或加入空间'].map((label, i) => (
               <button type="button" key={label} className={join === !!i ? 'chosen' : ''} onClick={() => set(!!i)}>
                 {label}
               </button>
@@ -312,7 +313,7 @@ function Form({ item, data, close, run, busy, error, discover }) {
           <h2>成员邀请码</h2>
           <div>{name} · 24 小时内有效，仅可使用一次。</div>
           <code>{code}</code>
-          <small>请将账号和邀请码私下交给受邀成员，在登录页选择「使用邀请码」。 关闭后无法再次查看。</small>
+          <small>请将账号和邀请码私下交给受邀成员，在登录页选择「首次激活或加入空间」。关闭后无法再次查看。</small>
           <button
             className="primary"
             onClick={async () => {
@@ -384,7 +385,7 @@ function Form({ item, data, close, run, busy, error, discover }) {
                 pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,127}"
               />
             </label>
-            <small>需与 Agent 配对时使用的主机标识一致。</small>
+            <small>{remoteOrigin(location.origin) ? '需与 Agent 配对时使用的主机标识一致。' : '当前地址仅支持手动配对。跨主机安装请先从目标主机可访问且证书受信任的 HTTPS 地址登录。'}</small>
           </>
         )}
         {action === 'password' && (

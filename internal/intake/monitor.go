@@ -468,18 +468,18 @@ func readLatest(tx *sql.Tx, space string, c *catalog, now int64) error {
 	for _, n := range c.Resources {
 		index[n.Key] = n
 	}
-	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired,0),s.payload,coalesce(p.scheme,'https'),coalesce(a.status,0),coalesce(a.expected,'')
+	err := scanRows(tx, `SELECT c.resource,c.kind,c.seconds,c.since,d.credential IS NOT NULL,coalesce(d.heartbeat,d.paired,0),s.payload,coalesce(p.scheme,'https'),coalesce(a.status,0),coalesce(a.expected,'')
  FROM checks c JOIN resources r ON r.key=c.resource AND r.space=c.space LEFT JOIN devices d ON d.workspace=r.space AND d.host=r.host
  LEFT JOIN http_assertions a ON a.space=c.space AND a.resource=c.resource
  LEFT JOIN protocols p ON p.space=c.space AND p.resource=c.resource
  LEFT JOIN samples s ON s.space=c.space AND s.resource=c.resource AND s.at=(SELECT at FROM samples WHERE space=c.space AND resource=c.resource AND at>=c.since AND received>=c.since ORDER BY at DESC LIMIT 1)
  WHERE c.space=?`, func(row *sql.Rows) error {
 		var key, kind, scheme string
-		var seconds, beat int64
+		var seconds, beat, since int64
 		var active bool
 		var b []byte
 		var rule httpAssertion
-		if e := row.Scan(&key, &kind, &seconds, &active, &beat, &b, &scheme, &rule.Status, &rule.Contains); e != nil {
+		if e := row.Scan(&key, &kind, &seconds, &since, &active, &beat, &b, &scheme, &rule.Status, &rule.Contains); e != nil {
 			return e
 		}
 		n := index[key]
@@ -512,6 +512,8 @@ func readLatest(tx *sql.Tx, space string, c *catalog, now int64) error {
 			// Only the current view changes. Never synthesize a sample or resolve an incident.
 			v = point{At: v.At, State: "unknown", Text: "检查延迟 · 上次正常，等待最新结果"}
 		}
+		// Initial polls are due immediately. Bound the grace period even for daily checks.
+		n.FirstPending = v.State == "" && since > 0 && now-since <= min(seconds, 300)+min(30, max(15, seconds/10))
 		if v.State != "" {
 			n.Latest = &v
 			if kind == "dns" {

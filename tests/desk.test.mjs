@@ -246,3 +246,21 @@ test('快照换版、容器替换、宿主机项目列表变化不重复提醒�
   assert.notEqual(signature(n), signature({ ...n, source: 'dns' }))
   assert.equal(signature({ ...n, kind: 'host' }), signature({ ...n, kind: 'host', projects: ['new'] }))
 })
+
+test('生产推荐保留跨环境共享节点，只剪掉测试归属',()=>{
+  const titles = ['alpha', 'alpha-test', 'bravo']
+  const stacks = titles.map((t, i) => scanFor('vps', t, ['alpha.example', 'test.alpha.example', 'bravo.example'][i]))
+  const candidates = stacks.flatMap(({scan}, i) => scan.graph.candidates.slice(0, 3).map(n => ({
+    ...n, key: titles[i] + '/' + n.kind, name: n.kind === 'container' ? titles[i] : n.name,
+  })))
+  for (const key of ['caddy', 'host'])
+    candidates.push({ key, name: key, kind: key === 'host' ? 'host' : 'container', projects: titles, recommended: true })
+  const rows = discover([], [{items: stacks.flatMap(s => s.items), scan: {revision: 1, graph: {host: 'vps', candidates}}}])
+  const prod = recommendedDraft(rows, catalog, true, false)
+  assert.equal(prod.Picks.length, 8)
+  assert.deepEqual(prod.Picks.find(p => p.Key === 'caddy').Projects, ['alpha', 'bravo'])
+  assert.ok(prod.Picks.every(p => !p.Projects.includes('alpha-test')))
+  const all = recommendedDraft(rows, catalog, true, true)
+  assert.equal(all.Picks.length, 11)
+  assert.equal(all.Picks.find(p => p.Key === 'host').Projects.length, 3)
+})

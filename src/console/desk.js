@@ -16,12 +16,16 @@ const testName = /(^|[._ -])(dev|development|test|qa|testing|stage|staging|previ
 const distinct = (names) => [...new Set(names.filter(Boolean))]
 const platformFamily = ({ Provider: provider, Snapshot: n }) =>
   JSON.stringify([provider, n.Project || '', provider === 'railway' ? '' : n.ID])
+function testingTitle(title, catalog) {
+  const stage = catalog.projects.find(p => p.title === title)?.stage
+  return stage ? stage === 'testing' : testName.test(title) || /测试$/.test(title)
+}
 const isTest = n => testName.test(n.Env) || testName.test(n.Label) || /预览|测试/.test(n.Label)
 // Match only verified entry points or a provider's stable project/environment identity.
 // A binding can justify a proposed owner, never an application call.
 function associate(catalog, stacks, sources) {
   const existing = new Map(catalog.projects.map(p => [p.title, p]))
-  const testing = t => existing.get(t)?.stage ? existing.get(t).stage === 'testing' : testName.test(t) || /测试$/.test(t)
+  const testing = t => testingTitle(t, catalog)
   const apps = (catalog.hosted || []).filter(a => !a.Issue)
   const owner = a => catalog.projects.find(p => p.id === a.Project)?.title
   const claims = new Map()
@@ -261,10 +265,7 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     if (n.memory === 'assign') n.titles = owners
     n.test =
       n.test ||
-      n.titles.some(
-        (t) =>
-          testName.test(t) || /测试$/.test(t) || catalog.projects.some((p) => p.title === t && p.stage === 'testing'),
-      )
+      (n.titles.length > 0 && n.titles.every(t => testingTitle(t, catalog)))
     const taskHint =
       unit && /-(?:backup|renew|crawl|pull|reconcile|expire|repair|audit|watch|boot|recover)(?:-|\.)/.test(n.name)
     const duplicate = n.host && ['site','domain','certificate'].includes(n.kind) && n.titles.length &&
@@ -355,8 +356,11 @@ export function previewCoverage(nodes) {
 }
 
 // The returned selection is a draft for the server's rollback-only preview.
-export function recommendedDraft(rows, catalog, owner) {
+export function recommendedDraft(rows, catalog, owner, includeTest = true) {
   const selected = rows.filter(n => ['项目建议','共享资源'].includes(n.bucket))
+    .map(n => includeTest || n.test || n.titles.length < 2 ? n :
+      { ...n, titles: n.titles.filter(t => !testingTitle(t, catalog)) })
+    .filter(n => n.titles.length && (includeTest || !n.test))
     .sort((a,b) => a.key.localeCompare(b.key))
   const Picks = selected.map(n => ({ Key: n.key, Host: n.host || '', Revision: n.revision || 0, Projects: n.titles }))
   const pairs = []

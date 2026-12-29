@@ -474,8 +474,16 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const map = coverageMap(catalog)
   const gaps = resources.filter(n=>map.get(n.key)?.group==='监控盲区')
   const blind = gaps.length
+  const first = resources.filter(n => n.firstPending).length
+  function scopeCount(names) {
+    const affected = projects.filter(p => names.has(p.title))
+    const businesses = new Set(affected.map(p => p.parent || p.id))
+    return affected.some(p => p.stage)
+      ? businesses.size + ' 个项目 · ' + names.size + ' 个环境'
+      : names.size + ' 个项目'
+  }
   const coverageText = [count+' 项有近期读数', daily.waiting && daily.waiting+' 项按需等待',
-    unknown > daily.waiting && (unknown-daily.waiting)+' 项缺少有效读数'].filter(Boolean).join('，')
+    first && first+' 项等待首检', unknown > daily.waiting+first && (unknown-daily.waiting-first)+' 项缺少有效读数'].filter(Boolean).join('，')
   const external = probeOverview(catalog.probes)
   return (
     <div className="dailyMonitor">
@@ -490,12 +498,12 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
               : !projects.length
                 ? resources.length ? '尚未关联业务项目' : '接入网址或服务器'
                 : !monitored ? '还未启用监控'
-                  : count ? '当前没有活动告警' : '暂无有效读数'}
+                  : count ? '当前没有活动告警' : first === monitored ? '正在进行首次检查' : '暂无有效读数'}
           </h2>
           <p>
             {lead
               ? (pending[0].projects.size ? '可能影响 ' + [...pending[0].projects].slice(0, 2).join('、') +
-                  (pending[0].projects.size > 2 ? ' 等 ' + pending[0].projects.size + ' 个项目' : '') : '暂未确认受影响项目') +
+                  (pending[0].projects.size > 2 ? ' 等，涉及 ' + scopeCount(pending[0].projects) : '') : '暂未确认受影响项目') +
                   ' · 首次发生 ' + when(lead.Opened)
               : !projects.length
                 ? resources.length ? coverageText : '输入公网网址，或安装 Agent 发现服务。'
@@ -610,7 +618,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
               <span>
                 <b>{e.Message}</b>
                 <small>
-                  {index.get(e.Key)?.name} · {when(e.Opened)} · {affected.size} 个项目{count > 1 && ' · 合并 ' + count + ' 条'}
+                  {index.get(e.Key)?.name} · {when(e.Opened)} · {scopeCount(affected)}{count > 1 && ' · 合并 ' + count + ' 条'}
                 </small>
               </span>
               <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
