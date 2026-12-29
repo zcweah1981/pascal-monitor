@@ -141,6 +141,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   const [name, label, guide, link] = platforms[provider]
   const current = catalog.projects.find(p => p.id === projectID) || catalog.projects[0]
   const editable = data.Role !== 'viewer'
+  const [match,search]=useState('')
   const apps = (catalog.hosted || []).filter(a => !project || a.Project === project.id)
   function reset(next) {
     setToken(''); setScope(''); setTable(''); list([]); include([]); choose(null); view(null); warn(''); show(next)
@@ -257,12 +258,16 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       </>}
     </fieldset>}
     {error && <p className="red" role="alert">{error}</p>}
-    {!connect?.provider && apps.map(app => {
+    {!project && !connect?.provider && !!apps.length && <>
+      <small>已授权范围 · 按服务和环境列出。平台未返回账号邮箱时，请按项目核对。</small>
+      <input type="search" aria-label="查找已授权服务" placeholder="服务商、服务或环境" value={match} onChange={e=>search(e.target.value)}/>
+    </>}
+    {!connect?.provider && apps.filter(a=>project || [platforms[a.Provider][0],a.Snapshot.Name,a.Snapshot.Label].join(' ').toLowerCase().includes(match.trim().toLowerCase())).map(app => {
       const owner = catalog.projects.find(p => p.id === app.Project)
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
-        <summary>{platforms[app.Provider][0]} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
+        <summary>{platforms[app.Provider][0]} · {owner?.title} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
         <div className="hostedBody">
           <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。

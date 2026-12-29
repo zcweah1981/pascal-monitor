@@ -43,10 +43,10 @@ function matches(n, text) {
     .toLowerCase()
     .includes(text.toLowerCase().trim())
 }
-export function Table({ items, columns, values, select, renderLast, filters, filterKey, inline, expanded, detail }) {
+export function Table({ items, columns, values, select, renderLast, filters, filterKey, inline, expanded, detail, pageSize }) {
   const [filter, set] = useState('')
   const rows = items.filter((x) => !filter || values(x)[1] === filter)
-  const table = useTable(rows, columns, values, filterKey ?? filter)
+  const table = useTable(rows, columns, values, filterKey ?? filter, pageSize)
   const options = [...new Set(items.map((x) => values(x)[1]))]
   return (
     <>
@@ -99,18 +99,94 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
   )
 }
 
-export function Topology({ scan, model, query, node, set, detail, children, proofs = [] }) {
+// Only draw relationships supplied by the catalog. Layout order is not evidence of a call.
+function SiteMap({ model, scan, node, proofs, query, card }) {
+  const board = useRef(null)
+  const [lines, draw] = React.useState([])
+  const sections = ['站点入口', '主机与托管', '应用与服务', '数据与任务']
+  const column = n => ['domain','certificate','site'].includes(n.kind) ? 0
+    : ['host','platform'].includes(n.kind) ? 1 : ['database','job'].includes(n.kind) ? 3 : 2
+  const nodes = [...new Map(model.nodes.map(n => [n.key, n])).values()]
+  const hosts = new Map(nodes.filter(n=>n.kind==='host').map(n=>[n.host || n.name,n.key]))
+  const keys = new Set(nodes.map(n=>n.key))
+  const edges = new Map()
+  function connect(a,b,type) {
+    if (!a || !b || a===b || !keys.has(a) || !keys.has(b)) return
+    const key = JSON.stringify([a,b].sort())
+    if (!edges.has(key)) edges.set(key,{a,b,type})
+  }
+  for (const e of scan.graph.edges) connect(e.from,e.to,'依赖')
+  for (const p of proofs) connect(p.left.key,p.right.key,'配置')
+  for (const n of nodes) if (n.host && !['domain','certificate'].includes(n.kind))
+    connect(hosts.get(n.host),n.key,'承载')
+  const adjacent = new Set([node.key])
+  for (const {a,b} of edges.values()) {
+    if (a===node.key) adjacent.add(b)
+    if (b===node.key) adjacent.add(a)
+  }
+  const shown = nodes.filter(n=>!query || matches(n,query) || adjacent.has(n.key))
+  const groups = sections.map((title,i)=>({title,items:shown.filter(n=>column(n)===i)})).filter(g=>g.items.length)
+  const order = ['domain','certificate','site']
+  if (groups[0]?.title===sections[0]) groups[0].items.sort((a,b)=>a.name.split('/')[0].localeCompare(b.name.split('/')[0]) || order.indexOf(a.kind)-order.indexOf(b.kind))
+  const sequence = groups.flatMap(g=>g.items)
+  React.useLayoutEffect(()=>{
+    const viewport=board.current.parentElement
+    const card=board.current.querySelector('[aria-pressed=true]')
+    if (!card) return
+    const a=viewport.getBoundingClientRect(), b=card.getBoundingClientRect()
+    if (b.top<a.top || b.bottom>a.bottom) viewport.scrollTop+=b.top-a.top-36
+    if (b.left<a.left || b.right>a.right) viewport.scrollLeft+=b.left-a.left-12
+  },[node.key])
+  const geometry = JSON.stringify([sequence.map(n=>[n.key,n.name,n.latest?.State]),[...edges.values()],node.key])
+  React.useLayoutEffect(()=>{
+    const root=board.current
+    function layout(){
+      const box=root.getBoundingClientRect()
+      const positions=new Map([...root.querySelectorAll('.scanNode')].map((el,i)=>[sequence[i].key,{...sequence[i],rect:el.getBoundingClientRect()}]))
+      const paths=[]
+      for(const {a,b,type} of edges.values()){
+        let from=positions.get(a),to=positions.get(b)
+        if (!from || !to) continue
+        const active=a===node.key || b===node.key
+        if(from.rect.left>to.rect.left) [from,to]=[to,from]
+        const same=from.rect.left===to.rect.left
+        if(same && !active && from.kind!=='domain') continue
+        const x=from.rect.right-box.left,y=from.rect.top+from.rect.height/2-box.top
+        const u=(same?to.rect.right:to.rect.left)-box.left,v=to.rect.top+to.rect.height/2-box.top
+        const mid=same?x+19:(x+u)/2
+        const ok=from.latest?.State==='ok' && to.latest?.State==='ok'
+        paths.push({d:'M'+x+' '+y+' C'+mid+' '+y+' '+mid+' '+v+' '+u+' '+v,active,ok,type})
+      }
+      draw(paths.sort((a,b)=>Number(a.active)-Number(b.active)))
+    }
+    layout()
+    const observer=new ResizeObserver(layout)
+    observer.observe(root)
+    return ()=>observer.disconnect()
+  },[geometry])
+  return <>
+    <div className="between"><b>站点拓扑</b><small>实线为依赖，虚线为承载或平台配置 · 选择节点查看关联</small></div>
+    <div className="siteScroll"><div className="siteMap" ref={board}>
+      <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-link={l.type==='依赖'} data-ok={l.ok}/>)}</svg>
+      {groups.map(g=><section key={g.title}><small>{g.title} · {g.items.length}</small>
+        {g.items.map(n=>card(n))}
+      </section>)}
+    </div></div>
+  </>
+}
+
+export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false }) {
   const panel = useRef()
   const canvas = useRef()
   const previous = useRef(node.key)
   useEffect(() => {
-    if (node.key !== previous.current && node.checks && getComputedStyle(panel.current).position !== 'static')
+    if (!siteMap && node.key !== previous.current && node.checks && getComputedStyle(panel.current).position !== 'static')
       canvas.current.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest', inline:'nearest'})
     previous.current = node.key
   }, [node.key])
   function inspect(key) {
     set(key)
-    if (getComputedStyle(panel.current).position === 'static') panel.current.scrollIntoView({ block: 'nearest' })
+    if (!siteMap && getComputedStyle(panel.current).position === 'static') panel.current.scrollIntoView({ block: 'nearest' })
   }
   const hasMatch = (p) => p.chain.some((n) => matches(n, query))
   const links = model.links.filter(hasMatch)
@@ -169,8 +245,8 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
     )
   }
   return (
-    <div className="scanGrid">
-      <div className="scanCanvas" ref={canvas}>
+    <div className={'scanGrid'+(siteMap?' siteGrid':'')}>
+      {siteMap ? <SiteMap {...{model,scan,node,proofs,query,card}}/> : <div className="scanCanvas" ref={canvas}>
         {links.map((p,i) => path(p,i))}
         {lanes.map(({ name, host, paths, other }) => (
           <section className="hostLane" key={name || 'scan'}>
@@ -193,7 +269,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         {!links.length && !lanes.length && (
           <small>{query ? '没有匹配的路径' : '暂未发现可连接的服务，请核对采集范围。'}</small>
         )}
-      </div>
+      </div>}
       <aside className="scanDetail" ref={panel}>
         <small>节点详情　/　{kinds[node.kind]}</small>
         <h3>
@@ -203,7 +279,9 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         <strong className={node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
           {describe(node, scan)}
         </strong>
-        {node.checks && !!connections.length && <small>虚线框标出直接相连的 {connections.length} 个节点</small>}
+        {siteMap && children}
+        <details open={!siteMap}><summary>{siteMap ? '关联资源与识别依据' : '识别依据'}</summary>
+        {node.checks && !!connections.length && <small>直接相连的 {connections.length} 个节点</small>}
         {!!node.latest?.Task?.trigger && <small>最近触发 · {new Date(node.latest.Task.trigger*1000).toLocaleString('zh-CN')}</small>}
         {!!node.latest?.Task?.next && <small>计划触发 · {new Date(node.latest.Task.next*1000).toLocaleString('zh-CN')}</small>}
         {!!node.latest?.TaskEnded && <small>最近完成 · {new Date(node.latest.TaskEnded*1000).toLocaleString('zh-CN')}</small>}
@@ -214,7 +292,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
             return <button key={peer.key} onClick={() => set(peer.key)}>{type} · {peer.name}</button>
           })}
         </div>}
-        {children}
+        {!siteMap && children}
         <p>{scan.trial && (node.provider || node.evidence === 'public-url') ? '本次预览包含的' + (node.provider || '公网') + '资源' : evidence(node)}</p>
         <div>归属 · {node.projects.join('、') || '待确认'}</div>
         {node.checks ? (
@@ -247,6 +325,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
             ))}
           </div>
         )}
+        </details>
         {detail && (
           <button className="border" onClick={detail}>
             查看资源明细 <ArrowRight />

@@ -11,16 +11,21 @@ export function CapacityNotice({catalog,go}) {
   const item = ({node,risks,growing,projects}) =>
     <button className="item" key={node.key} onClick={()=>go('resources',node.key)}>
       <span><b>{node.name} · {risks.join('、') || growing.length+' 个容器用量增长'}</b>
+        <small>{node.latest?.Disk != null && '根分区已用 '+node.latest.Disk.toFixed(1)+'% · '}
+          {node.capacity?.Root && '可用 '+volume(node.capacity.Root.availableBytes)+' · '}
+          {node.capacity?.Disk && '近一天 '+change(node.capacity.Disk.Change)+' · '}</small>
         <small>{projects.length ? '关联 '+projects.length+' 个项目或环境' : '暂无已确认项目'}
           {risks.length>0 && growing.length>0 ? ' · '+growing.length+' 个容器用量增长' : ''}</small>
       </span>
       <span>查看趋势 →</span>
     </button>
-  return <section className="scanGroups" aria-label="容量提醒">
+  return <details className="briefStats" aria-label="容量提醒">
+    <summary>
     <b className={alert?'warn':''}>{alert?'容量预警 · '+alert+' 台主机':'容器用量变化'}</b>
+    · 展开查看实际用量与趋势</summary>
     {rows.slice(0,3).map(item)}
     {rows.length>3 && <details><summary>另有 {rows.length-3} 台主机</summary>{rows.slice(3).map(item)}</details>}
-  </section>
+  </details>
 }
 
 function metric(name, v) {

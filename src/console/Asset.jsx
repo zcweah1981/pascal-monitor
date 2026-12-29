@@ -2,7 +2,7 @@ import { JobEvidence, ReceiptHealth } from '../Jobs'
 import React, { useEffect, useRef, useState } from 'react'
 import { origin, describe, evidence, impactPaths, kinds } from './discovery.js'
 import { Table } from './Discovery.jsx'
-import { Trend, when } from './Monitor.jsx'
+import { IncidentBody, Reference, Trend, when } from './Monitor.jsx'
 import { compareChecks, localCheck } from './vantage.js'
 
 const percent = (n) => (n == null ? '暂无读数' : Number(n.toFixed(2)) + '%')
@@ -163,7 +163,24 @@ function Related({ n, catalog, go }) {
   )
 }
 
-function History({ events, go }) {
+export function AssetSummary({node, data, go, locate}) {
+  const device=data.Devices?.find(d=>d.Host===node.host)
+  const rows=readings(node,device).filter(([,v])=>typeof v==='string' || typeof v==='number')
+  return <div>
+    <div className="assetFacts">
+      {node.kind==='domain' && <span><small>注册商</small>未提供</span>}
+      {rows.map(([k,v])=><span key={k}><small>{k}</small>{v}</span>)}
+      <span><small>最近采样</small>{when(node.latest?.At)}</span>
+      <Reference node={node}/>
+    </div>
+    <div className="row"><button className="border" onClick={()=>go('resources',node.key)}>进入资源详情</button>
+      <button onClick={locate}>定位拓扑</button></div>
+  </div>
+}
+
+function History({ events, go, data, request, catalog, resource }) {
+  const [id,select]=useState('')
+  const event=events.find(e=>e.ID===id)
   const [query, search] = useState('')
   const values = (e) => [e.Message, phases[e.Phase], when(e.Opened), when(e.Ended), e.Actor || '—']
   return (
@@ -185,7 +202,8 @@ function History({ events, go }) {
             )}
             columns={['事件', '处理状态', '触发时间', '结束时间', '确认人']}
             values={values}
-            select={e => go('events', e.ID)}
+            inline expanded={event} select={e=>select(e===event?'':e.ID)}
+            detail={event && <IncidentBody key={event.ID} {...{event,resource,request,catalog,go}} edit={data.Role!=='viewer'} space={data.Space}/>}
           />
         </>
       )}
@@ -471,7 +489,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
         ) : <p>此资源仅登记，未启用监控。</p>
       )}
       {!n.lifecycle && <Related n={n} catalog={catalog} go={go} />}
-      {info && <History go={go} events={info.Events || []} />}
+      {info && <History {...{go,data,request,catalog}} resource={n} events={info.Events || []} />}
     </section>
   )
 }

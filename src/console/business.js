@@ -160,5 +160,5 @@ export function deploymentRows(list) {
 
 /** @param {Project} p */
 export function scopeLabel(p) {
-  return !p.stage ? p.title : p.title + (p.stage === 'testing' ? ' · 测试' : ' · 生产')
+  return !p.stage || (p.stage === 'testing' ? /测试$/ : /生产$/).test(p.title) ? p.title : p.title + (p.stage === 'testing' ? ' · 测试' : ' · 生产')
 }

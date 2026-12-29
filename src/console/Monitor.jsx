@@ -127,6 +127,23 @@ function SiteChanges({ rows }) {
   </section>
 }
 
+// 仅供阅读趋势，告警始终以服务端策略为准。
+const bands = {CPU:[75,90], Memory:[80,90], Disk:[80,95], MS:[500,1000], Days:[30,7]}
+export function Reference({node, metric, last}) {
+  const key = metric || (node.kind === 'site' ? 'MS' : node.kind === 'certificate' ? 'Days' : node.kind === 'host' ? 'CPU' : '')
+  const x = last ?? node?.latest?.[key]
+  if (!bands[key] || !Number.isFinite(x) || (!metric && node.latest.State === 'unknown')) return null
+  const [a,b] = bands[key], days = key === 'Days'
+  const grade = days ? x <= b ? 2 : x <= a ? 1 : 0 : x >= b ? 2 : x >= a ? 1 : 0
+  const pos = grade === 0 ? 50*(days?a/x:x/a) : grade === 1 ? 50+25*(x-a)/(b-a) : 75+25*(days?1-x/b:1-b/x)
+  const unit=fields[key][1]
+  return <span className="reference" title={({MS:'一次网站检查的耗时，越低越快。',Days:'证书剩余有效期，越少越需关注。',Disk:'根分区已用空间占比。',CPU:'处理器使用比例。',Memory:'内存使用比例。'}[key])+'分段标尺仅供参考，黄色为需关注，红色为严重。实际告警按生效策略判断。'}>
+    <span>{fields[key][0]} {fixed(x)} {unit} · 参考{['正常','需关注','严重'][grade]}</span>
+    <i style={{'--position':Math.min(99,Math.max(1,pos))+'%'}}/>
+    <span>正常{days?'＞':'＜'}{a} · 严重{days?'≤':'≥'}{b} {unit}</span>
+  </span>
+}
+
 function MetricRange({ metric, policy, point }) {
   const explanation = {
     CPU: '处理器的使用比例，持续偏高可能拖慢请求。',
@@ -142,7 +159,7 @@ function MetricRange({ metric, policy, point }) {
   const expiry = metric === 'Days'
   const outside = expiry ? last < limit : last >= limit
   return <div className="metricRange" title={explanation}>
-    <b>{fields[metric][0]} · {fixed(last)} {unit}</b>
+    <Reference metric={metric} last={last}/>
     {limit > 0 ? <span className={outside ? 'warn' : ''}>当前策略 · {expiry ? '低于' : '达到'} {limit} {unit} 提醒 · {outside ? '超出参考范围' : '范围内'}</span>
       : <small>{explanation}</small>}
   </div>
@@ -150,7 +167,7 @@ function MetricRange({ metric, policy, point }) {
 
 export function Trend({ resource, space, request, expanded = false, cursor = 0, recent, shared, policy }) {
   const [localResolution, precision] = useState(''),
-    [localPeriod, localRange] = useState(1),
+    [localPeriod, localRange] = useState(['certificate','domain'].includes(resource.kind) ? 24 : 1),
     [metric, choose] = useState(''),
     [rows, set] = useState(null),
     [failed, warn] = useState(false)
@@ -372,6 +389,52 @@ function GapNotice({ data, gaps, go, request, brief, reload }) {
   </div>
 }
 
+export function IncidentBody({event, resource, space, request, catalog, go, edit, children}) {
+  const [log,setLog] = useState(null)
+  useEffect(()=>{
+    if (!edit) return
+    let current=true
+    request('notifications',{space,operation:'incident',target:event.ID})
+      .then(r=>{ if(current) setLog(r.Notify.Log || []) })
+      .catch(()=>{ if(current) setLog(false) })
+    return ()=>{current=false}
+  },[space,event.ID,event.Phase,edit])
+  return <>
+    <p>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : '仍在持续'} · 持续约 {Math.max(1,Math.ceil(((event.Ended || Date.now()/1000)-event.Opened)/60))} 分钟</p>
+    {children || <ol><li>{when(event.Opened)} · {event.Message}</li>
+      {event.Actor && <li>{event.Actor} 已确认</li>}
+      {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}</ol>}
+    {edit && <details><summary>本组投递 · {log===null?'读取中':log===false?'无法读取':log.length? (log[0].Receipt?'接收端已回执':delivery[log[0].Status]):'暂无记录'}</summary>
+      <small>渠道接受不代表最终收件。以下为同组通知。</small>
+      {log && log.map(r=><p key={r.ID}>{when(r.Created)} · {channels[r.Channel]} · {r.Receipt?'接收端已回执':delivery[r.Status]}</p>)}
+    </details>}
+    {resource && <Trend resource={resource} space={space} request={request} cursor={event.Opened}/>}
+    <small>下方按当前依赖分析可能影响。事发关系以项目事件时间树中的历史回放为准。</small>
+    <Impact {...{event,catalog,go}}/>
+    <button className="border" onClick={()=>go('events',event.ID)}>处理与投递记录</button>
+  </>
+}
+
+function Recoveries({data,request,catalog,go,edit}) {
+  const [rows,setRows]=useState(null)
+  const [active,select]=useState('')
+  useEffect(()=>{
+    let current=true
+    request('catalog',{space:data.Space}).then(r=>{
+      if(current) setRows((r.Catalog.events || []).filter(e=>e.Phase==='resolved' && e.Ended>=Date.now()/1000-86400).sort((a,b)=>b.Ended-a.Ended))
+    }).catch(()=>{if(current)setRows(false)})
+    return ()=>{current=false}
+  },[data.Space])
+  if (!rows?.length) return <p>{rows===null?'正在读取恢复记录…':rows===false?'读取失败':'当前事件列表中没有近期恢复记录'}</p>
+  return rows.slice(0,5).map(event=>{
+    const resource=catalog.resources.find(n=>n.key===event.Key)
+    return <details key={event.ID} name="recoveries" className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
+      <summary>{resource?.name} · {event.Message} · 恢复 {when(event.Ended)}</summary>
+      {active===event.ID && <IncidentBody {...{event,resource,request,catalog,go,edit}} space={data.Space}/>}
+    </details>
+  })
+}
+
 export function Monitor({ initial, catalog, data, query, request, page, go, Table, reload }) {
   const { projects, resources } = catalog,
     events = catalog.events || []
@@ -420,7 +483,9 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
     }
   }
   const daily = page === 'daily' ? briefing(catalog, time) : null
-  const groupsPage = useTable(daily?.pending || [], [], null, data.Space)
+  const [showRecent,recent] = useState(false)
+  const [active,selectIncident] = useState('')
+  const groupsPage = useTable(daily?.pending?.slice(1) || [], [], null, data.Space)
   if (page === 'events')
     return (
       <div className="scanPage">
@@ -429,7 +494,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           <section className="briefing">
             <div>
               <small>
-                {phase[event.Phase]} · {when(event.Opened)}
+                {phase[event.Phase]} · 触发 {when(event.Opened)}{event.Ended ? ' · 结束 '+when(event.Ended) : ''}
               </small>
               <h2>
                 {item?.name} · {event.Message}
@@ -504,7 +569,8 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       ? businesses.size + ' 个项目 · ' + names.size + ' 个环境'
       : names.size + ' 个项目'
   }
-  const coverageText = [count+' 项有近期读数', daily.waiting && daily.waiting+' 项按需等待',
+  const reuse = resources.filter(n=>map.get(n.key)?.group==='可复用检查').length
+  const coverageText = [count+' 项有近期读数', reuse && reuse+' 项可复用检查', daily.waiting && daily.waiting+' 项按需等待',
     first && first+' 项等待首检', unknown > daily.waiting+first && (unknown-daily.waiting-first)+' 项缺少有效读数'].filter(Boolean).join('，')
   const external = probeOverview(catalog.probes)
   return (
@@ -539,6 +605,33 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           {lead ? '查看影响路径' : singleSite ? '查看项目拓扑' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
         </button>
       </section>
+      <div className="row">
+        {edit && !!projects.length && <button className="border" onClick={()=>go('discovery')}>＋ 添加监控</button>}
+        <button onClick={()=>go('events')}>全部事件 · 待处理 {catalog.brief?.Groups ?? pending.length} 组</button>
+        {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近 24 小时恢复 {recovered} 条 {showRecent?'▴':'▾'}</button>}
+      </div>
+      {showRecent && !!recovered && <section><small>最近恢复的 5 条</small><Recoveries {...{data,request,catalog,go,edit}}/></section>}
+      {lead && <details className="incidentSteps" name="brief-events" onToggle={e=>{if(e.currentTarget.open)selectIncident(lead.ID);else selectIncident(old=>old===lead.ID?'':old)}}>
+        <summary>展开本次告警 · 时间树与影响</summary>
+        {active===lead.ID && <IncidentBody event={lead} resource={target} space={data.Space} {...{request,catalog,go,edit}}/>}
+      </details>}
+      {pending.length>1 && <section><b>其他待处理 · {pending.length-1} 组</b>
+          {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
+          {groupsPage.items.map(({ event: e, projects: affected, count }) => (
+            <details key={e.ID} className="incidentSteps" name="brief-events" onToggle={ev=>{if(ev.currentTarget.open)selectIncident(e.ID);else selectIncident(old=>old===e.ID?'':old)}}><summary className="item between">
+              <span>
+                <b>{e.Message}</b>
+                <small>
+                  {index.get(e.Key)?.name} · {when(e.Opened)} · {scopeCount(affected)}{count > 1 && ' · 合并 ' + count + ' 条'}
+                </small>
+              </span>
+              <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
+            </summary>
+              {active===e.ID && <IncidentBody event={e} resource={index.get(e.Key)} space={data.Space} {...{request,catalog,go,edit}}/>}
+            </details>
+          ))}
+          {groupsPage.pager}
+      </section>}
       {singleSite && <div className="taskSummary" role="group" aria-label="网址监控结果">
         <div className="between row">
           <b>{site.name}</b>
@@ -610,13 +703,13 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         </button>
       )}
       </details>
-      <div className="split">
         <section>
           <h2>项目状态</h2>
-          {groups.map(({ p, nodes }) => {
+          {groups.filter(({p})=>!p.parent || !groups.some(g=>g.p.id===p.parent)).map(({ p, nodes }) => {
+            const tests=groups.filter(g=>g.p.parent===p.id)
             const status = summary(nodes)
             return (
-              <button className="item between" key={p.id} onClick={() => go('projects', p.id)}>
+              <div className="briefProject" key={p.id}><button className="item between" onClick={() => go('projects', p.id)}>
                 <span>
                   <b>{scopeLabel(p)}</b>
                   <small>
@@ -626,54 +719,28 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
                 <ProjectTrend nodes={nodes} trends={catalog.brief?.Trends} />
                 <span className={'tag ' + tone(status)}>{status}</span>
               </button>
+              {tests.map(t=><button key={t.p.id} className="row" onClick={()=>go('projects',t.p.id)}>↳ {scopeLabel(t.p)} · {summary(t.nodes)}</button>)}</div>
             )
           })}
           {!groups.length && <small>暂无匹配的项目</small>}
         </section>
-        <section>
-          <div className="between">
-            <h2>待处理 · {catalog.brief?.Groups ?? pending.length} 组</h2>
-            <button onClick={() => go('events')}>
-              全部事件 <ArrowRight />
-            </button>
-          </div>
-          {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
-          {groupsPage.items.map(({ event: e, projects: affected, count }) => (
-            <details key={e.ID} className="incidentSteps" name="brief-events"><summary className="item between">
-              <span>
-                <b>{e.Message}</b>
-                <small>
-                  {index.get(e.Key)?.name} · {when(e.Opened)} · {scopeCount(affected)}{count > 1 && ' · 合并 ' + count + ' 条'}
-                </small>
-              </span>
-              <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
-            </summary>
-              <p>{when(e.Opened)} · {e.Message}</p>
-              {e.Actor && <p>{e.Actor} 已确认</p>}
-              <p>可能影响 · {[...affected].join('、') || '归属待核对'}</p>
-              <button className="border" onClick={() => go('events',e.ID)}>查看影响与处理告警</button>
-            </details>
-          ))}
-          {groupsPage.pager}
-          {!pending.length && <small>没有待处理事件</small>}
-        </section>
-      </div>
     </div>
   )
 }
 
 function ProjectTrend({ nodes, trends }) {
-  const n = nodes.find((n) => n.latest?.MS != null) || nodes.find((n) => n.latest?.CPU != null)
+  const n = nodes.find(n=>n.kind==='site' && n.latest?.MS!=null) || nodes.find(n=>n.kind==='host' && n.latest?.CPU!=null) || nodes.find(n=>n.latest?.MS!=null || n.latest?.CPU!=null)
   const samples = trends?.[n?.key] || []
-  if (!n || !samples.length) return null
+  if (!n || n.latest.State==='unknown') return null
+  if (!samples.length) return <Reference node={n}/>
   const m = n.latest.MS != null ? 'MS' : 'CPU'
   return (
-    <span className="projectSpark" title={n.name + ' · ' + fields[m][0]}>
+    <><span className="projectSpark" title={n.name + ' · ' + fields[m][0]}>
       <Spark points={samples} metric={m} small />
       <small>
         {n.name} · {fields[m][0]}
       </small>
-    </span>
+    </span><Reference node={n}/></>
   )
 }
 

@@ -176,11 +176,17 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             </div>
           )}
         {manualPage ? <>
-          <h2>选择要检查的对象</h2>
-          <div className="entryOptions">
-            {['网站','API 接口','域名与 DNS','SSL 证书', ...Object.keys(jobs)].map(name =>
-              <button key={name} className="border" onClick={() => open(name)}>{name}</button>)}
-          </div>
+          {[
+            ['公网检查 · 输入网址或域名即可', ['网站','API 接口','域名与 DNS','SSL 证书'],
+              ['首页能否打开、响应速度','接口状态码与耗时','解析是否正常、注册到期','HTTPS 有效性与到期']],
+            ['服务与任务 · 选择已有项目，按提示配置检查或回执', Object.keys(jobs),
+              ['检查 TCP 端口或 HTTP 路径','只读检查连接与队列','任务有没有按时完成','接收助手的执行结果']]
+          ].map(([title,names,tips]) => <section key={title}>
+            <h2>{title}</h2>
+            <div className="entryOptions">{names.map((name,i) =>
+              <button key={name} className="border" aria-label={name} onClick={() => open(name)}><b>{name}</b><small>{tips[i]}</small></button>)}
+            </div>
+          </section>)}
           <details><summary>其他方式</summary><button onClick={() => open('manual')}>手动创建空项目</button></details>
         </> : cloud ? <>
           <div className="between"><small>按账号维护只读授权，确认监控前可先核对发现结果。</small>
@@ -287,7 +293,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
               <button type="button" onClick={() => open('')}>
                 取消
               </button>
-              <button className="primary">识别网址</button>
+              <button className="primary">{['SSL 证书','域名与 DNS','API 接口'].includes(mode) ? '识别'+mode : '识别网址'}</button>
             </div>
           </form>
         ))}

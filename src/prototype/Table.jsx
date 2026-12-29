@@ -1,10 +1,10 @@
 import React, { useState } from 'react'
 import { ArrowsLeftRight } from '@phosphor-icons/react'
 
-export function useTable(rows, columns, values, filterKey) {
+export function useTable(rows, columns, values, filterKey, pageSize = 10) {
   const [sort, order] = useState(null)
   const [cursor, move] = useState({ page: 0 })
-  const pages = Math.ceil(rows.length / 10)
+  const pages = Math.ceil(rows.length / pageSize)
   const page = cursor.key === filterKey ? Math.max(0, Math.min(cursor.page, pages - 1)) : 0
   if (cursor.page !== page) move({ key: filterKey, page })
   const sorted =
@@ -54,5 +54,5 @@ export function useTable(rows, columns, values, filterKey) {
       {sort && <button onClick={() => change(sort.index)}>{sort.direction === 1 ? '升序' : '降序'}</button>}
     </div>
   )
-  return { headers, pager, sortMenu, items: sorted.slice(page * 10, (page + 1) * 10) }
+  return { headers, pager, sortMenu, items: sorted.slice(page * pageSize, (page + 1) * pageSize) }
 }

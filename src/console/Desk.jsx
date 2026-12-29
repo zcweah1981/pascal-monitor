@@ -312,7 +312,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const groups = new Map()
   for (const n of categories.get(scope) || []) {
     const group = n.bucket === '待核对' && n.problem && !n.memory
-      ? '待确认归属 · ' + (n.host || n.source) + ' · ' + n.name
+      ? '待确认归属 · ' + (n.host || n.source)
       : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
         ? n.bucket + ' · ' + (n.host || n.source)
         : n.titles.length > 1 ? '共享资源' : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
@@ -499,7 +499,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
       )}
       <div className="between">
         <h2 ref={heading}>
-          <TreeStructure /> 按项目核对
+          <TreeStructure /> {pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
         </h2>
         {scoped && !validTrial && <button className="border" onClick={() => { showAll(!all); focus('待处理'); search('') }}>
           {all ? '仅看当前来源' : '合并核对所有来源'}
@@ -527,8 +527,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
             }} />)}
           {uncertain.filter(n=>n.service && !n.stale && !n.changed).map(n=>{
             const owners=selected.get(n.key)?.Projects || []
-            return <div className="taskSummary" key={n.key}>
-              <b>哪些项目使用 {n.name}？</b>
+            return <details key={n.key}>
+              <summary>哪些项目使用 {n.name}？{owners.length>0 && ' · 已选 '+owners.length+' 个项目'}</summary>
               <small>{n.source} · 不确定可暂不选。共用一份检查，首项为主归属。选择项目后仍需核对调用方。</small>
               <div className="row">
                 {unique([...titles,...catalog.projects.map(p=>p.title)]).map(t=><label key={t} className="endpoint">
@@ -537,7 +537,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                 </label>)}
                 {!titles.length && !catalog.projects.length && <small>先选择部署归属，或在下方指定项目。</small>}
               </div>
-            </div>
+            </details>
           })}
           {!!picks.length && <div className="row">
             <button className="primary" disabled={busy || !!invalid} onClick={()=>{run('preview')}}>预览已选项目</button>
@@ -664,7 +664,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                       return (
                         <details key={scope + name} name="candidate-project">
                           <summary>
-                            <input type="checkbox" aria-label={'选择 ' + name} disabled={!eligible.length || busy}
+                            <input type="checkbox" aria-label={'选择 ' + name} disabled={name.startsWith('待确认归属') || !eligible.length || busy}
                               checked={eligible.length > 0 && eligible.every(n => selected.has(n.key))}
                               onClick={e => e.stopPropagation()} onChange={e => choose(eligible,e.target.checked)} />
                             <b>{name}</b> · {items.find(n => n.kind === 'site' || n.kind === 'domain')?.name || items[0].host || items[0].source}

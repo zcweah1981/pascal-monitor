@@ -377,7 +377,7 @@ function Form({ item, data, close, run, busy, error, discover }) {
         {action === 'pair' && (
           <>
             <label>
-              主机标识
+              {item.assistant ? '为智能体生成说明 · 主机标识' : '生成手动安装命令 · 主机标识'}
               <input
                 name="host"
                 placeholder="例如 orion-01"

@@ -3,8 +3,8 @@ import { ArrowRight } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import { Topology } from './Discovery.jsx'
 import { describe, kinds, routes } from './discovery.js'
-import { Trend, summary, when } from './Monitor.jsx'
-import { groups, local, Impact, Candidates } from './Center.jsx'
+import { IncidentBody, Reference, Trend, summary, when } from './Monitor.jsx'
+import { groups, local, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
 const tabs = { 拓扑图: '拓扑图', 明细表: '资源明细', 性能: '性能趋势', 事件记录: '事件记录' }
@@ -191,7 +191,7 @@ function Strategy({ board, project, list, data, request, reload }) {
   )
 }
 
-function Timeline({ board, list, query, jump, catalog, go, request, space }) {
+function Timeline({ board, list, query, jump, catalog, go, request, space, edit }) {
   const nodes = new Map(list.map(n => [n.key, n]))
   const incidents = new Map()
   for (const step of board.Timeline || []) {
@@ -201,25 +201,36 @@ function Timeline({ board, list, query, jump, catalog, go, request, space }) {
   const groups = [...incidents.values()].filter(steps => steps.some(t =>
     [t.Name || nodes.get(t.Key)?.name, t.Action, t.Message, rules[t.Rule], when(t.At)].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   const [active, setActive] = useState('')
-  const page = useTable(groups, [], null, query)
+  const batches = new Map()
+  for (const steps of groups) {
+    const key=JSON.stringify([steps[0].Key,steps[0].Rule,steps.at(-1).Message])
+    if (!batches.has(key)) batches.set(key,[])
+    batches.get(key).push(steps)
+  }
+  const page = useTable([...batches.values()], [], null, query)
   return <section className="scanPage">
     <h2>故障时间线</h2>
     <small>按事件合并所选时段内的记录。点击时间查看当时的拓扑。{board.Truncated && '最多显示最近 500 条变化。'}</small>
     {!groups.length && <p>这个时段没有匹配的事件变化。</p>}
-    {page.items.map(steps => {
+    {page.items.map(batch => {
+      const episode = steps => {
       const last = steps[0]
       const first = steps.at(-1)
       const node = nodes.get(last.Key)
       const event = catalog?.events?.find(e => e.ID === last.ID)
+      const tree=<ol>{[...steps].reverse().map((t,i) => <li key={i}>
+          <button onClick={() => jump(t)}>{when(t.At)} · {t.Action}</button> {t.Message}
+        </li>)}</ol>
       return <details className="incidentSteps" key={last.ID} name="incident"
         onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
         <summary>{last.Name || node?.name || '历史资源'} · {first.Message || rules[last.Rule] || '外部探针'} · {last.Action} · {when(last.At)}</summary>
-        <ol>{[...steps].reverse().map((t,i) => <li key={i}>
-          <button onClick={() => jump(t)}>{when(t.At)} · {t.Action}</button> {t.Message}
-        </li>)}</ol>
-        {event && <button className="border" onClick={() => go('events', last.ID)}>处理与投递记录</button>}
-        {active === last.ID && node && request && <Trend resource={node} space={space} request={request} cursor={event?.Opened || first.At} />}
-        {active === last.ID && event && <Impact {...{event,catalog,go}} />}
+      {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit}}>{tree}</IncidentBody> : tree}
+      </details>
+      }
+      const last=batch[0][0]
+      return batch.length===1 ? episode(batch[0]) : <details key={last.ID}>
+        <summary>{last.Name || nodes.get(last.Key)?.name} · {batch[0].at(-1).Message || rules[last.Rule]} · {batch.length} 次 · 最近{last.Action} {when(last.At)}</summary>
+        {batch.map(episode)}
       </details>
     })}
     {page.pager}
@@ -417,7 +428,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const [initial, jump] = useState(null)
   const [metric, pick] = useState('')
   const [against, compare] = useState('')
-  const [period, changePeriod] = useState(1)
+  const [period, changePeriod] = useState(24)
   const space = data.Space
   const replay = view === '回放'
   const gen = catalog.generation
@@ -519,7 +530,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                 </button>)}
               </section>}
               <Timeline
-                {...{ board, list, query, catalog, request, space, go }}
+                {...{ board, list, query, catalog, request, space, go }} edit={data.Role!=='viewer'}
                 jump={(t) => {
                   jump(t)
                   openView('回放')
@@ -533,7 +544,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                 {monitored.map(n => <React.Fragment key={n.key}>
                 <button className="item between" aria-expanded={n === resource && metric !== null}
                   onClick={() => {pick(n === resource && metric !== null ? null : n.key); compare('')}}>
-                  <b>{n.name}</b> <span>{kinds[n.kind]} · {describe(n)} {n === resource && metric !== null ? '▴' : '▾'}</span>
+                  <b>{n.name}</b> <Reference node={n}/> <span>{kinds[n.kind]} · {describe(n)} {n === resource && metric !== null ? '▴' : '▾'}</span>
                 </button>
                 {n === resource && metric !== null && <div className="metricBody">
                 {monitored.length > 1 && <div className="row">

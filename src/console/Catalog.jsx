@@ -9,7 +9,7 @@ import { JobStatus, ContainerProbes } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { Entry } from './Entry.jsx'
 import { Lifecycle } from './Lifecycle.jsx'
-import { Asset, WebsiteRule } from './Asset.jsx'
+import { Asset, AssetSummary, WebsiteRule } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
 import { groupEvidence, observedRoutes } from './requests.js'
@@ -21,7 +21,7 @@ import React, { useEffect, useState } from 'react'
 import { Discovery, Table, Topology } from './Discovery.jsx'
 import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
 import { resourceGroups, groupOf, profileColumns } from './resourceGroups.js'
-import { Filter, Monitor, Notifications, Trend, summary, when } from './Monitor.jsx'
+import { Filter, Monitor, Notifications, summary, when } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', infrastructure: '独立基础设施', ignore: '跳过', defer: '稍后确认' }
 const included = (r) => r.mode === 'monitor' || r.mode === 'record' || r.mode === 'infrastructure'
@@ -447,7 +447,9 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   }
   const project = projects.find((p) => p.id === id)
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
-  const list = project ? members(project) : groups[stage]
+  const owned = project ? members(project) : groups[stage]
+  const deployments = new Set(owned.map(n=>n.host).filter(Boolean))
+  const list = project ? [...owned,...resources.filter(n=>n.kind==='host' && deployments.has(n.host || n.name) && !owned.includes(n))] : owned
   const hosts = [...new Set(list.map((n) => n.host).filter(Boolean))]
   const unbound = hosts.length > 0 && list.some((n) => !n.host)
   const deviceFilter = hosts.length > 1 || unbound
@@ -519,7 +521,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
           key={query}
           items={projects.filter((p) => !p.parent && matches([...projectRow(p), ...projects.filter(t => t.parent === p.id).map(t => t.title)], query))}
           columns={['项目名称', '入口类型', '主机', '资源', '共享资源', '监控状态']}
-          values={projectRow}
+          pageSize={20} values={projectRow}
           select={choose}
         />
         <DiscoveredProjects {...{catalog, data, query, request, go, rescan}} start={startReview} />
@@ -746,6 +748,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
             )}
             </div>
           )}
+          {health && <CoverageBar key={current} health={health} count={model.nodes.length} locate={select} />}
           {!!unconfirmed.length && <details>
             <summary>尚未确认调用方 · {unconfirmed.length}</summary>
             <small>数据服务可以独立监控。同属一个项目不能证明发生了调用。知道谁在使用它时，可以在管理依赖中确认，否则可以跳过。</small>
@@ -773,7 +776,6 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               <button onClick={()=>{filter('');select(n.key)}}>{n.name} · {missing.get(n.key)} →</button>
             </div>)}
           </details>}
-          {health && <CoverageBar key={current} health={health} count={model.nodes.length} locate={select} />}
           {graph && node ? (
             <Topology
               scan={scan}
@@ -781,15 +783,16 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               query={query}
               node={node}
               set={select}
+              siteMap={!!project}
               proofs={proofs}
-              detail={health ? undefined : () => openView('明细表', node)}
+              detail={() => { select(node.key); openView('明细表', node) }}
             >
-              {health && <NodeImpact info={coverageByKey.get(node.key)} review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
+              {health && <details><summary>检查覆盖与影响</summary><NodeImpact info={coverageByKey.get(node.key)} review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
                 detail={() => { select(node.key); openView('明细表') }}
                 locate={k => {
                   if (list.some(n => n.key === k)) { filter(''); select(k) }
                   else go('resources', k)
-                }} />}
+                }} /></details>}
               {!!node.vantages?.length && node.checks.length > 0 && (
                 <button className="border" onClick={() => openView('明细表', node)}>{compareChecks(node)}</button>
               )}
@@ -799,13 +802,13 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                 </button>
               )}
               {node.checks.length > 0 && (
-                <Trend key={node.key} resource={node} request={request} space={data.Space} />
+                <small>最近检查 · {node.latest?.At ? new Date(node.latest.At*1000).toLocaleString() : '等待采样'}</small>
               )}
             </Topology>
           ) : (
             <>
               {!project && asset}
-              {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项 · 下方覆盖统计按整个范围计算</small>}
+              {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项{!showProbes && grouped.size>0 ? ' · 另有 '+grouped.size+' 项正常探针汇入容器' : ''} · 下方覆盖统计按整个范围计算</small>}
               {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
                 change={value => { resetFilters(); select(''); setCoverage(value) }} />}
               {!!grouped.size && <button onClick={()=>toggleProbes(!showProbes)}>{showProbes?'收起':'展开'} {grouped.size} 项正常探针 · 已汇入容器详情</button>}
@@ -825,7 +828,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                 values={values}
                 expanded={selected}
                 inline={!!project}
-                detail={project && asset}
+                detail={project && selected && <AssetSummary node={selected} {...{data,go}} locate={()=>openView('拓扑图',selected)}/>}
                 select={(n) => select(selected === n ? '' : n.key)}
               />
             </>
