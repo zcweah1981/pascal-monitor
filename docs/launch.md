@@ -76,6 +76,10 @@ python3 scripts/sampling-window.py state/intake.sqlite --expected 37 --reserve 1
 
 通过后立即记录切换前 Unix 秒，按本次部署方案切换。在下一轮采集后传入上述时间戳复查。缺失或间隔超过 40 秒返回非零。不要用当前值补历史。分钟级及更长周期检查、外部观察器和通知须单独核验。
 
+Community 首测按[当前基线](../PLAN.md#community-首个公开测试版收口)执行。切换前在隔离环境验证新旧镜像和回退。回退备份校验后可在无网络临时目录再次启动候选的 bootstrap，避免在切换期间读入冷镜像，丢弃临时激活码。正式操作只更新 server。
+
+分别记录切换开始、回环证书公钥和就绪响应及 app.js 摘要通过、连接排空三个时刻。前两者间隔是就绪耗时。SQLite 首次历史清理在常规五分钟周期运行，核对至少覆盖首次清理及下一轮采样。按检查键分别统计采样间隔、到达间隔、缺失、重复和新增事件，不能用收件时间代替采样时间。
+
 ```sh
 python3 scripts/sampling-window.py state/intake.sqlite --expected 37 --started "$started"
 ```

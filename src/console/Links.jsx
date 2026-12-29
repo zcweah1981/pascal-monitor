@@ -82,7 +82,7 @@ export function Links({ list, project, catalog, space, request, reload, Modal, f
           <small>域名绑定和跳转只说明入口路径。服务端回报来自被检查的服务，不能独立证明完整链路。确认后才沿该方向分析影响。</small>
           {suggestions.map(({left, right, type}) => (
             <div key={JSON.stringify([left.key,right.key])} className="row">
-              <span>{type} · {left.name} <span aria-label="待核对" style={{borderBottom:'1px dashed currentColor'}}>⟶</span> {right.name}</span>
+              <span>建议关联 · {type} · {left.name} <span aria-label="待核对" style={{borderBottom:'1px dashed currentColor'}}>⟶</span> {right.name}</span>
               <button className="border" onClick={() => {
                 edit({mode:'link',source:left.key,target:right.key,env:project.stage === 'testing' ? 'preview' : 'production',generation:catalog.generation})
                 warn('')

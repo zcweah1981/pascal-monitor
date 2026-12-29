@@ -30,7 +30,7 @@ export function observedRoutes(nodes,catalog,project) {
     if (left.kind !== 'site' || (left.protocol || 'https') !== 'https' || !sample?.At) continue
     const host = left.name.split('/')[0].toLowerCase()
     const source = targets.get(host)
-    if (!Number.isFinite(sample.At) || sample.At > now || now - sample.At > 600 || source === null || (source && !valid(source))) continue
+    if (sample.State === 'unknown' || !Number.isFinite(sample.At) || sample.At > now || now - sample.At > 600 || source === null || (source && !valid(source))) continue
     if (source && sample.GatewayKey && source.provider !== 'supabase_public') {
       const gateway = [...targets.values()].find(n => n?.key === sample.GatewayKey)
       const via = ['pages','workers'].includes(source.provider) ? 'cloudflare' : source.provider

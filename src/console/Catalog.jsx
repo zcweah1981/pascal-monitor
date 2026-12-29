@@ -459,6 +459,10 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const missing = project && graph ? previewCoverage(list).missing : null
   const observed = project && graph ? observedRoutes(model.nodes,catalog,project) : []
   const evidence = groupEvidence([...observed,...proofs])
+  const unconfirmed = project && graph ? model.nodes.filter(n =>
+    (n.kind === 'database' || ['supabase','supabase_public'].includes(n.provider)) &&
+    !edges.some(e => e.to === n.key && e.evidence.startsWith('manual:') &&
+      list.some(source => source.key === e.from))) : []
   const health = project && graph ? projectHealth(model.nodes, catalog.events) : null
   const node = model.nodes.find((n) => n.key === key) || health?.issues[0] || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
@@ -687,13 +691,18 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
             )}
             </div>
           )}
+          {!!unconfirmed.length && <details>
+            <summary>尚未确认调用方 · {unconfirmed.length}</summary>
+            <small>数据服务可以独立监控。同属一个项目不能证明发生了调用。知道谁在使用它时，可以在管理依赖中确认，否则可以跳过。</small>
+            {unconfirmed.map(n => <button key={n.key} onClick={() => select(n.key)}>{origin(n)} · {n.name}</button>)}
+          </details>}
           {!!(proofs.length || observed.length) && (
             <details>
               <summary>平台关联证据 · {evidence.length}{!!observed.length && ` · 实测线索 ${observed.length}`}</summary>
               <small>域名绑定说明入口归属，响应标记与跳转只说明访问路径。没有调用证据时，后台依赖仍未知。仅确认过的依赖用于定位影响。</small>
               {evidence.map(({left, right, type}) => (
                 <div className="row scanGroups" key={JSON.stringify([left.key, right.key,type])}>
-                  <strong>{type}</strong>
+                  <strong>{observed.some(r=>r.left===left && r.right===right) ? '检查线索' : '平台配置'} · {type}</strong>
                   {observed.some(r=>r.left===left && r.right===right) && <small>检查于 {new Date(left.latest.At * 1000).toLocaleString('zh-CN')}</small>}
                   {[left, right].map(n => <button key={n.key} onClick={() => select(n.key)}>
                     {origin(n)} · {n.name}

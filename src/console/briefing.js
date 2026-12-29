@@ -90,6 +90,7 @@ export function coverageLabel(n) {
   const v = n.latest
   if (!v) return '等待首检'
   if (v.State === 'unknown') {
+    if (v.Text?.startsWith('检查延迟')) return '检查延迟'
     if (/按需任务/.test(v.Text || '')) return '按需等待'
     if (/未授权|授权失效|访问受限|权限|撤销/.test(v.Text || '')) return '授权受限'
     if (/过期|离线|未上报|采样中断/.test(v.Text || '')) return '读数中断'

@@ -142,6 +142,10 @@ test('按方向合并证据，过期、歧义、环境未知的读数不作推�
   const route=find()[0]
   assert.equal(route.right,t)
   assert.equal(groupEvidence([route,route,{...route,type:'绑定域名'},{left:t,right:n,type:'反向'}]).length,2)
+  const state=n.latest.State
+  n.latest.State='unknown'
+  assert.deepEqual(find(),[])
+  n.latest.State=state
   n.latest.At-=601
   assert.deepEqual(find(),[])
   n.latest.At+=601

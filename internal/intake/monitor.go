@@ -507,6 +507,9 @@ func readLatest(tx *sql.Tx, space string, c *catalog, now int64) error {
 		}
 		if v.At > 0 && now-v.At > max(90, seconds*2) {
 			v = point{State: "unknown", Text: "采样过期"}
+		} else if v.At > 0 && v.State == "ok" && (kind == "http" || kind == "platform") && now-v.At > seconds+min(30, max(15, seconds/10)) {
+			// Only the current view changes. Never synthesize a sample or resolve an incident.
+			v = point{At: v.At, State: "unknown", Text: "检查延迟 · 上次正常，等待最新结果"}
 		}
 		if v.State != "" {
 			n.Latest = &v

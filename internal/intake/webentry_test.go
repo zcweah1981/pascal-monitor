@@ -4,6 +4,7 @@ import (
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestSharedPublic(t *testing.T) {
@@ -159,4 +160,45 @@ func TestWebEntry(t *testing.T) {
 	rule.Assertion = &httpAssertion{}
 	call("assertion", rule)
 	scanCount(t, db, 0, "SELECT count(*) FROM http_assertions")
+}
+
+func TestDelayedWebReading(t *testing.T) {
+	db := fleetStore(t)
+	in := input{Space: "a", Title: "Start", Target: "https://shop.example"}
+	call := func(op string) overview {
+		o, e := db.manage(op, "admin", in)
+		if e != nil {
+			t.Fatal(op, e)
+		}
+		return o
+	}
+	call("project-create")
+	c := call("catalog").Catalog
+	in.Name, in.Generation = c.Projects[0].ID, c.Generation
+	in.PreviewID = call("web-preview").Plan.ID
+	call("web-confirm")
+	if _, err := db.Exec("UPDATE checks SET seconds=60 WHERE kind='http'"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.Exec(`INSERT INTO samples(space,resource,at,received,payload) SELECT space,resource,?,?,? FROM checks WHERE kind='http'`, fleetNow, fleetNow, `{"State":"ok","At":1900000000,"Code":200}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		age         int64
+		state, text string
+	}{{75, "ok", ""}, {76, "unknown", "检查延迟 · 上次正常，等待最新结果"}, {121, "unknown", "采样过期"}} {
+		db.now = func() time.Time { return time.Unix(fleetNow+tc.age, 0) }
+		var latest *point
+		for _, r := range call("catalog").Catalog.Resources {
+			if r.Latest != nil {
+				latest = r.Latest
+			}
+		}
+		if latest == nil || latest.State != tc.state || latest.Text != tc.text {
+			t.Fatalf("%d: %+v", tc.age, latest)
+		}
+	}
+	scanCount(t, db, 1, "select count(*) from samples")
+	scanCount(t, db, 0, "select count(*) from incidents")
 }

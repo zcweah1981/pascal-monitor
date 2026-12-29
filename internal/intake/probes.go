@@ -207,6 +207,11 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 	if _, err := db.Exec("UPDATE deliveries SET status='uncertain' WHERE status='sending'"); err != nil {
 		return nil, err
 	}
+	// SQLite rebuilds connection-local history counts on the first prune.
+	// Keep that scan off the listening path, retaining the normal five-minute interval.
+	if !db.postgres && db.lastPrune == 0 {
+		db.lastPrune = db.now().Unix()
+	}
 	if e := db.checkOffline(db.now().Unix()); e != nil {
 		return nil, e
 	}
