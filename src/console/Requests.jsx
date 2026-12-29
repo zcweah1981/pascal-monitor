@@ -28,7 +28,7 @@ export function Requests({ nodes, catalog, project, focus, review, busy, eligibl
     <input type="file" accept=".har" aria-label="选择本地请求记录" disabled={reading || busy} onChange={read} />
     {error && <small className="warn">{error}</small>}
     {pairs?.length === 0 && <small>没有唯一匹配。请核对来源页、平台授权和环境。浏览器看不到服务端内部调用。</small>}
-    {!!pairs?.length && <small>只说明浏览器发出了请求。重定向或失败响应不能证明业务成功。核对后再把依赖计入故障影响。</small>}
+    {!!pairs?.length && <small>优先匹配已监控的接口路径，其次匹配平台。失败响应也能说明发起过请求，确认依赖后才计入故障影响。</small>}
     {pairs?.map(({left,right,at,status,count}) => {
       const linked = catalog.edges.some(e => e.from === left.key && e.to === right.key)
       return <div className="row" key={JSON.stringify([left.key,right.key])}>

@@ -35,6 +35,27 @@ test('请求只保留节点、时间、次数与状态，不保留查询参数�
   assert.equal(pairs[0].right,right)
   assert(!JSON.stringify(pairs).includes('private'))
 })
+test('跨平台请求精确定位已监控的 API 路径，预览来源不能关联生产端点', () => {
+  const gateway={...right,provider:'railway',environment:'production'}
+  const api={...left,key:'login',name:'api.example/signin'}
+  const binding={...app,Provider:'railway',Snapshot:{ID:'gateway',Domains:['api.example']}}
+  const frontend={...right,key:'@web/platform/ui',provider:'vercel',environment:'production'}
+  const ui={...app,ID:'ui',Provider:'vercel',Snapshot:{ID:'front',Domains:[left.name]}}
+  const hit={...event,request:{...event.request,url:'https://api.example/signin?code=private'},response:{status:503}}
+  const nodes=[left,api,gateway,frontend]
+  const [pair]=match([hit],nodes,[binding,ui])
+  assert.equal(pair.right,api)
+  assert.equal(pair.status,503)
+  const slash={...api,key:'trailing',name:'api.example/signin/'}
+  assert.equal(match([hit],[...nodes,slash],[binding,ui])[0]?.right,api)
+  assert(!JSON.stringify(pair).includes('private'))
+  assert.equal(match([hit],[left,gateway],[binding])[0].right,gateway)
+  assert.deepEqual(match([hit],[...nodes,{...api,key:'duplicate'}],[binding,ui]),[])
+  frontend.environment='preview'
+  assert.deepEqual(match([hit],nodes,[binding,ui]),[])
+  assert.deepEqual(requestPairs({log:{entries:[hit]}},nodes,{hosted:[binding,ui]},{id:'p'},Date.parse('2026-01-02T01:00:00Z')),[])
+})
+
 test('排除过期、伪后缀、预检、缓存、异项目、环境冲突与多义端点', () => {
   const req = request => ({...event,request:{...event.request,...request}})
   assert.deepEqual(match([{},req({method:'OPTIONS'}),req({headers:[]}),req({url:'https://shop.supabase.co.bad.example/auth/v1/'}),

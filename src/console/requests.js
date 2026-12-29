@@ -5,12 +5,12 @@ function platformTargets(nodes,catalog,project) {
     if (app.Issue || app.Project !== project.id || !app.Snapshot?.ID ||
         !['vercel','railway','pages','workers','supabase_public'].includes(app.Provider)) continue
     const node = nodes.find(n => n.key === '@web/platform/' + app.ID && n.provider === app.Provider)
-    if (!node || stage && node.environment && node.environment !== stage) continue
+    if (!node) continue
     const names = app.Provider === 'supabase_public' ? [app.Snapshot.ID + '.supabase.co'] : app.Snapshot.Domains || []
     for (const name of names) {
       const host = name.toLowerCase()
       if (targets.has(host) && targets.get(host) !== node) targets.set(host,null)
-      else targets.set(host,node)
+      else targets.set(host,stage && node.environment && node.environment !== stage ? null : node)
     }
   }
   return targets
@@ -44,6 +44,12 @@ export function observedRoutes(nodes,catalog,project) {
 export function requestPairs(har, nodes, catalog, project, now = Date.now()) {
   if (!Array.isArray(har?.log?.entries)) throw Error()
   const targets = platformTargets(nodes,catalog,project)
+  const sites = new Map()
+  for (const n of nodes) {
+    if (n.kind !== 'site' || (n.protocol || 'https') !== 'https') continue
+    const key = n.name.replace(/^([^/]+)\/$/,'$1')
+    sites.set(key,sites.has(key) ? null : n)
+  }
   const matches = new Map()
   for (const e of har.log.entries) {
     const req = e?.request
@@ -59,13 +65,15 @@ export function requestPairs(har, nodes, catalog, project, now = Date.now()) {
     if ([a,b].some(u => u.protocol !== 'https:' || u.port || u.username || u.password) || a.hostname === b.hostname) continue
     const right = targets.get(b.hostname)
     if (!right || right.provider === 'supabase_public' && !/^\/(auth|rest)\/v1\//.test(b.pathname)) continue
-    const sites = nodes.filter(n => n.kind === 'site' && (n.protocol || 'https') === 'https' &&
-      n.name.replace(/\/$/,'') === (a.hostname + a.pathname).replace(/\/$/,''))
-    if (sites.length !== 1) continue
-    const left = sites[0]
-    const id = JSON.stringify([left.key,right.key])
+    const source = targets.get(a.hostname)
+    if (source === null || source?.environment && right.environment && source.environment !== right.environment) continue
+    const left = sites.get(a.hostname + (a.pathname === '/' ? '' : a.pathname))
+    const endpoint = sites.get(b.hostname + (b.pathname === '/' ? '' : b.pathname))
+    if (!left || endpoint === null) continue
+    const target = endpoint || right
+    const id = JSON.stringify([left.key,target.key])
     const old = matches.get(id)
-    if (!old || old.at < at) matches.set(id,{ left, right, at, status, count: (old?.count || 0) + 1 })
+    if (!old || old.at < at) matches.set(id,{ left, right:target, at, status, count: (old?.count || 0) + 1 })
     else old.count++
   }
   return [...matches.values()]
