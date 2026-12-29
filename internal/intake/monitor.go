@@ -33,6 +33,7 @@ PRAGMA user_version=5;`
 
 type point struct {
 	Calls                            map[string]int      `json:",omitempty"`
+	GatewayKey                       string              `json:",omitempty"`
 	ResponseVia                      string              `json:",omitempty"`
 	Options                          []agent.Endpoint    `json:",omitempty"`
 	Results                          []agent.ProbeResult `json:",omitempty"`

@@ -26,7 +26,16 @@ export function observedRoutes(nodes,catalog,project) {
     if (left.kind !== 'site' || (left.protocol || 'https') !== 'https' || !sample?.At) continue
     const host = left.name.split('/')[0].toLowerCase()
     const source = targets.get(host)
-    if (source && sample.Calls && sample.At <= Date.now()/1000 && Date.now()/1000 - sample.At <= 600) {
+    const now = Date.now()/1000
+    const fresh = sample.At <= now && now - sample.At <= 600
+    if (fresh && source && sample.GatewayKey && source.provider !== 'supabase_public') {
+      const gateway = [...targets.values()].find(n => n?.key === sample.GatewayKey)
+      const via = ['pages','workers'].includes(source.provider) ? 'cloudflare' : source.provider
+      if (gateway?.provider === 'supabase_public' && via === sample.ResponseVia &&
+          (!source.environment || !gateway.environment || source.environment === gateway.environment))
+        routes.push({left,right:gateway,type:'响应含 Supabase 网关标记，项目标识匹配 · 请核对转发关系'})
+    }
+    if (source && sample.Calls && fresh) {
       for (const [key,status] of Object.entries(sample.Calls)) {
         const endpoint = nodes.find(n => n.key === key && n.kind === 'site' && (n.protocol || 'https') === 'https')
         if (!endpoint || !Number.isInteger(status) || status < 200 || status > 599) continue

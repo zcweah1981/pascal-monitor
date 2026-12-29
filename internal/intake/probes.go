@@ -101,6 +101,38 @@ func callEvidence(tx *sql.Tx, q probe, r webprobe.Result) map[string]int {
 	return calls
 }
 
+// Resolve the transient header locally. Only an existing platform key can enter history.
+func gatewayKey(tx *sql.Tx, q probe, ref string, at int64) string {
+	if ref == "" || !strings.HasPrefix(q.key, "@web/site/https/") {
+		return ""
+	}
+	key := ""
+	err := scanRows(tx, `SELECT h.id,h.snapshot FROM hosted_apps h JOIN project_resources r
+ ON h.space=r.space AND h.project=r.project WHERE h.space=? AND r.resource=?
+ AND h.provider='supabase_public' AND h.issue='' AND h.checked BETWEEN ? AND ?`, func(row *sql.Rows) error {
+		var id string
+		var raw []byte
+		var snap struct{ ID string }
+		if err := row.Scan(&id, &raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			return err
+		}
+		if snap.ID == ref {
+			if key != "" {
+				return badBody
+			}
+			key = "@web/platform/" + id
+		}
+		return nil
+	}, q.space, q.key, at-600, at)
+	if err != nil {
+		return ""
+	}
+	return key
+}
+
 func (db *Store) runProbes(ctx context.Context) error {
 	now := db.now().Unix()
 	rows, e := db.Query(dueProbeSQL, now, now)
@@ -155,6 +187,7 @@ func (db *Store) runProbes(ctx context.Context) error {
 				return
 			}
 			p.Calls = callEvidence(tx, q, result)
+			p.GatewayKey = gatewayKey(tx, q, result.GatewayRef, at)
 			if db.record(tx, q.space, q.key, p, db.now().Unix()) == nil {
 				tx.Commit()
 			}

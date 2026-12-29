@@ -12,6 +12,39 @@ import (
 	"time"
 )
 
+func TestGatewayScope(t *testing.T) {
+	db := probeStore(t)
+	tx, e := db.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	const key = "@web/site/https/front.example"
+	q := probe{space: "a", key: key}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO resources VALUES('a',?,'',NULL,?)", key, []byte("{}"))
+	exec("INSERT INTO project_resources VALUES('a','shop',?)", key)
+	exec("INSERT INTO hosted_apps VALUES('a','auth','shop','supabase_public','unique',?,?,700,700,'')", []byte("x"), []byte(`{"ID":"abcdefghijklmnopqrst"}`))
+	const ref = "abcdefghijklmnopqrst"
+	if gatewayKey(tx, q, ref, 800) != "@web/platform/auth" || gatewayKey(tx, q, ref, 1301) != "" || gatewayKey(tx, q, "wrong", 800) != "" || gatewayKey(tx, probe{space: "b", key: key}, ref, 800) != "" {
+		t.Fatal("gateway scope")
+	}
+	exec("UPDATE hosted_apps SET issue='denied'")
+	if gatewayKey(tx, q, ref, 800) != "" {
+		t.Fatal("revoked")
+	}
+	exec("UPDATE hosted_apps SET issue=''")
+	exec("DELETE FROM project_resources WHERE resource=?", key)
+	if gatewayKey(tx, q, ref, 800) != "" {
+		t.Fatal("unlinked")
+	}
+}
+
 type platformTransport struct {
 	t             *testing.T
 	status, calls int

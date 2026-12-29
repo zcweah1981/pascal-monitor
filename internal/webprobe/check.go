@@ -75,6 +75,7 @@ type Result struct {
 	Outcome        string
 	Code           int
 	MS, Days       *int
+	GatewayRef     string `json:"-"`
 	ResponseVia    string `json:"-"` // local hint only, never retain header values
 	probeID        string
 	calls          map[string]int
@@ -271,6 +272,22 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	}
 	if q.Kind == "http" && q.Scheme == "https" && resp.TLS != nil {
 		p.ResponseVia = responseVia(resp.Header)
+		// A gateway hint is not proof of an application call.
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			h := resp.Header
+			ref := h.Get("Sb-Project-Ref")
+			if len(ref) == 20 && strings.Trim(ref, "abcdefghijklmnopqrstuvwxyz") == "" && len(h.Values("Sb-Project-Ref")) == 1 &&
+				len(h.Values("Sb-Request-Id")) == 1 && h.Get("Sb-Request-Id") != "" && h.Get("Sb-Gateway-Version") != "" {
+				// Supabase forwards its Cloudflare ray through Vercel rewrites.
+				// Require the Vercel cache marker as independent corroboration.
+				if h.Get("Cf-Ray") != "" && h.Get("X-Vercel-Id") != "" && h.Get("X-Vercel-Cache") != "" && h.Get("X-Railway-Request-Id") == "" {
+					p.ResponseVia = "vercel"
+				}
+				if p.ResponseVia != "" {
+					p.GatewayRef = ref
+				}
+			}
+		}
 		if p.probeID != "" && resp.Header.Get("Pascal-Call") != "" {
 			values := strings.Split(strings.Join(resp.Header.Values("Pascal-Call"), ","), ",")
 			if len(values) <= 8 {

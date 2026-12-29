@@ -11,6 +11,37 @@ import (
 	"testing"
 )
 
+func TestGatewayHint(t *testing.T) {
+	const ref = "abcdefghijklmnopqrst"
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Vercel-Id", "private")
+		h.Set("Sb-Project-Ref", ref)
+		h.Set("Sb-Gateway-Version", "1")
+		h.Set("Cf-Ray", "private")
+		if r.URL.Path != "/ambiguous" {
+			h.Set("X-Vercel-Cache", "MISS")
+		}
+		if r.URL.Path != "/missing" {
+			h.Set("Sb-Request-Id", "private")
+		}
+		if r.URL.Path == "/duplicate" {
+			h.Add("Sb-Project-Ref", ref)
+		}
+		if r.URL.Path == "/error" {
+			w.WriteHeader(503)
+		}
+	}))
+	defer s.Close()
+	for _, path := range []string{"/", "/missing", "/duplicate", "/error", "/ambiguous"} {
+		a := webCheck(t.Context(), Target{"http", "https", s.Listener.Addr().String()}, s.Client(), path)
+		raw, _ := json.Marshal(a)
+		if (a.GatewayRef == ref) != (path == "/") || strings.Contains(string(raw), ref) || strings.Contains(string(raw), "private") {
+			t.Fatal(path)
+		}
+	}
+}
+
 func TestCallEvidence(t *testing.T) {
 	var last string
 	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

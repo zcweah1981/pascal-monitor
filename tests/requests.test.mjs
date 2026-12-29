@@ -6,6 +6,18 @@ const project = {id:'p',stage:'production'}
 const right = {key:'@web/platform/api',kind:'platform',provider:'supabase_public'}
 const left = {key:'site',kind:'site',name:'shop.example'}
 const app = {ID:'api',Provider:'supabase_public',Snapshot:{ID:'shop'},Project:'p'}
+test('网关建议只接受当前项目、唯一绑定、同环境、近期双平台标记', () => {
+  const src = {...right,key:'@web/platform/front',provider:'vercel',environment:'production'}
+  const binding = {...app,ID:'front',Provider:'vercel',Snapshot:{ID:'front',Domains:[left.name]}}
+  const latest = {At:Math.floor(Date.now()/1000),GatewayKey:right.key,ResponseVia:'vercel'}
+  const find = (change={},target=app) => observedRoutes([{...left,latest:{...latest,...change}},src,right],{hosted:[binding,target]},project)
+  assert.equal(find().find(r=>r.right===right)?.type.includes('转发关系'),true)
+  for(const routes of [find({At:latest.At-601}),find({ResponseVia:'railway'}),find({}, {...app,Issue:'denied'}),find({}, {...app,Project:'q'})])
+    assert.ok(!routes.some(r=>r.right===right))
+  src.environment='preview'
+  assert.deepEqual(find(),[])
+})
+
 const event = {_resourceType:'fetch',startedDateTime:'2026-01-02T00:00:00Z',request:{
   headers:[{name:'Referer',value:'https://shop.example/?token=private'}],method:'GET',
   url:'https://shop.supabase.co/auth/v1/authorize?secret=private'},response:{status:302}}
