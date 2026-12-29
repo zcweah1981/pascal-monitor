@@ -174,4 +174,40 @@ func TestSiteFailureJourney(t *testing.T) {
 		}
 	}
 	scanCount(t, db, 3, "SELECT count(*) FROM deliveries WHERE receipt=1 AND accepted>0")
+
+	// Same website, separate renewals. Exercise the real outbox and TLS receiver
+	// with synthetic expiry dates, even when dependency grouping is enabled.
+	policy := defaults()
+	policy.Merge, policy.DomainMilestones, policy.TLSMilestones = true, true, true
+	call("save-policy", input{Policy: &policy})
+	keys := map[string]string{}
+	for _, n := range cat().Resources {
+		keys[n.Kind] = n.Key
+	}
+	const day = 86400
+	for i, days := range []int{10, 10, 90, 90} {
+		now += day
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			_, err = tx.Exec("INSERT INTO registrations VALUES('a',?,'shop.example',?,?) ON CONFLICT(space,resource) DO UPDATE SET checked=excluded.checked,expires=excluded.expires", keys["domain"], now, now+int64(days)*day)
+			if err == nil {
+				err = db.evaluateDomains(tx, "a", policy, now)
+			}
+		} else {
+			err = db.record(tx, "a", keys["certificate"], point{State: "ok", Text: fmt.Sprintf("证书剩余 %d 天", days), Days: &days, At: now, TLSExpires: now + int64(days)*day}, now)
+		}
+		if err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		check([]string{"告警", "告警", "恢复", "恢复"}[i])
+		scanCount(t, db, []int{1, 2, 1, 0}[i], "SELECT count(*) FROM incidents WHERE ended=0 AND rule IN ('expiry','tls-expiry')")
+	}
+	scanCount(t, db, 7, "SELECT count(*) FROM deliveries WHERE receipt=1 AND accepted>0")
 }

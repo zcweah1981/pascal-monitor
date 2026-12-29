@@ -1,3 +1,4 @@
+import { compareChecks } from './vantage.js'
 import { IssueAdvice, ProjectEffects } from './TopologyHealth.jsx'
 import { origin, incidentScope, rankCauses } from './discovery.js'
 import React, { useState, useEffect } from 'react'
@@ -469,6 +470,9 @@ export function Impact({ event, catalog, go }) {
             ? '此事件来自独立网络，请先对照控制台和其他探针结果。单点异常不能证明服务宕机。'
             : '基于当前已确认的依赖关系推算，不能据此断定根因。'}
       </small>
+      {target && compareChecks(target) && <button className="border" onClick={() => go('resources',target.key)}>
+        当前多点对照 · {compareChecks(target)} · 查看各地读数
+      </button>}
       <ExplainIncident key={event.ID} {...{event, target, projects, entries, go}} />
       {event.Rule !== 'offline' && <IssueAdvice node={target} {...{event,catalog,go}} />}
       <ProjectEffects node={target} {...{event,catalog,go}} />

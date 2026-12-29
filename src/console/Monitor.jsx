@@ -3,7 +3,7 @@ import { Destination, Impact } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
 import { scopeLabel } from './business.js'
-import { probeOverview } from './vantage.js'
+import { compareChecks, localCheck, probeOverview } from './vantage.js'
 
 const phase = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
 const channels = { relay: '异地接收端', wecom: '企业微信', feishu: '飞书', email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
@@ -515,16 +515,27 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           {lead && <button onClick={() => go('projects',projects[0].id)}>查看项目拓扑 <ArrowRight /></button>}
         </div>
         {[site,...resources.filter(n => n !== site)].map(n => {
-          const status = summary([n])
-          const text = n.latest?.Text
+          const reading = localCheck(n)
+          const status = summary([{...n,latest:reading}])
+          const text = reading?.Text
+          const comparison = compareChecks(n)
           return <button key={n.key} className="between item" onClick={() => go('resources',n.key)}>
-            <span>{n.kind === 'domain' ? '域名与 DNS' : n.kind === 'certificate' ? 'SSL 证书' : '网站响应'}
+            <span>{n.kind === 'domain' ? 'DNS 解析' : n.kind === 'certificate' ? 'SSL 证书' : '网站响应'}
               {n.checks.length > 0 && text && <small>{n.kind === 'site' && /^\d{3} ·/.test(text) ? 'HTTP ' : ''}{text}
-                {n.latest.At > 0 && ' · ' + when(n.latest.At)}</small>}
+                {reading.At > 0 && ' · ' + when(reading.At)}</small>}
+              {comparison && <small>多点对照 · {comparison}</small>}
             </span>
             <span className={'tag ' + tone(status)}>{status}</span>
           </button>
         })}
+        {resources.filter(n => n.kind === 'domain').map(n =>
+          <button key={'expiry-'+n.key} className="between item" onClick={() => go('resources',n.key)}>
+            <span>域名注册到期</span>
+            <span className={n.registration?.State === 'bad' || n.registration?.Conflict ? 'warn' : ''}>
+              {n.registration?.Text || '尚无注册日期'}{n.registration?.Conflict && ' · 日期冲突，请核对'}
+            </span>
+          </button>)}
+        {edit && <button onClick={() => go('policy')}>设置域名与证书提醒 <ArrowRight /></button>}
       </div>}
       {daily.tlsFailures > 1 && <div className="taskSummary">
         <b className="warn">近 5 分钟有 {daily.tlsFailures} 个不同域名的入口未通过 TLS 校验</b>

@@ -320,7 +320,10 @@ export function Desk({ desk, update, sources, scans, data, request, catalog, rel
       preview(action === 'preview' ? { ...r.Catalog, previewID: r.Desk.PreviewID } : null)
       if (action === 'confirm') {
         finish(r.Catalog.projects.filter((p) => titles.includes(p.title)))
-        tell('已确认监控。首次读数返回前显示待验证。')
+        const items = r.Catalog.resources.filter(n => n.projects.some(t => titles.includes(t)))
+        const checked = items.filter(n => n.checks.length).length
+        const shared = items.filter(n => n.projects.length > 1).length
+        tell(`本次涉及的项目共 ${items.length} 项资源，已设检查 ${checked} 项，仅登记 ${items.length-checked} 项。其中 ${shared} 项共享，按资源计一次。${checked ? '首次读数返回前显示待验证。' : '仅登记不会触发检查。'}`)
         if (!catalog.resources.length && page === 'daily')
           go('projects', titles.length === 1 ? r.Catalog.projects.find(p => p.title === titles[0]).id : '')
         else reload()
