@@ -80,7 +80,7 @@ export function nodes(p, test = false, issue = false) {
     return node
   }
   const host = p.sources.includes('服务器')
-  const web = p.sources.includes('网站') || host
+  const web = p.sources.includes('网站') || p.sources.includes('Cloudflare Pages') || host
   const domain =
     p.domain || (test ? 'test.' : '') + p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.example'
   const dns = p.sources.find((s) => /DNS|Route 53/.test(s))
@@ -218,7 +218,7 @@ export function nodes(p, test = false, issue = false) {
     db(cluster, true)
   }
   for (const s of p.sources)
-    if (['Vercel', 'Railway', 'Supabase', 'Cloudflare'].includes(s)) {
+    if (['Vercel', 'Railway', 'Supabase', 'Cloudflare','Cloudflare Pages','Cloudflare Workers'].includes(s)) {
       const platform = add('云平台', s, root, s === 'Supabase' ? '服务正常' : '部署正常', {
         服务商: s,
         环境: '生产',
@@ -231,7 +231,7 @@ export function nodes(p, test = false, issue = false) {
       else
         add(
           '服务',
-          s === 'Railway' ? 'API 服务' : s === 'Cloudflare' ? 'Worker' : '前端站点',
+          s === 'Railway' ? 'API 服务' : s === 'Cloudflare' || s==='Cloudflare Workers' ? 'Worker' : '前端站点',
           platform,
           '部署成功',
           { 托管平台: s, 环境: '生产', 部署分支: 'main', 来源: '只读授权' },

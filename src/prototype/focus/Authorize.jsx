@@ -1,155 +1,205 @@
 import React, { useState } from 'react'
 import { Copy, ArrowRight, CheckCircle, TerminalWindow } from '@phosphor-icons/react'
-import { vendors } from '../studio/dns'
+import { vendorName } from './providers'
 import { identities, available, targets } from './connections'
 
-const providers = {
-  云平台: [
-    ['Vercel', 'API Token', '团队、项目、部署和绑定域名'],
-    ['Railway', 'API Token', '项目、环境和服务部署'],
-    ['Supabase', 'API Token', '项目和服务健康，不读取业务数据'],
-    ['Cloudflare', 'API Token', 'Pages 和 Workers 部署'],
-  ],
-  DNS: vendors.map(([name, auth, scope]) => [
-    name === 'Cloudflare' ? 'Cloudflare DNS' : name,
-    auth,
-    scope,
-  ]),
-}
-export function Permission({ connection: c }) {
-  const info = providers[c.kind]?.find(([v]) => v === c.vendor)
-  return (
-    <p>
-      {info
-        ? info[1] + ' · 仅读取' + (c.kind === 'DNS' ? '域名和解析记录（' + info[2] + '）' : info[2])
-        : c.kind === '服务器'
-          ? '本机配对 · 只读采集主机、容器与代理信息'
-          : '公网检测 · 不需要账号授权'}
-    </p>
+export function Authorize({ provider, existing, links, save, cancel }) {
+  const [method, change] = useState(
+    existing?.mode ||
+      provider.modes.find(([m]) => vendorName(provider, m) === existing?.vendor)?.[0] ||
+      provider.modes[0][0],
   )
-}
-export function Authorize({ kind, existing, links, save, manage }) {
-  const [account, setAccount] = useState(existing?.account ?? 0)
-  const [vendor, change] = useState(existing?.vendor ?? providers[kind]?.[0][0] ?? kind)
+  const [, ids, secret, permission] = provider.modes.find(([m]) => m === method)
+  const vendor = vendorName(provider, method)
+  const kind = method === 'DNS' ? 'DNS' : '云平台'
+  const taken = (i) =>
+    links.some((c) => c.vendor === vendor && c.account === i && (c.mode || method) === method)
+  const [account, setAccount] = useState(
+    existing?.account ??
+      Math.max(
+        0,
+        identities.findIndex((_, i) => !taken(i)),
+      ),
+  )
   const [name, rename] = useState(existing?.name || '')
-  const [verified, verify] = useState(false)
+  const [phase, setPhase] = useState('empty')
   const [scopes, scope] = useState(existing?.scopes || [])
   const [auto, toggle] = useState(existing?.auto ?? true)
-  const [denied, deny] = useState(false)
-  const duplicate = links.find((c) => !existing && c.vendor === vendor && c.account === account)
+  const duplicate = !existing && taken(account)
+  const narrow =
+    (provider.name === 'Cloudflare' && method === 'DNS') ||
+    provider.name === 'DigitalOcean DNS' ||
+    method === '单环境'
+  const options = available(account).slice(0, narrow ? 1 : 2)
   const c = {
     ...existing,
     kind,
     vendor,
     account,
+    mode: method,
     scopes,
     auto,
     name: name.trim() || vendor + ' · ' + identities[account].split(' ')[0],
   }
   const valid = scopes.length > 0 && !duplicate
+  function reset() {
+    setPhase('empty')
+    scope([])
+  }
   return (
-    <>
-      <h1>{existing ? '管理授权' : '连接' + kind}</h1>
-      <section className="box">
-        <label>
-          服务商
-          <select
-            disabled={!!existing}
-            value={vendor}
-            onChange={(e) => {
-              change(e.target.value)
-              verify(false)
-              scope([])
-              deny(false)
-            }}
-          >
-            {providers[kind].map(([v]) => (
-              <option key={v}>{v}</option>
-            ))}
-          </select>
-        </label>
+    <section className="grant">
+      <div className="row">
+        <h3>
+          {existing ? '更新授权' : '连接账号'} · {provider.name}
+        </h3>
+        <button className="back" onClick={cancel}>
+          取消
+        </button>
+      </div>
+      {provider.modes.length > 1 && (
+        <nav>
+          {provider.modes.map(([mode]) => (
+            <button
+              key={mode}
+              disabled={!!existing && mode !== method}
+              className={method === mode ? 'chosen' : ''}
+              onClick={() => {
+                if (mode !== method) {
+                  change(mode)
+                  reset()
+                }
+              }}
+            >
+              {mode}
+            </button>
+          ))}
+        </nav>
+      )}
+      <div className="grantFields">
         <label>
           示例账号
           <select
             disabled={!!existing}
             value={account}
             onChange={(e) => {
-              setAccount(+e.target.value)
-              verify(false)
-              scope([])
-              deny(false)
+              setAccount(Number(e.target.value))
+              reset()
             }}
           >
-            {identities.map((a, i) => (
-              <option value={i} key={a}>
-                {a}
+            {identities.map((id, i) => (
+              <option key={id} value={i}>
+                {id}
               </option>
             ))}
           </select>
         </label>
         <label>
-          连接别名
+          账号备注
           <input
-            maxLength={42}
+            maxLength={44}
             placeholder={c.name}
             value={name}
             onChange={(e) => rename(e.target.value)}
           />
         </label>
-        <Permission connection={c} />
-        {duplicate ? (
-          <>
-            <p className="risk">该账号已连接为「{duplicate.name}」。可调整范围，或切换另一个账号。</p>
-            <button className="outline" onClick={() => manage(duplicate)}>
-              管理已有连接
+      </div>
+      <small>只读范围 · {permission}</small>
+      <details className="how">
+        <summary>如何获取{secret || '授权信息'}？</summary>
+        <p>{provider.guide}</p>
+        <a target="_blank" rel="noreferrer" href={provider.url}>
+          查看官方说明 ↗
+        </a>
+      </details>
+      {duplicate ? (
+        <p className="risk">该账号已连接，请切换示例账号或在原账号更新授权。</p>
+      ) : (
+        <>
+          <div className="grantFields">
+            {ids &&
+              ids.split('|').map((id) => (
+                <label key={id}>
+                  {id}
+                  <input
+                    readOnly
+                    value={
+                      phase === 'empty'
+                        ? ''
+                        : id.includes('域名')
+                          ? options[0].domain
+                          : id.includes('邮箱')
+                            ? 'reader@example.com'
+                            : id.includes('可选')
+                              ? ''
+                              : 'demo-' + (account + 1) + '-example'
+                    }
+                    placeholder={id.includes('可选') ? '留空读取全部可见项目' : '使用下方示例填充'}
+                  />
+                </label>
+              ))}
+            {secret && (
+              <label>
+                {secret}
+                <input
+                  readOnly
+                  autoComplete="off"
+                  value={phase === 'empty' ? '' : '••••••••  示例凭据'}
+                  placeholder="仅限示例，禁止输入真实密钥"
+                />
+              </label>
+            )}
+          </div>
+          <small>原型仅使用示例。正式接入请按最小范围授权，令牌本身可能拥有写权限。</small>
+          {phase === 'denied' && (
+            <p role="alert" className="risk">
+              权限不足，未保存。请对照上方只读范围，检查账号和所选资源后重新验证。
+            </p>
+          )}
+          {phase === 'verified' ? (
+            <>
+              <b className="ok">模拟验证通过 · 选择允许发现的{kind === 'DNS' ? '域名' : '项目'}</b>
+              {options.map((t) => (
+                <label key={t.id}>
+                  <input
+                    type="checkbox"
+                    checked={scopes.includes(t.id)}
+                    onChange={(e) =>
+                      scope(e.target.checked ? [...scopes, t.id] : scopes.filter((id) => id !== t.id))
+                    }
+                  />
+                  {kind === 'DNS' ? t.domain : t.team + ' / ' + t.name + ' · 生产环境'}
+                </label>
+              ))}
+              <label>
+                <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} />
+                自动发现范围内的新增资源
+              </label>
+              <div className="line">
+                <button className="primary" disabled={!valid} onClick={() => save(c, true)}>
+                  保存并自动发现 <ArrowRight />
+                </button>
+                <button className="plain" disabled={!valid} onClick={() => save(c, false)}>
+                  仅保存授权
+                </button>
+              </div>
+            </>
+          ) : phase === 'empty' ? (
+            <button className="outline" onClick={() => setPhase('filled')}>
+              填入示例{secret ? '凭据' : '配置'}
             </button>
-          </>
-        ) : !verified ? (
-          <>
-            <small>使用示例只读身份验证。无需填写令牌，验证不会创建监控。</small>
-            {denied && <p className="risk">缺少读取权限，未保存连接。请核对上述权限后重新验证。</p>}
-            <div className="row">
-              <button className="plain" onClick={() => deny(true)}>
+          ) : (
+            <div className="line">
+              <button className="primary" onClick={() => setPhase('verified')}>
+                验证连接
+              </button>
+              <button className="plain" onClick={() => setPhase('denied')}>
                 模拟权限不足
               </button>
-              <button className="primary" onClick={() => verify(true)}>
-                {existing ? '模拟更新并验证' : '验证示例授权'}
-                <ArrowRight />
-              </button>
             </div>
-          </>
-        ) : (
-          <>
-            <b className="ok">验证通过 · 选择允许发现的{kind === 'DNS' ? '域名' : '项目'}</b>
-            {available(account).map((t) => (
-              <label key={t.id}>
-                <input
-                  type="checkbox"
-                  checked={scopes.includes(t.id)}
-                  onChange={(e) =>
-                    scope(e.target.checked ? [...scopes, t.id] : scopes.filter((id) => id !== t.id))
-                  }
-                />
-                {kind === 'DNS' ? t.domain : t.team + ' / ' + t.name + ' · 生产环境'}
-              </label>
-            ))}
-            <label>
-              <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} />
-              自动发现范围内的新增资源
-            </label>
-            <div className="row">
-              <button className="outline" disabled={!valid} onClick={() => save(c, false)}>
-                仅保存连接
-              </button>
-              <button className="primary" disabled={!valid} onClick={() => save(c, true)}>
-                保存并统一发现
-                <ArrowRight />
-              </button>
-            </div>
-          </>
-        )}
-      </section>
-    </>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 export function Server({ existing, links, save }) {
@@ -175,10 +225,7 @@ export function Server({ existing, links, save }) {
         : '# 演示 · sudo pascal-agent install --read-only'
   return (
     <>
-      <div>
-        <h1>安装轻量 Agent</h1>
-        <p>连接 Linux 服务器，自动发现网站、容器和服务。无需预先创建项目。</p>
-      </div>
+      <p>在 Linux 服务器上安装，自动识别网站、容器和服务。无需预建项目。</p>
       <section className="box">
         <nav>
           {['一条命令', '智能体安装', '重新配对'].map((m, i) => (

@@ -1,6 +1,52 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { seed, changes, discover, combine, suspended } from '../src/prototype/focus/connections.js'
+import {
+  seed,
+  changeKey,
+  changes,
+  discover,
+  combine,
+  suspended,
+} from '../src/prototype/focus/connections.js'
+
+import { providers, belongs, vendorName } from '../src/prototype/focus/providers.js'
+
+test('each external binding belongs to one provider with field-specific instructions', () => {
+  assert.equal(providers.length, 11)
+  for (const p of providers) {
+    assert.ok(p.guide && p.url.startsWith('https://'))
+    for (const [mode, ids, secret, scope] of p.modes) {
+      assert.ok((ids || secret) && scope)
+      assert.deepEqual(
+        providers.filter((row) => belongs(row, { vendor: vendorName(p, mode) })),
+        [p],
+      )
+    }
+  }
+  for (const c of seed().filter((c) => c.kind !== '服务器')) {
+    assert.equal(providers.filter((p) => belongs(p, c)).length, 1)
+  }
+  const cf = providers.find((p) => p.name === 'Cloudflare')
+  assert.deepEqual(
+    cf.modes.map((m) => m[1]),
+    ['Zone ID', 'Account ID', 'Account ID'],
+  )
+})
+
+test('ignored additions stay hidden on rescan without altering the original monitoring plan', () => {
+  const links = seed(),
+    agent = links.at(-1)
+  const [q] = changes([agent], [])
+  const project = combine(q, [agent.id], q.name, false)
+  const updated = { ...agent, worker: true }
+  const [delta] = changes([updated], [project])
+  const ignored = [changeKey(delta)]
+  assert.equal(changes([updated], [project], ignored).length, 0)
+  assert.equal(changes([updated], [project], []).length, 1)
+  assert.equal(changes([links[0], updated], [project], ignored).length, 1)
+  assert.deepEqual(project.refs, [agent.id])
+  assert.equal(project.worker, false)
+})
 
 test('blank and saved-only connections do not create candidates', () => {
   assert.deepEqual(discover(seed('new'), []), [])

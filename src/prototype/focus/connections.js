@@ -69,13 +69,19 @@ export function discover(connections, projects) {
   return Array.from(groups.values())
 }
 // Only show additions. Existing bindings remain in the preview via combine().
-export function changes(links, projects) {
+export function changeKey(q) {
+  return JSON.stringify([
+    q.siteKey,
+    ...q.bindings.map((c) => c.id + (c.worker ? '-worker' : '')).sort(),
+  ])
+}
+export function changes(links, projects, ignored = []) {
   return discover(links, projects)
     .map((q) => ({
       ...q,
       bindings: q.bindings.filter((c) => !q.old?.refs?.includes(c.id) || (c.worker && !q.old.worker)),
     }))
-    .filter((q) => q.bindings.length)
+    .filter((q) => q.bindings.length && !ignored.includes(changeKey(q)))
 }
 export function suspended(project, links) {
   const bound = links.filter((c) => project.refs?.includes(c.id))

@@ -93,7 +93,7 @@ export function App() {
   const [restore, restorePoint] = useState(null)
   const [links, setLinks] = useState(() => seed(mode))
   const [draft, revise] = useState({})
-  const pendingChanges = changes(links, projects).length
+  const pendingChanges = changes(links, projects, draft.ignored).length
   const notices = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
   const [install, start] = useState(
     { connections: '外部平台', discover: '发现结果', website: '网站' }[query.get('page')] ||
@@ -182,7 +182,7 @@ export function App() {
           sources: [...new Set([...next[index].sources, ...q.sources])],
         }
     }
-    revise({})
+    revise({ ignored: draft.ignored })
     save(next)
     wait(batch.map((q) => ({ name: q.name, before: projects.find((r) => r.name === q.name) })))
     select(next.findIndex((r) => r.name === batch[0].name))
