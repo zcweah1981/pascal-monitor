@@ -12,7 +12,6 @@ import {
   MagnifyingGlass,
   List,
   X,
-  ArrowUpRight,
   Stack,
   Bell,
   Buildings,
@@ -25,6 +24,8 @@ import { Connect } from './Connect'
 import './focus.css'
 import './site.css'
 
+import { Events } from './Events'
+import { incidents, inScope } from './incidents'
 import { Site, Asset, State } from './Site'
 import { Performance, Trend, Scale, metrics } from './Performance'
 
@@ -63,7 +64,8 @@ export function App() {
   const [page, show] = useState(
     query.get('page') === 'install'
       ? '安装与集成'
-      : query.get('demo') !== 'new' && ['map', 'assets', 'metrics'].includes(query.get('page'))
+      : query.get('demo') !== 'new' &&
+          ['map', 'assets', 'metrics', 'events'].includes(query.get('page'))
         ? '工作台'
         : '今日简报',
   )
@@ -74,7 +76,7 @@ export function App() {
   const [id, select] = useState(0)
   const [test, env] = useState(false)
   const [tab, switchTab] = useState(
-    Math.max(0, ['map', 'assets', 'metrics'].indexOf(query.get('page'))),
+    Math.max(0, ['map', 'assets', 'metrics', 'events'].indexOf(query.get('page'))),
   )
   const [target, setTarget] = useState(null)
   function inspect(index, node = null) {
@@ -83,6 +85,7 @@ export function App() {
   }
   const [asset, setAsset] = useState(null)
   const [category, filter] = useState('')
+  const [focus, focusEvent] = useState('')
   const [ack, confirm] = useState(false)
   const [pending, wait] = useState([])
   const [origin, from] = useState('今日简报')
@@ -93,14 +96,14 @@ export function App() {
     list = p ? nodes(p, test, mode === 'issue') : [],
     selected = list.find((n) => n.name === asset?.name && n.type === asset?.type)
   const bad = (q) => affected(q, mode)
-  const issues = projects.filter(bad)
+
   const owners = projects.filter((q) => q.i < 2 && q.sources.includes('服务器'))
-  const warning = issues.length > 0,
+  const warning = projects.some(bad),
     active = p && bad(p) && !test
   const problem = (n) => active && n.shared && n.type === '数据库'
   const fresh = (q) => pending.includes(q.name)
   const historic = mode === 'restored'
-  const title = warning ? '共享数据库连接失败' : historic ? '共享数据库已恢复' : '所有项目运行正常'
+
   const matches = (...fields) => fields.join(' ').toLowerCase().includes(search.trim().toLowerCase())
   const close = () => {
     pop('')
@@ -108,6 +111,7 @@ export function App() {
   }
   function go(target, section = '') {
     close()
+    focusEvent('')
     show(target)
     drawer(false)
     expand(section)
@@ -231,73 +235,40 @@ export function App() {
       {!rows.length && <p>没有匹配的项目</p>}
     </div>
   )
-  const issueBox = (
-    <section className={'hero row ' + (warning ? 'amber' : 'mint')}>
-      <div className="line">
-        {warning ? <WarningCircle weight="duotone" /> : <CheckCircle weight="duotone" />}
-        <div>
-          <h2>{pending.length ? '正在进行首次检查' : title}</h2>
-          <p>
-            {warning
-              ? issues.map((q) => q.name).join('、') + ' 的网站仍可访问，部分读写可能受影响。'
-              : pending.length
+  const items = incidents(mode, ack, projects)
+  const recent = items.filter((e) => e.id !== 'pg')
+  const actions = {
+    ack,
+    confirm,
+    recover: () => scenario('restored'),
+    open,
+    resource: (e) => {
+      const q = page === '工作台' && e.owners.includes(p) ? p : e.owners[0]
+      enter(
+        q,
+        nodes(q).find((n) => inScope(e, q, false, n)),
+      )
+    },
+  }
+  const records = (scope, extra = {}) => <Events items={scope} {...actions} {...extra} />
+  const issueBox =
+    warning || historic ? (
+      records(items.slice(0, 1), { focus })
+    ) : (
+      <section className="hero row mint">
+        <div className="line">
+          <CheckCircle weight="duotone" />
+          <div>
+            <h2>{pending.length ? '正在进行首次检查' : '所有项目运行正常'}</h2>
+            <p>
+              {pending.length
                 ? '收到结果后自动更新。'
                 : projects.length + ' 个项目均正常，当前无待处理事件。'}
-          </p>
-        </div>
-      </div>
-      {warning ? (
-        <button className="primary" onClick={() => open(issues[0])}>
-          查看影响 <ArrowRight />
-        </button>
-      ) : (
-        <button className="plain" onClick={() => go('事件')}>
-          查看事件
-          <CaretRight />
-        </button>
-      )}
-    </section>
-  )
-  const timeline = (
-    <section className="box">
-      {warning || historic ? (
-        <>
-          {historic && <p className="ok">09:42　查询恢复，已发送恢复通知</p>}
-          {ack && <p>09:39　已确认收到告警，等待检查恢复</p>}
-          <p>09:38　连续 3 次连接失败，已发送告警</p>
-          <p>09:36　PostgreSQL 首次连接超时</p>
-          <div className="line">
-            {owners.map((q) => (
-              <button key={q.name} className="plain" onClick={() => open(q)}>
-                {q.name}
-                <ArrowUpRight />
-              </button>
-            ))}
+            </p>
           </div>
-          {warning && (
-            <div className="line">
-              {!ack && (
-                <button className="outline" onClick={() => confirm(true)}>
-                  确认收到
-                </button>
-              )}
-              <button
-                className="primary"
-                onClick={() => {
-                  scenario('restored')
-                  close()
-                }}
-              >
-                模拟检查恢复
-              </button>
-            </div>
-          )}
-        </>
-      ) : (
-        <p>暂无事件</p>
-      )}
-    </section>
-  )
+        </div>
+      </section>
+    )
 
   function enter(q, n, testing = false) {
     select(projects.indexOf(q))
@@ -360,8 +331,9 @@ export function App() {
           交互原型
           <CaretDown />
         </button>
-        <button onClick={() => go('事件')} aria-label="通知">
+        <button onClick={() => pop('通知')} aria-label="通知">
           <Bell weight={warning ? 'duotone' : 'regular'} />
+          {warning && !ack && <em>1</em>}
         </button>
       </header>
       {mobile && <button className="scrim" aria-label="关闭菜单" onClick={() => drawer(false)} />}
@@ -388,15 +360,7 @@ export function App() {
               >
                 <Icon />
                 {label}
-                {sub ? (
-                  group === label ? (
-                    <CaretDown />
-                  ) : (
-                    <CaretRight />
-                  )
-                ) : label === '事件' && warning ? (
-                  <em>1</em>
-                ) : null}
+                {sub ? group === label ? <CaretDown /> : <CaretRight /> : null}
               </button>
               {group === label && (
                 <div className="sub">
@@ -455,6 +419,15 @@ export function App() {
               </button>
             </div>
             {issueBox}
+            {recent.length > 0 && (
+              <details className="recent" key={focus} open={focus === 'web'}>
+                <summary>
+                  近期恢复 · {recent.length}
+                  <CaretDown />
+                </summary>
+                {records(recent, { focus })}
+              </details>
+            )}
             <div className="row">
               <h2>
                 项目状态 <small>最近 24 小时</small>
@@ -481,14 +454,15 @@ export function App() {
             />
             {projectsView(projects.filter((q) => matches(q.name, ...q.sources)))}
           </>
-        ) : page === '事件' ? (
-          <>
-            <h1>事件</h1>
-            {(warning || historic) && <h2>{title}</h2>}
-            {timeline}
-          </>
         ) : page === '具体资源' && selected ? (
-          <Asset {...siteProps} n={selected} p={p} test={test} historic={historic} />
+          <>
+            <Asset {...siteProps} n={selected} p={p} test={test} historic={historic} />
+            <h2>事件记录</h2>
+            {records(
+              items.filter((e) => inScope(e, p, test, selected)),
+              { open: null, resource: null },
+            )}
+          </>
         ) : page === '资源' ? (
           <>
             <h1>{category}</h1>
@@ -544,7 +518,14 @@ export function App() {
             </div>
             <nav>
               {tabs.map((t, i) => (
-                <button key={t} className={i === tab ? 'chosen' : ''} onClick={() => inspect(i)}>
+                <button
+                  key={t}
+                  className={i === tab ? 'chosen' : ''}
+                  onClick={() => {
+                    focusEvent('')
+                    inspect(i)
+                  }}
+                >
                   {t}
                 </button>
               ))}
@@ -562,7 +543,13 @@ export function App() {
                           : '已检查的资源均正常'}
                   </h3>
                   {active && (
-                    <button className="plain" onClick={() => switchTab(3)}>
+                    <button
+                      className="plain"
+                      onClick={() => {
+                        focusEvent('pg')
+                        switchTab(3)
+                      }}
+                    >
                       查看事件
                       <ArrowRight />
                     </button>
@@ -574,17 +561,41 @@ export function App() {
               <Site key={'table' + p.name + test} {...siteProps} table />
             ) : tab === 2 ? (
               <Performance key={p.name + test} {...siteProps} p={p} test={test} />
-            ) : !test && owners.includes(p) ? (
-              timeline
             ) : (
-              <p>此环境暂无事件</p>
+              records(
+                items.filter((e) => inScope(e, p, test)),
+                { focus },
+              )
             )}
           </>
         )}
       </main>
       {modal && (
         <Dialog title={modal} close={close}>
-          {modal === '切换场景' ? (
+          {modal === '通知' ? (
+            <>
+              {items.length === 0 && <p>暂无通知</p>}
+              {items.map((e) => (
+                <button
+                  className="jump"
+                  key={e.id}
+                  onClick={() => {
+                    go('今日简报')
+                    focusEvent(e.id)
+                  }}
+                >
+                  <b>
+                    {e.title}
+                    <small>
+                      {e.day} {e.frames[e.done ? e.frames.length - 1 : 2][0]} ·{' '}
+                      {e.done ? '已发送恢复通知' : '已发送告警'}
+                    </small>
+                  </b>
+                  <CaretRight />
+                </button>
+              ))}
+            </>
+          ) : modal === '切换场景' ? (
             <>
               <p>仅在原型内演示。切换场景会重置本次模拟操作。</p>
               {[

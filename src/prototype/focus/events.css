@@ -1,0 +1,337 @@
+.eventList,
+.incident > section,
+.past,
+.impactNote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.incident {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0;
+}
+.incident > summary,
+.recent > summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  list-style: none;
+}
+.incident > summary {
+  padding: 20px 22px;
+  border-radius: inherit;
+}
+.incident > summary > svg:first-child {
+  width: 26px;
+  height: 26px;
+}
+.incident > summary b {
+  font-size: 17px;
+}
+.incident > summary small {
+  margin-top: 4px;
+}
+.incident > summary strong {
+  margin-left: auto;
+  flex: none;
+}
+.incident > summary > svg:last-child,
+.recent > summary > svg {
+  color: var(--sub);
+  width: 16px;
+}
+.incident[open] > summary > svg:last-child,
+.recent[open] > summary > svg {
+  transform: rotate(180deg);
+}
+.incident > section {
+  padding: 0 24px 20px;
+}
+.incident p {
+  margin: 0;
+}
+.incident > section > p:first-child {
+  color: var(--ink);
+}
+.recent {
+  padding: 0;
+  border: 0;
+}
+.recent > summary {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--sub);
+  width: fit-content;
+}
+.recent[open] > summary {
+  margin-bottom: 12px;
+}
+.eventPanels,
+.frames {
+  display: flex;
+  gap: 6px;
+  background: var(--soft);
+  padding: 4px;
+  border-radius: 10px;
+  width: fit-content;
+}
+.eventPanels button,
+.frames button {
+  padding: 7px 14px;
+  color: var(--sub);
+  font-size: 14px;
+  border: 1px solid transparent;
+  gap: 6px;
+}
+.eventPanels button[aria-pressed='true'],
+.frames button[aria-pressed='true'] {
+  background: var(--bg);
+  border-color: var(--line);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #0001;
+}
+.eventTree {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.eventTree li {
+  display: grid;
+  grid-template-columns: 65px 1fr;
+}
+.eventTree button {
+  align-self: start;
+  width: fit-content;
+}
+.eventTree time {
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+  font-size: 14px;
+}
+.eventTree li > div {
+  position: relative;
+  padding: 0 0 20px 23px;
+}
+.eventTree li:not(:last-child) > div:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  height: 100%;
+  border-left: 2px solid var(--line);
+}
+.eventTree li:last-child > div {
+  padding-bottom: 0;
+}
+.eventTree li > div:after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 7px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--bg);
+}
+.eventTree .start > div:after {
+  background: var(--critical);
+}
+.eventTree .finish > div:after {
+  background: var(--good);
+}
+.eventTree small {
+  margin-top: 3px;
+}
+.impactBranches {
+  margin: 4px 0 0 4px;
+  font-size: 14px;
+}
+.impactBranches > div {
+  padding: 9px 0 0 22px;
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.impactBranches > div:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  border-left: 1px solid var(--line);
+}
+.impactBranches > div:last-child:before {
+  height: 20px;
+}
+.impactBranches > div:after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 19px;
+  width: 15px;
+  border-top: 1px solid var(--line);
+}
+.impactNote {
+  background: var(--soft);
+  padding: 16px 18px;
+  border-radius: 10px;
+  gap: 5px;
+}
+.incident > section > .row:empty {
+  display: none;
+}
+.frames {
+  width: 100%;
+  padding: 0;
+  background: none;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.frames button {
+  flex: 1;
+  justify-content: center;
+}
+.frames button[aria-pressed='true'] {
+  background: var(--tint);
+  box-shadow: none;
+  border-color: transparent;
+}
+.eventLinks {
+  width: 100%;
+  height: 100%;
+  stroke: var(--sub);
+  stroke-width: 1.5;
+  fill: none;
+}
+.pastGraph {
+  display: grid;
+  grid-template-columns: 1fr 16% 1fr;
+  align-items: center;
+  gap: 0;
+  background: radial-gradient(var(--line) 1px, transparent 1px) center / 16px 16px var(--soft);
+  border-radius: 12px;
+  padding: 22px;
+}
+.pastGraph > div:first-child,
+.pastBranches > div {
+  padding: 15px;
+  display: grid;
+  gap: 5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.pastGraph > div:first-child {
+  border-color: currentColor;
+}
+.pastGraph b {
+  color: var(--ink);
+}
+.pastBranches {
+  display: grid;
+  gap: 10px;
+}
+.comparison > div,
+.comparison > button {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, 1fr);
+  padding: 13px 0;
+  gap: 6px;
+  font-size: 14px;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.comparison > div {
+  color: var(--sub);
+}
+.comparison > small {
+  margin-top: 12px;
+}
+.comparison > section {
+  padding: 12px 0;
+}
+.comparison svg {
+  vertical-align: middle;
+  width: 14px;
+}
+.comparison button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.eventChart {
+  height: 170px;
+}
+@media (max-width: 720px) {
+  .incident > summary {
+    display: grid;
+    grid-template-columns: 20px 1fr 14px;
+    gap: 6px;
+    padding: 14px;
+  }
+  .incident > summary > svg:first-child {
+    width: 18px;
+    height: 18px;
+  }
+  .incident > summary strong {
+    grid-area: 2/2;
+    margin: 0;
+  }
+  .incident > summary b {
+    font-size: 15px;
+  }
+  .incident > section {
+    padding: 0 12px 14px;
+  }
+  .eventPanels,
+  .frames {
+    gap: 2px;
+    width: 100%;
+  }
+  .eventPanels button,
+  .frames button {
+    padding: 7px 2px;
+    flex: 1;
+    justify-content: center;
+    font-size: 12px;
+  }
+  .eventPanels svg {
+    display: none;
+  }
+  .eventTree li {
+    grid-template-columns: 50px 1fr;
+  }
+  .eventTree li > div {
+    padding-left: 14px;
+  }
+  .impactBranches > div {
+    display: block;
+  }
+  .pastGraph {
+    gap: 6px;
+    padding: 8px;
+    grid-template-columns: minmax(0, 1fr);
+    text-align: center;
+  }
+  .pastGraph > svg {
+    width: 28px;
+    height: 46px;
+    transform: rotate(90deg);
+    margin: auto;
+  }
+  .pastGraph > div:first-child {
+    justify-items: center;
+  }
+  .comparison > div,
+  .comparison > button {
+    font-size: 12px;
+    grid-template-columns: 1.3fr repeat(3, 1fr);
+    gap: 3px;
+    overflow-wrap: anywhere;
+  }
+}

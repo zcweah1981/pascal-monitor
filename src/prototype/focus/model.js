@@ -7,7 +7,6 @@ import {
   Stack,
   Plugs,
   Newspaper,
-  Bell,
   Cube,
   Lightning,
   Cpu,
@@ -37,7 +36,7 @@ const names = Object.values(
   '简历工坊',
 ]
 export const [first, second] = names
-export const menu = { 今日简报: Newspaper, 项目: Stack, 资源: Database, 事件: Bell, 安装与集成: Plugs }
+export const menu = { 今日简报: Newspaper, 项目: Stack, 资源: Database, 安装与集成: Plugs }
 export const icons = [
   ChartBar,
   GasPump,
