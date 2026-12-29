@@ -248,60 +248,10 @@
   }
 }
 
-.stages {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  color: var(--sub);
-  font-weight: 600;
-  align-items: center;
-  font-size: 14px;
-}
-.stages li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-.stages li:not(:last-child) {
-  flex: 1;
-}
-.stages li:not(:last-child):after {
-  content: '';
-  height: 1px;
-  flex: 1;
-  margin: 0 14px 0 6px;
-  background: var(--line);
-}
-.stages li.past:after {
-  background: var(--good);
-}
-.stages b,
-.stages svg {
-  width: 25px;
-  height: 25px;
-}
-.stages b {
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-}
-.stages .active,
 .how a,
 .how summary,
 .scanning .running {
   color: var(--accent);
-}
-.stages .active b {
-  color: var(--inv);
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.stages .past {
-  color: var(--good);
 }
 .scanning > div {
   display: flex;
@@ -484,21 +434,6 @@ body:has(.grantDrawer[open]) {
   margin: 10px 0;
 }
 @media (max-width: 720px) {
-  .stages {
-    font-size: 12px;
-  }
-  .stages li {
-    gap: 4px;
-  }
-  .stages b,
-  .stages svg {
-    width: 19px;
-    height: 19px;
-    font-size: 11px;
-  }
-  .stages li:not(:last-child):after {
-    margin: 0 4px 0 0;
-  }
   .grantFields {
     grid-template-columns: minmax(0, 1fr);
   }

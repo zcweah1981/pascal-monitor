@@ -551,19 +551,17 @@ export function Connect({
     selectedTab.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   }, [id])
   const [scanning, scanHost] = useState('')
-  const phase = scanning ? 1 : current ? 2 : 0
-  const steps = ['安装 Agent', '自动发现', '确认监控']
   const tasks = ['读取服务器环境', '识别 Docker 容器和系统服务', '解析代理路由和域名', '整理项目与依赖']
   if (platforms.some((c) => usable(c) && c.synced)) tasks.splice(3, 0, '关联已授权的平台与 DNS')
   const [index, advance] = useState(0)
   useEffect(() => {
-    if (phase !== 1) return
+    if (!scanning) return
     const timer = setTimeout(() => {
       if (index + 1 === tasks.length) scanHost('')
       else advance(index + 1)
     }, 750)
     return () => clearTimeout(timer)
-  }, [scanning, phase, index, tasks.length])
+  }, [scanning, index, tasks.length])
   function change(next) {
     search('')
     scanHost('')
@@ -662,21 +660,7 @@ export function Connect({
                 </button>
               ))}
           </nav>
-          <div className={'agentFlow ' + (phase !== 2 ? 'connect' : '')}>
-            {(!projects.length || phase !== 2) && (
-              <ol className="stages" aria-label="接入进度">
-                {steps.map((title, i) => (
-                  <li
-                    key={title}
-                    aria-current={i === phase ? 'step' : undefined}
-                    className={i < phase ? 'past' : i === phase ? 'active' : ''}
-                  >
-                    {i < phase ? <CheckCircle weight="fill" /> : <b>{i + 1}</b>}
-                    {title}
-                  </li>
-                ))}
-              </ol>
-            )}
+          <div className={scanning || !current ? 'agentFlow connect' : 'agentFlow'}>
             {scanning ? (
               <section className="box scanning" aria-live="polite">
                 <h2>{scanning} 已连接</h2>
