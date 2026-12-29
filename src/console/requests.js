@@ -40,9 +40,49 @@ export function observedRoutes(nodes,catalog,project) {
   return routes
 }
 
+// Accept only a direct HTTP client child of a server span in the same trace.
+function serverCalls(batches, now) {
+  const spans = new Map()
+  for (const batch of batches) for (const scope of batch.scopeSpans)
+    for (const span of scope.spans) {
+      if (!/^(?!0{32}$)[a-f0-9]{32}$/i.test(span.traceId) || !/^(?!0{16}$)[a-f0-9]{16}$/i.test(span.spanId)) continue
+      const key = span.traceId + ':' + span.spanId
+      spans.set(key, spans.has(key) ? null : span)
+    }
+  const calls = []
+  const attr = (s, key) => s.attributes?.find(a => a.key === key)?.value
+  const str = (s, key) => attr(s,key)?.stringValue
+  for (const child of spans.values()) {
+    if (![3,'SPAN_KIND_CLIENT'].includes(child?.kind)) continue
+    const parent = spans.get(child.traceId + ':' + child.parentSpanId)
+    if (![2,'SPAN_KIND_SERVER'].includes(parent?.kind)) continue
+    const times = [parent.startTimeUnixNano,child.startTimeUnixNano,child.endTimeUnixNano,parent.endTimeUnixNano]
+    if (!times.every(t => typeof t === 'string' && /^\d{19}$/.test(t)) ||
+        !times.every((t,i) => !i || t >= times[i-1]) || Number(times[3])/1e6 > now) continue
+    const host = str(parent,'server.address'), path = str(parent,'url.path')
+    const ref = str(parent,'url.full') || (str(parent,'url.scheme') === 'https' && /^[a-z0-9.-]+$/i.test(host || '') &&
+      path?.startsWith('/') && 'https://' + host + path)
+    calls.push({ref, url:str(child,'url.full'), status:Number(attr(child,'http.response.status_code')?.intValue),
+      at:Math.floor(Number(times[2])/1e6), server:true})
+  }
+  return calls
+}
+
+function browserCalls(entries) {
+  const calls = []
+  for (const e of entries) {
+    const req = e?.request
+    if (!['fetch','xhr','document'].includes(e?._resourceType) || req?.method === 'OPTIONS' ||
+        !Array.isArray(req?.headers) || e._fromCache || e.response?._fetchedViaServiceWorker) continue
+    const ref = req.headers.find(h => String(h?.name).toLowerCase() === 'referer')?.value
+    calls.push({ref,url:req.url,status:e.response?.status,at:Date.parse(e.startedDateTime)})
+  }
+  return calls
+}
+
 // Keep the trace local. Never retain URLs, headers, tokens or response bodies.
 export function requestPairs(har, nodes, catalog, project, now = Date.now()) {
-  if (!Array.isArray(har?.log?.entries)) throw Error()
+  const calls = Array.isArray(har?.resourceSpans) ? serverCalls(har.resourceSpans,now) : browserCalls(har.log.entries)
   const targets = platformTargets(nodes,catalog,project)
   const sites = new Map()
   for (const n of nodes) {
@@ -51,29 +91,23 @@ export function requestPairs(har, nodes, catalog, project, now = Date.now()) {
     sites.set(key,sites.has(key) ? null : n)
   }
   const matches = new Map()
-  for (const e of har.log.entries) {
-    const req = e?.request
-    const status = e?.response?.status
-    const at = Date.parse(e?.startedDateTime)
+  for (const {ref,url,status,at,server} of calls) {
     if (!Number.isFinite(at) || at > now || now - at > 86400000 ||
-        !['fetch','xhr','document'].includes(e?._resourceType) || req?.method === 'OPTIONS' ||
-        !Number.isInteger(status) || status < 200 || status > 599 || !Array.isArray(req?.headers) ||
-        e._fromCache || e.response._fetchedViaServiceWorker) continue
-    const ref = req.headers.find(h => String(h?.name).toLowerCase() === 'referer')?.value
-    if (!ref || !URL.canParse(ref) || !URL.canParse(req.url)) continue
-    const a = new URL(ref), b = new URL(req.url)
+        !Number.isInteger(status) || status < 200 || status > 599 ||
+        !ref || !URL.canParse(ref) || !URL.canParse(url)) continue
+    const a = new URL(ref), b = new URL(url)
     if ([a,b].some(u => u.protocol !== 'https:' || u.port || u.username || u.password) || a.hostname === b.hostname) continue
     const right = targets.get(b.hostname)
     if (!right || right.provider === 'supabase_public' && !/^\/(auth|rest)\/v1\//.test(b.pathname)) continue
     const source = targets.get(a.hostname)
-    if (source === null || source?.environment && right.environment && source.environment !== right.environment) continue
+    if (server && (!source || source === right) || source === null || source?.environment && right.environment && source.environment !== right.environment) continue
     const left = sites.get(a.hostname + (a.pathname === '/' ? '' : a.pathname))
     const endpoint = sites.get(b.hostname + (b.pathname === '/' ? '' : b.pathname))
     if (!left || endpoint === null) continue
     const target = endpoint || right
     const id = JSON.stringify([left.key,target.key])
     const old = matches.get(id)
-    if (!old || old.at < at) matches.set(id,{ left, right:target, at, status, count: (old?.count || 0) + 1 })
+    if (!old || old.at < at) matches.set(id,{ left, right:target, at, status, server, count: (old?.count || 0) + 1 })
     else old.count++
   }
   return [...matches.values()]

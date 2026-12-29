@@ -115,17 +115,37 @@ func (r *LocalReading) measure(ctx context.Context) {
 	case "healthy", "unhealthy", "starting":
 		r.State = info.State.Health.Status
 	}
+	if raw, e := dockerRead(ctx, "/run/docker.sock", path+"/stats?stream=false&one-shot=true"); e == nil {
+		r.readStats(raw)
+	}
+}
+
+func (r *LocalReading) readStats(raw []byte) {
 	var stats struct {
 		CPU struct {
 			Usage struct {
 				Total *uint64 `json:"total_usage"`
 			} `json:"cpu_usage"`
 		} `json:"cpu_stats"`
-		Memory struct{ Usage, Limit *uint64 } `json:"memory_stats"`
+		Memory struct {
+			Usage, Limit *uint64
+			Stats        struct {
+				TotalInactive *uint64 `json:"total_inactive_file"`
+				Inactive      *uint64 `json:"inactive_file"`
+			} `json:"stats"`
+		} `json:"memory_stats"`
 	}
-	if raw, e := dockerRead(ctx, "/run/docker.sock", path+"/stats?stream=false&one-shot=true"); e == nil && json.Unmarshal(raw, &stats) == nil {
+	if json.Unmarshal(raw, &stats) == nil {
 		r.CPU = stats.CPU.Usage.Total
 		r.Memory = stats.Memory.Usage
+		// Match docker stats on Linux: cgroup v1, then v2. Keep active cache.
+		cache := stats.Memory.Stats.TotalInactive
+		if cache == nil {
+			cache = stats.Memory.Stats.Inactive
+		}
+		if r.Memory != nil && cache != nil && *cache < *r.Memory {
+			*r.Memory -= *cache
+		}
 		r.Limit = stats.Memory.Limit
 	}
 }

@@ -2,6 +2,10 @@
 
 [入口](../cmd/pascal-agent/main_linux.go) · [采集器](../internal/agent/) · [快照 v1–v4](discovery.md)
 
+## Linux 容器内存
+
+容器内存读数、占限额比例与告警共用 [Docker CLI 口径](https://docs.docker.com/reference/cli/docker/container/stats/)。从总用量扣除 cgroup v1 的 total_inactive_file 或 v2 的 inactive_file，保留活跃缓存。缓存统计缺失或不小于总量时沿用总量。总量缺失不补零。主机内存、限额与告警阈值不变。升级采集端后新采样生效，历史与补传读数保留原值，跨升级比较时注意口径变化。
+
 ## 本机服务只读接入
 
 在设备的安装或采集范围中选「主机和本机 systemd 服务」或包含容器及代理的完整范围。对应 `systemd` 和 `full`，原 `auto` 不扩权。先预检再复扫。在发现明细中核对同名服务、项目和运行预期，预览确认后才建立检查。无需修改本机服务。回退到旧 Agent 前先把范围恢复至原值。

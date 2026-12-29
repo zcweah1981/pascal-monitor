@@ -67,3 +67,33 @@ test('排除过期、伪后缀、预检、缓存、异项目、环境冲突与�
   assert.deepEqual(match([event],[left,right,{...left,key:'other'}]),[])
   assert.deepEqual(match([event],[left,right,{...right,key:'@web/platform/other'}],[app,{...app,ID:'other'}]),[])
 })
+
+test('服务端调用只关联同一链路、同环境、授权明确的直接下游，不保留原文', () => {
+  const now = Date.now()
+  const startTimeUnixNano = String(now-500)+'000000', endTimeUnixNano = String(now-1)+'000000'
+  const traceId = 'a'.repeat(32), spanId = 'b'.repeat(16)
+  const attr = (key,stringValue) => ({key,value:{stringValue}})
+  const entry = {traceId,spanId,kind:2,startTimeUnixNano,endTimeUnixNano,attributes:[
+    attr('url.scheme','https'),attr('server.address',left.name),attr('url.path','/')]}
+  const client = {...entry,kind:'SPAN_KIND_CLIENT',parentSpanId:spanId,spanId:'c'.repeat(16),attributes:[
+    attr('url.full',event.request.url),{key:'http.response.status_code',value:{intValue:'503'}}]}
+  const src = {...right,key:'@web/platform/source',provider:'railway',environment:'production'}
+  const binding = {...app,ID:'source',Provider:'railway',Snapshot:{ID:'gateway',Domains:[left.name]}}
+  const find = (spans,hosted=[app,binding],time=now) =>
+    requestPairs({resourceSpans:[{scopeSpans:[{spans}]}]},[left,right,src],{hosted},project,time)
+  const spans = [client,entry]
+  const [pair] = find(spans)
+  assert.equal(pair.server,true)
+  assert.equal(pair.status,503)
+  assert.equal(pair.right,right)
+  assert(!JSON.stringify(pair).includes('private'))
+  assert.deepEqual(find([...spans,entry]),[])
+  assert.deepEqual(find(spans,[app]),[])
+  assert.deepEqual(find(spans,[binding,{...app,Issue:'denied'}]),[])
+  assert.deepEqual(find(spans,undefined,now+86400000),[])
+  assert.deepEqual(find(spans,undefined,now-1000),[])
+  for (const patch of [{kind:2},{traceId:'d'.repeat(32)},{parentSpanId:'e'.repeat(16)},{attributes:[]}])
+    assert.deepEqual(find([entry,{...client,...patch}]),[])
+  src.environment='preview'
+  assert.deepEqual(find(spans),[])
+})

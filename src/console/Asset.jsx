@@ -398,7 +398,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
             </span>
           </>
         )}
-        {['database', 'container'].includes(n.kind) && <small>容器存活、端口和健康路径分别判断。检查通过不代表业务请求成功。</small>}
+        {['database', 'container'].includes(n.kind) && <small>新版 Linux Agent 按扣除非活跃文件缓存后的内存用量告警，缓存数据缺失时使用总量。容器存活、端口和健康路径分别判断。检查通过不代表业务请求成功。</small>}
       </div>
       {n.instance && n.latest?.Instance && n.latest.Instance !== n.instance && (
         <div className="between">
