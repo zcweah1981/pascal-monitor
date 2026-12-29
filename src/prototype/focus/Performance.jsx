@@ -241,11 +241,16 @@ export function Trend({ p, m }) {
     />
   )
 }
-export function Performance({ list, p, problem, waiting, enter }) {
+export function Performance({ list, p, problem, waiting, enter, target }) {
   const rows = list
     .flatMap((n) => metrics(n, waiting, problem(n)))
     .sort((x, y) => (y.failed ? 3 : y.rank) - (x.failed ? 3 : x.rank))
-  const [id, select] = useState('')
+  const [id, select] = useState(
+    () => rows.find((r) => r.n.type === target?.type && r.n.name === target.name)?.id || '',
+  )
+  React.useLayoutEffect(() => {
+    if (target) document.getElementById('history')?.scrollIntoView({ block: 'center' })
+  }, [target])
   const m = rows.find((r) => r.id === id) || rows[0]
   if (!m) return <p>当前仅有部署或解析状态，尚无性能读数。</p>
   return (

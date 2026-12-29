@@ -76,6 +76,11 @@ export function App() {
   const [tab, switchTab] = useState(
     Math.max(0, ['map', 'assets', 'metrics'].indexOf(query.get('page'))),
   )
+  const [target, setTarget] = useState(null)
+  function inspect(index, node = null) {
+    setTarget(node)
+    switchTab(index)
+  }
   const [asset, setAsset] = useState(null)
   const [category, filter] = useState('')
   const [ack, confirm] = useState(false)
@@ -120,7 +125,7 @@ export function App() {
     } else if (q !== p) restorePoint({ p, test, tab })
     select(projects.indexOf(q))
     env(testing)
-    switchTab(0)
+    inspect(0)
     go('工作台', '项目')
   }
   function back() {
@@ -159,7 +164,7 @@ export function App() {
     restorePoint(null)
     from('今日简报')
 
-    switchTab(0)
+    inspect(0)
     env(false)
     go('工作台', '项目')
   }
@@ -301,7 +306,15 @@ export function App() {
     filter(n.type)
     go('具体资源', '资源')
   }
-  const siteProps = { list, waiting: p && fresh(p), problem, owners, enter: (n) => enter(p, n, test) }
+  const siteProps = {
+    list,
+    inspect,
+    target,
+    waiting: p && fresh(p),
+    problem,
+    owners,
+    enter: (n) => enter(p, n, test),
+  }
   const projectSelector = (
     <button aria-label="切换项目" onClick={() => pop('切换项目')}>
       <h1>{p?.name}</h1>
@@ -531,7 +544,7 @@ export function App() {
             </div>
             <nav>
               {tabs.map((t, i) => (
-                <button key={t} className={i === tab ? 'chosen' : ''} onClick={() => switchTab(i)}>
+                <button key={t} className={i === tab ? 'chosen' : ''} onClick={() => inspect(i)}>
                   {t}
                 </button>
               ))}

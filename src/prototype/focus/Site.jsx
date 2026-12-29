@@ -59,14 +59,26 @@ export function State({ n, waiting, problem }) {
     </strong>
   )
 }
-export function Site({ list, table, enter, owners, problem, waiting }) {
+export function Site({ list, table, enter, owners, problem, waiting, inspect, target }) {
+  const selected = React.useRef(null)
+  React.useLayoutEffect(() => {
+    if (selected.current) {
+      selected.current.open = true
+      selected.current.querySelector('summary').focus({ preventScroll: true })
+      selected.current.scrollIntoView({ block: 'center' })
+    }
+  }, [target])
   const domain = list.find((n) => n.type === '域名')
   const platforms = list.filter((n) => ['服务器', '云平台'].includes(n.type))
   function row(n) {
     const Icon = kinds[n.type][0]
     const label = n.type === '服务器' ? 'VPS' : n.type === '云平台' ? '托管' : n.type
     return (
-      <details className={'assetRow ' + (problem(n) ? 'alert' : '')} key={n.type + n.name}>
+      <details
+        ref={target?.type === n.type && target.name === n.name ? selected : null}
+        className={'assetRow ' + (problem(n) ? 'alert' : '')}
+        key={n.type + n.name}
+      >
         <summary>
           <Icon weight="duotone" />
           <b>{n.name}</b>
@@ -82,40 +94,86 @@ export function Site({ list, table, enter, owners, problem, waiting }) {
           <Readings {...{ n, waiting, problem }} />
           {n.shared && <p>共同使用 · {owners.map((q) => q.name).join('、')}</p>}
           {problem(n) && <p className="risk">连续三次查询超时。实例在线，但应用读写可能受影响。</p>}
-          <button className="plain" onClick={() => enter(n)}>
-            进入{n.type}详情
-            <ArrowRight />
-          </button>
+          <div className="line">
+            <button className="plain" onClick={() => enter(n)}>
+              进入{n.type}详情
+              <ArrowRight />
+            </button>
+            {metrics(n, waiting, problem(n)).length > 0 && (
+              <button className="plain" onClick={() => inspect(2, n)}>
+                查看性能趋势
+                <ArrowRight />
+              </button>
+            )}
+          </div>
         </section>
       </details>
     )
   }
   if (table) return <div className="assetTable">{list.map(row)}</div>
+  function node(n) {
+    const Icon = kinds[n.type][0]
+    const [m] = metrics(n, waiting, problem(n)).sort((a, b) => b.rank - a.rank)
+    const rank = waiting ? -1 : problem(n) ? 2 : (m?.rank ?? 0)
+    const tone = ['ok', 'risk', 'critical'][rank] || 'pending'
+    const status = waiting ? '待检查' : ['正常', '需关注', '异常'][rank] || '未知'
+    return (
+      <button key={n.type + n.name} className={'mapNode ' + tone} onClick={() => inspect(1, n)}>
+        <Icon weight="duotone" />
+        <span>
+          <small>
+            {n.type === '服务器' ? 'VPS' : n.type === '云平台' ? '托管平台' : n.type}
+            {n.shared ? ' · 共享' : ''}
+          </small>
+          <b>{n.name}</b>
+        </span>
+        <strong>{status}</strong>
+        <span className="mapTip" role="tooltip">
+          <State {...{ n, waiting, problem }} />
+          <small>点击查看资源明细 →</small>
+        </span>
+      </button>
+    )
+  }
   return (
     <section className="siteMap">
       <div className="row">
         <h3>
           <TreeStructure />
-          站点结构
+          站点拓扑
         </h3>
-        <small>按部署位置分组 · 标尺为示例参考范围</small>
+        <small>悬停看读数 · 点击查看明细</small>
       </div>
-      {domain ? (
-        <div className="siteRoot">
-          {row(domain)}
-          {list.filter((n) => n.parent === domain && !platforms.includes(n)).map(row)}
+      <div className="mapScroll">
+        <div className="mapTree">
+          <div className="mapEntry">
+            {domain ? (
+              list
+                .filter((n) => n === domain || (n.parent === domain && !platforms.includes(n)))
+                .map(node)
+            ) : (
+              <p>尚未关联域名</p>
+            )}
+          </div>
+          <div className={domain && platforms.length ? 'fork' : ''}>
+            {platforms.map((n) => {
+              const services = list.filter((child) => child.parent === n)
+              return (
+                <div key={n.name} className="mapLane">
+                  {node(n)}
+                  {services.length > 0 && (
+                    <div className="fork">
+                      {services.map((child) => (
+                        <div key={child.type + child.name}>{node(child)}</div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+            {!platforms.length && <p>尚未发现部署位置</p>}
+          </div>
         </div>
-      ) : (
-        <p>尚未关联域名，先展示已发现的托管资源。</p>
-      )}
-      {!platforms.length && <p>尚未获取主机信息。连接服务器或托管平台后可查看部署分支。</p>}
-      <div className={'branches ' + (domain ? 'linked' : '')}>
-        {platforms.map((n) => (
-          <section className="branch" key={n.name}>
-            {row(n)}
-            <div className="children">{list.filter((child) => child.parent === n).map(row)}</div>
-          </section>
-        ))}
       </div>
     </section>
   )
