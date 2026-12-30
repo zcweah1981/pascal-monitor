@@ -669,6 +669,22 @@ function QuickFind({space,request,open,notifications,manage}) {
     request('catalog',{space,operation:notifications?'':'daily'}).then(r=>{if(current)load(r.Catalog)}).catch(()=>{if(current)load(null)})
     return ()=>{current=false}
   },[space,request,notifications])
+  const [receipts,record]=useState({})
+  useEffect(()=>{
+    if (!notifications || !manage || !result) return
+    let live=true
+    const recent=[...(result.events || [])].sort((a,b)=>(b.Ended||b.Opened)-(a.Ended||a.Opened)).slice(0,5)
+    async function delivery() {
+      for(const e of recent) {
+        if(!live) return
+        const r=await request('notifications',{space,operation:'incident',target:e.ID}).catch(()=>null)
+        const last=r?.Notify.Log?.[0]
+        if(live && last) record(old=>({...old,[e.ID]:last.Receipt?'接收端已回执':({sent:'渠道已接受',pending:'等待投递',failed:'投递失败',sending:'投递中'})[last.Status] || '待核对'}))
+      }
+    }
+    delivery()
+    return ()=>{live=false}
+  },[notifications,manage,space,result,request])
   if (notifications) {
     const events=(result?.events || []).slice().sort((a,b)=>(b.Ended||b.Opened)-(a.Ended||a.Opened))
     const platforms=manage ? (result?.hosted || []).filter(a=>a.Issue) : []
@@ -679,7 +695,7 @@ function QuickFind({space,request,open,notifications,manage}) {
         <b>{a.Snapshot.Alias || a.Snapshot.Name}</b><span className="warn">授权需核对 <CaretRight/></span>
       </button>)}
       {notices.map(e=><button key={e.ID} className="between item" onClick={()=>open('events',e.ID)}>
-        <span><b>{e.Message}</b><small>{result.resources.find(n=>n.key===e.Key)?.name} · {new Date((e.Ended || e.Opened)*1000).toLocaleString()}</small></span>
+        <span><b>{e.Message}</b><small>{result.resources.find(n=>n.key===e.Key)?.name} · {new Date((e.Ended || e.Opened)*1000).toLocaleString()}{manage && receipts[e.ID] && ' · 同组通知'+receipts[e.ID]}</small></span>
         <span>{e.Phase==='resolved'?'已恢复':e.Phase==='disabled'?'已停用':e.Phase==='ack'?'已确认':'处理中'} <CaretRight/></span>
       </button>)}
       <button onClick={()=>open('events','')}>查看全部事件</button>
@@ -689,7 +705,7 @@ function QuickFind({space,request,open,notifications,manage}) {
   const projects=result?.projects.filter(p=>p.title.toLowerCase().includes(term)) || []
   const assets=result?.resources.filter(n=>[n.name,n.host,...n.projects].join(' ').toLowerCase().includes(term)) || []
   return <div className="fields">
-    <input autoFocus type="search" aria-label="搜索项目或资源" placeholder="搜索项目或资源" value={q} onChange={e=>set(e.target.value)}/>
+    <input autoFocus type="text" aria-label="搜索项目或资源" placeholder="搜索项目或资源" value={q} onChange={e=>set(e.target.value)}/>
     {!result?<small>{result===null?'目录读取失败':'正在搜索…'}</small>:!projects.length && !assets.length && <p>没有匹配的项目或资源</p>}
     {!!projects.length && <h3>项目</h3>}
     {projects.map(p=><button className="between" key={p.id} onClick={()=>open('projects',p.id)}>{p.title}<CaretRight/></button>)}
@@ -744,6 +760,7 @@ function App() {
       workbench.current={space:data?.Space}
     if (!record && p==='projects' && space && history.state?.workbench?.space===space)
       workbench.current={...history.state.workbench}
+    if (record && p==='projects' && focus && page!=='projects') workbench.current.fromDaily=page==='daily'
     setSourceNotice(notice)
     if (record) {
       const hash = data?.Space && focus && ['projects', 'resources', 'events', 'notifications', 'discovery'].includes(p)
@@ -1058,8 +1075,7 @@ function App() {
                 </p>}
               </div>
               <div className="row">
-                {page==='daily' && manage && <button className="border" onClick={()=>go('discovery')}><Plus/>添加监控</button>}
-                {page==='projects' && <input type="search" aria-label="搜索项目" placeholder="搜索项目" value={query} onChange={e=>search(e.target.value)}/>}
+                {['daily','projects'].includes(page) && manage && <button className={page==='projects'?'primary':'border'} onClick={()=>go('discovery',pending?.agent?'@pending':'')}><Plus/>添加监控</button>}
                 <button className="border" aria-label="刷新"  onClick={() => refresh(data.Space)}>
                   <ArrowsClockwise />
                 </button>

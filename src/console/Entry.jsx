@@ -183,7 +183,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
           {hasSources && <button onClick={() => go('discovery','@results')}>继续核对发现结果</button>}
         </div>
       </section>}
-      {!home && !mode && <>
+      {!home && (!mode || manualPage) && <>
           {result && (
             <div className="taskSummary" role="status">
               <b>已确认 · {result}</b>
@@ -290,11 +290,11 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
       {!home && !manualPage && <details hidden={!!mode || !tab || cloud || !active.some(d => d.Revision && !d.AwaitingScan)}>
         <summary>查看所有主机的原始发现</summary>{children}
       </details>}
-      {jobs[mode] && <>
-        <button onClick={() => open('')}>← 返回手动接入</button>
-        <JobEntry key={mode} {...{ catalog, data, request, reload }} available={jobs[mode]} current={catalog.projects.length === 1 ? catalog.projects[0] : undefined} title={mode} />
-      </>}
-      {['web','网站','API 接口','域名与 DNS','SSL 证书'].includes(mode) &&
+      {(jobs[mode] || ['web','网站','API 接口','域名与 DNS','SSL 证书'].includes(mode)) &&
+        <Modal side close={() => open('')}>
+        {jobs[mode] ?
+        <JobEntry key={mode} onSaved={()=>open('')} {...{ catalog, data, request, reload }} available={jobs[mode]} current={catalog.projects.length === 1 ? catalog.projects[0] : undefined} title={mode} />
+        :
         (url ? (
           review({
             url,
@@ -308,6 +308,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
           })
         ) : (
           <form className="reviewFlow" onSubmit={read}>
+            <h2>{mode==='web'?'网站':mode}</h2>
             <label>
               {['网站','web'].includes(mode) ? '公开网址' : mode}
               <input
@@ -331,10 +332,11 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
               <button type="button" onClick={() => open('')}>
                 取消
               </button>
-              <button className="primary">{['SSL 证书','域名与 DNS','API 接口'].includes(mode) ? '识别'+mode : '识别网址'}</button>
+              <button className="primary">预览监控范围</button>
             </div>
           </form>
         ))}
+        </Modal>}
       {mode === 'manual' && (
         <form className="reviewFlow" onSubmit={manual}>
           <label>

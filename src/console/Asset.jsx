@@ -1,5 +1,6 @@
 import { JobEvidence, ReceiptHealth } from '../Jobs'
 import React, { useEffect, useRef, useState } from 'react'
+import { resourceCategory, resourceGroups } from './resourceGroups.js'
 import { origin, describe, evidence, impactPaths, kinds } from './discovery.js'
 import { Table, icons } from './Discovery.jsx'
 import { IncidentBody, Reference, Trend, when } from './Monitor.jsx'
@@ -80,12 +81,18 @@ function readings(n, device) {
     case 'certificate':
       return [
         ['验证域名', n.name],
+        ['签发机构', '未采集'],
+        ['证书覆盖范围', '未采集'],
         ['证书剩余', unit(v.Days, ' 天')],
         ['证书到期（UTC）', v.TLSExpires ? new Date(v.TLSExpires * 1000).toISOString().slice(0, 16).replace('T', ' ') : '未知'],
         ['握手与请求耗时', unit(v.MS, ' ms')],
       ]
     case 'domain':
       return [
+        ['注册商','未提供'],
+        ['DNS 服务商','未提供'],
+        ['记录类型','未提供'],
+        ['解析目标','未提供'],
         ['DNS 检查', n.dns?.Text || '待验证'],
         ['注册域名', n.registration?.Domain || (n.registration ? '无法识别注册域' : '等待查询')],
         ['注册状态', n.registration?.Text || '等待查询'],
@@ -168,8 +175,8 @@ export function AssetSummary({node, data, go, locate}) {
   const rows=readings(node,device).filter(([,v])=>typeof v==='string' || typeof v==='number')
   return <div>
     <div className="assetFacts">
-      {node.kind==='domain' && <span><small>注册商</small>未提供</span>}
-      {rows.map(([k,v])=><span key={k}><small>{k}</small>{v}</span>)}
+
+      {rows.filter(([k])=>!k.includes("UTC") && !k.includes("RDAP")).map(([k,v])=><span key={k}><small>{k}</small>{v}</span>)}
       <span><small>最近采样</small>{when(node.latest?.At)}</span>
       <Reference node={node}/>
     </div>
@@ -334,6 +341,8 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
 export function Asset({ node: n, data, catalog, go, request, reload, close, locate, schedule, children }) {
   const [linking, link] = useState(false)
   const [problem, report] = useState('')
+  const category=resourceCategory(n)
+  const group=resourceGroups[category]
   async function attach(e) {
     e.preventDefault()
     const name = new FormData(e.currentTarget).get('project')
@@ -383,7 +392,8 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
     <section className="event assetDetail" aria-label="资源详情" ref={ref}>
       <div className="between">
         <h2>{Icon && <span className="tile"><Icon/></span>} {n.name}</h2>
-        <span className={'signal-' + (n.latest?.State || 'unknown')}>{describe(n)}</span>
+        {['site','certificate','host'].includes(n.kind) && <Reference node={n} mini/>}
+        <span className={'signal-' + (n.latest?.State || 'unknown')}>{n.kind==='host' && n.latest?.CPU!=null && n.latest.State==='ok'?'CPU '+percent(n.latest.CPU):describe(n)}</span>
       </div>
       {!n.lifecycle && (n.kind==='job'||n.evidence==='public-url') && !n.projects.length && data.Role!=='viewer' && !!catalog.projects.length &&
         <form className="row" onSubmit={attach}>
@@ -398,12 +408,13 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
         </p>
       )}
       {!failed && !info && <small>读取资源详情…</small>}
-      <section className="resourceBlock"><h3>{kinds[n.kind]}信息</h3>
+      <section className="resourceBlock"><h3>{group?.[0] || kinds[n.kind]}信息</h3>
+        <p>{category==='proxy'?'代理负责把网站请求转发到后端。容器运行中不代表转发正常。':n.job?.Source==='redis'?'PONG 表示缓存响应了连接检查，不能证明每次读写都成功。':n.job?.Source==='postgres'?'SELECT 1 用来确认数据库能执行简单查询，不读取业务数据。':group?.[3]}</p>
         <div className="assetFacts">
-          {n.kind==='domain' && <span><small>注册商</small>未提供</span>}
+
           {readings(n,device).filter(([,v])=>typeof v==='string'||typeof v==='number').map(([k,v])=><span key={k}><small>{k}</small>{v}</span>)}
           <span><small>使用项目</small>{n.projects.join('、') || (n.lifecycle?'已解除归属':n.kind==='host'?'独立主机':'尚未关联项目')}</span>
-          <span><small>来源</small>{origin(n)} {device?.Group} {device?.Tags?.join(' · ')}</span>
+          <span><small>来源</small>{n.job ? "任务回执 · " : ""}{origin(n)} {device?.Group} {device?.Tags?.join(' · ')}</span>
         </div>
       </section>
       <details><summary>发现依据</summary>

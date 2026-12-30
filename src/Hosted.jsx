@@ -141,6 +141,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   const [name, label, guide, link] = platforms[provider]
   const current = catalog.projects.find(p => p.id === projectID) || catalog.projects[0]
   const editable = data.Role !== 'viewer'
+  const [team,setTeam]=useState(false)
   const [alias,note]=useState('')
   const [group,filterGroup]=useState('全部')
   const [match,search]=useState('')
@@ -156,7 +157,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   }
   function reset(next) {
     note('')
-    setToken(''); setScope(''); setTable(''); list([]); include([]); choose(null); view(null); warn(''); show(next)
+    setTeam(false); setToken(''); setScope(''); setTable(''); list([]); include([]); choose(null); view(null); warn(''); show(next)
   }
   async function act(op, app) {
     lock(true); warn('')
@@ -220,12 +221,14 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
           <label>API Token<input disabled type="password" placeholder="••••••••••••••••" /></label>
           <small>交互演示 · 已准备示例授权，不输入密钥，不连接平台。</small>
         </> : <>
-          <label>{label}<input autoComplete="off" maxLength={128} value={scope} onChange={e => setScope(e.target.value)} /></label>
+          {provider==='vercel' && <div className="row">{['个人','团队'].map((title,i)=>
+            <button type="button" key={title} aria-pressed={team===!!i} onClick={()=>{if(team!==!!i){setTeam(!!i);setScope('')}}}>{title}</button>)}</div>}
+          {(provider!=='vercel'||team) && <label>{provider==='vercel'?'Team ID':label}<input autoComplete="off" maxLength={128} value={scope} onChange={e => setScope(e.target.value)} /></label>}
           {provider === 'supabase_public' && <label>公开表名（可选）<input autoComplete="off" maxLength={63} placeholder="public 架构下的表名" value={table} onChange={e => setTable(e.target.value)} /></label>}
           <label>{provider === 'supabase_public' ? 'Publishable Key' : 'API Token'}<input type="password" autoComplete="new-password" maxLength={2048} value={token} onChange={e => setToken(e.target.value)} /></label>
           <small>请使用最小权限令牌。普通令牌可能包含写权限。验证不会开启监控。{connect ? '保存到工作台或确认持续同步时，令牌会加密保存在服务端。' : '确认关联后加密保存令牌。'}项目和域名对空间成员可见。</small>
         </>}</>}
-        <div className="row"><button className="primary" disabled={!demo && provider !== 'database' && (!token.trim() || (provider === 'supabase_public' && (!/^https:\/\/[a-z]{20}\.supabase\.co\/?$/.test(scope.trim()) || (table.trim() && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(table.trim())))) || (!scope.trim() && !['vercel','railway','supabase'].includes(provider)))} onClick={() => act('hosted-list')}>{busy ? '验证中…' : provider === 'supabase_public' ? '选择项目' : '验证授权'}</button></div>
+        <div className="row"><button className="primary" disabled={!demo && provider !== 'database' && (!token.trim() || (provider==='vercel' && team && !scope.trim()) || (provider === 'supabase_public' && (!/^https:\/\/[a-z]{20}\.supabase\.co\/?$/.test(scope.trim()) || (table.trim() && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(table.trim())))) || (!scope.trim() && !['vercel','railway','supabase'].includes(provider)))} onClick={() => act('hosted-list')}>{busy ? '验证中…' : provider === 'supabase_public' ? '选择项目' : '验证授权'}</button></div>
       </>}
       {step === 2 && connect && <>
         <b>{name} · 选择要发现的范围</b>
@@ -283,7 +286,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
-        <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || owner?.title || app.Snapshot.Name}</b>
+        <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || platforms[app.Provider][0]+' · 连接 #'+id.slice(-8)}</b>
           <small>{platforms[app.Provider][0]} · {app.Snapshot.Label}</small></span><span>{app.Snapshot.Name}</span>
           <strong className={app.Issue?'warn':'good'}>{app.Issue?'授权需核对':'已连接'}</strong></summary>
         <small>{platforms[app.Provider][0]} · {owner?.title} · {app.Snapshot.Alias || '连接'} #{id.slice(-8)} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : '已连接'}</small>
@@ -292,13 +295,13 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
           <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
             {app.Issue === 'limited' && app.Attempted > 0 && <small>最近尝试 {date(app.Attempted*1000)} · 最早重试 {date((app.Attempted+900)*1000)}</small>}</span>}
-          <Evidence snap={app.Snapshot} project={owner} resources={catalog.resources} go={go} attach={attach} issue={app.Issue}/>
           {!project && !demo && editable && !step && !removing && app.Provider !== 'database' &&
             <RenewAccess key={data.Space} {...{ app, request, reload }} space={data.Space} generation={catalog.generation} />}
           {!project && editable && app.ID && (removing === app.ID ? <>
             <small>{app.Provider === 'database' ? '停止该项目的直连检查。服务端账号配置保留。' : '停止同步并删除此关联的令牌。公网检查保留，平台原令牌需在供应商处撤销。'}</small>
             <div className="row"><button disabled={busy} onClick={() => confirm('')}>取消</button><button disabled={busy} className="border" onClick={() => act('hosted-revoke',app)}>确认断开</button></div>
           </> : <div className="row"><button disabled={busy || !!step} onClick={() => confirm(app.ID)}>断开授权</button></div>)}
+          <Evidence snap={app.Snapshot} project={owner} resources={catalog.resources} go={go} attach={attach} issue={app.Issue}/>
         </div>
       </details>
       })

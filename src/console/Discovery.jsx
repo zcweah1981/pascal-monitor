@@ -1,6 +1,7 @@
 import { checkAdvice, planScope } from './checkAdvice.js'
 import { summary, siteReading } from './projectHealth.js'
 import { coverageLabel, siteSpeed } from './briefing.js'
+import { resourceCategory, resourceGroups } from './resourceGroups.js'
 import React, { useState, useEffect, useRef } from 'react'
 import {
   ArrowRight,
@@ -272,8 +273,8 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
     board.current.parentElement.scrollTo(0,0)
   }
   return <>
-    <div className="between mapCaption"><b>站点拓扑</b><small>悬停看读数 · 点击看下方概况</small></div>
-    <small className="mapLegend">实线表示依赖，虚线表示配置、跳转或承载。同一主机上的服务不一定互相调用。</small>
+    <div className="between mapCaption"><b><Graph/> 站点拓扑</b><small><span className="pointerHint">悬停看读数</span><span className="touchHint">左右滑动</span> · 点击看下方概况</small></div>
+    <details className="mapLegend"><summary>连线说明</summary>实线表示依赖，虚线表示配置、跳转或承载。同一主机上的服务不一定互相调用。</details>
     {signal(node)==='warn' && node.kind==='site' && node.latest?.State==='ok' && <div className="siteImpact">
       <b>网站可访问，响应{siteReading(node)} · {node.latest.MS} ms</b>
       <span>正常参考低于 {siteSpeed[0]} ms。{branch?.redirects.length ? '入口配置了跳转。':''}{peers.length>0 && '直接关联的 '+peers.length+' 项中，'+healthy.length+' 项检查正常。'}尚不能确定哪一段耗时，先看性能趋势。</span>
@@ -291,22 +292,12 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
       {branches.map(b=><button key={b.site.key} aria-pressed={b===branch}
         onClick={()=>switchSite(b.site.key)}>
         <span className={'signal-'+signal(b.site)} aria-hidden="true">● </span>
-        <b>{label(b)}</b><small>{reading(b.site)}</small>
+        <b title={reading(b.site)}>{label(b)}</b>
       </button>)}
     </div>}
     {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示。共有 {branches.filter(b=>b.redirects.length && b.target.key===branch.target.key).length} 个入口跳转到此站点。</small>}
     {branch && (branch.unresolved || !nodes.some(n=>!['domain','site','certificate'].includes(n.kind))) &&
       <small>尚未确认这个入口的后端。可在「全部资源」查看项目中的其他服务。</small>}
-    {sequence.length>6 && groups.length>1 && <div className="siteJump" role="group" aria-label="定位拓扑分组">
-      {groups.map((g,i)=><button key={g.title} aria-label={g.title} onClick={()=>{
-        const section=board.current.querySelectorAll('section')[i]
-        board.current.parentElement.scrollTop=section.offsetTop-8
-        section.querySelector('button').focus({preventScroll:true})
-      }}>{['入口','主机','应用','数据'][sections.indexOf(g.title)]} {g===entryGroup?entrances.size:g.items.length}</button>)}
-    </div>}
-    <button className="nodeShortcut" onClick={()=>{set(node.key);requestAnimationFrame(()=>board.current.closest('.siteGrid').querySelector('.scanDetail').scrollIntoView({block:'center'}))}}>
-      {node.name} · {node.checks?.length ? summary([node]) : '仅登记'}　查看详情 ↓
-    </button>
     <div className="siteScroll"><div className="siteMap" ref={board}>
       <svg aria-hidden="true">
         <defs><marker id={arrow} orient="auto-start-reverse" markerWidth="5" markerHeight="5" refX="5" refY="2.5"><polygon points="0,0 5,2.5 0,5" fill="context-stroke"/></marker></defs>
@@ -388,7 +379,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
       >
         <Glyph />
         <small>{siteMap && n.evidence==='proxy-routes'?'反向代理':cross || n.provider ? origin(n) : kinds[n.kind]}</small>
-        {!compact && <b>{alias}{siteMap && ['site','domain','certificate'].includes(n.kind) && n.host && ' · '+n.host}</b>}
+        {!compact && <b>{alias}{siteMap && n.host && model.nodes.some(m=>m!==n && m.kind===n.kind && m.name===n.name && m.host!==n.host) && ' · '+n.host}</b>}
         <small className={siteMap ? 'signal-'+signal(n) : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {n.checks?.length && n.latest && !scan.trial
             ? status
@@ -454,6 +445,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         <strong className={siteMap ? 'signal-'+signal(node):node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
           {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && siteReading(node)+' · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
         </strong>
+        {siteMap && <p>{resourceGroups[resourceCategory(node)]?.[3]}</p>}
         {siteMap && children}
         <details open={!siteMap}><summary>{siteMap ? '关联资源与识别依据' : '识别依据'}</summary>
         {node.checks && !!connections.length && <small>直接相连的 {connections.length} 个节点</small>}

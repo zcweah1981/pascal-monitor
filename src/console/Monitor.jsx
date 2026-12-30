@@ -5,7 +5,7 @@ export { summary } from './projectHealth.js'
 import { jobFields, jobValue, observationPoint } from './jobMetrics'
 import { Destination, Impact } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
-import { ArrowRight, CaretRight, CheckCircle, WarningCircle, ChartBar, Lightning, Cloud, Planet, Globe, Cube } from '@phosphor-icons/react'
+import { ArrowRight, CaretRight, CheckCircle, WarningCircle, ChartBar, Lightning, Cloud, Planet, Globe, Cube, ChatCircle, Cpu, Database, Newspaper, Storefront } from '@phosphor-icons/react'
 import { scopeLabel } from './business.js'
 import { compareChecks, localCheck, probeOverview } from './vantage.js'
 
@@ -91,6 +91,8 @@ function Spark({ points: rows, metric, small, limit, resource }) {
               {!a.p.peak && a.previous && !a.previous.p.peak && a.p.Instance === a.previous.p.Instance && a.p.ServiceOnly === a.previous.p.ServiceOnly &&
                 a.p.At - a.previous.p.At <=
                   Math.max(90, span / 60, a.p.Job?.Run ? a.p.Seconds : 0, metric === 'MS' || metric === 'Days' ? 600 : 0) && (
+                  <React.Fragment>
+                  {small && <path d={`M${a.previous.x} 70 V${a.previous.y} L${a.x} ${a.y} V70Z`} fill="currentColor" opacity=".12"/>}
                   <line
                     x1={a.previous.x}
                     y1={a.previous.y}
@@ -99,7 +101,7 @@ function Spark({ points: rows, metric, small, limit, resource }) {
                     stroke="currentColor"
                     strokeWidth="1.8"
                     vectorEffect="non-scaling-stroke"
-                  />
+                  /></React.Fragment>
                 )}
               <circle
                 cx={a.x}
@@ -144,6 +146,10 @@ function SiteChanges({ rows }) {
   </section>
 }
 
+function metricHelp(key,node) {
+  return ({MS:node.kind==='site'?'从发出请求到收到响应的时间，越短越快。':'检查耗时，越短越快。',Days:'证书剩余有效期，越少越需关注。',Disk:'根分区已用空间占比。',CPU:node.kind==='container'?'按单核计算，100% 约为一个核心，多核可超过 100%。':'处理器使用比例。',Memory:'内存使用比例。'})[key] || ''
+}
+
 export function Reference({node,metric,last,compact,mini}) {
   const result = referenceGrade(node,metric,last)
   if (!result) return null
@@ -152,7 +158,7 @@ export function Reference({node,metric,last,compact,mini}) {
   const pos = Math.max(1, Math.min(99,100*x/max))
   const bounds = days ? [b,a] : [a,b]
   const unit=fields[key][1]
-  const help = ({MS:'一次网站检查的耗时，越低越快。',Days:'证书剩余有效期，越少越需关注。',Disk:'根分区已用空间占比。',CPU:node?.kind==='container'?'按单核计算，100% 约为一个核心，多核可超过 100%。':'处理器使用比例。',Memory:'内存使用比例。'}[key])+'分段标尺仅供参考，黄色为需关注，红色为严重。实际告警按生效策略判断。'
+  const help = metricHelp(key,node)+'分段标尺仅供参考，黄色为需关注，红色为严重。实际告警按生效策略判断。'
   const labels = ['正常 '+(days?'＞':'＜')+a, '轻微 '+(days?b+' < 值 ≤ '+a:a+' ≤ 值 < '+b), '严重 '+(days?'≤':'≥')+b]
   const order = days ? [2,1,0] : [0,1,2]
   const colors = ['good','warn','red']
@@ -194,7 +200,7 @@ export function MetricCells({node,alert,open,policy}) {
   const threshold = band && policy?.[({MS:'Latency',Days:'TLS'})[key] || key]
   const rule = band && policyNote(key,threshold,reading,policy)
   if (band) return <>
-    <span><b>{fields[key][0]}</b> <span className="helpPoint" tabIndex={0} onClick={e=>{e.stopPropagation();e.currentTarget.focus()}}>ⓘ<small className="readingHelp">{node.name} · {rule}。色带只表示参考范围。</small></span><small>{node.name}</small>
+    <span><b>{fields[key][0]}</b> <span className="helpPoint" tabIndex={0} onClick={e=>{e.stopPropagation();e.currentTarget.focus()}}>ⓘ<small className="readingHelp">{metricHelp(key,node)}{rule}。色带只表示参考范围。</small></span><small>{node.name}</small>
       {(alert || node.latest.State!=='ok' || state==='外部异常') && <small className="red">{alert?'有活动告警':state}</small>}
     </span>
     <Reference node={node} metric={key} last={reading} compact/>
@@ -203,8 +209,8 @@ export function MetricCells({node,alert,open,policy}) {
   </>
   return <>
     <span><b>{key?fields[key][0]:'检查结果'}</b><small>{node.name}</small></span>
-    <span>{reading==null ? key?'暂无读数':state : fixed(reading)+' '+fields[key][1]}{open && <small>{when(jobKey && reading!=null ? node.job.Run : node.latest?.At)}</small>}</span>
-    {state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>当前策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>无通用参考范围</small>}
+    <span>{reading==null ? key?'暂无读数':(node.latest?.Text===state?'':node.latest?.Text || '') : fixed(reading)+' '+fields[key][1]}{open && <small>{when(jobKey && reading!=null ? node.job.Run : node.latest?.At)}</small>}</span>
+    {state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>当前策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>{key?'未设通用参考值':node.kind==='domain'?'核对域名解析是否成功':'按实际检查结果判断'}</small>}
     <span className={alert?'red':tone(state)}>{state}
       <small>{alert?'有活动告警':open?'未见活动告警':''} {open?'▴':'▾'}</small>
     </span>
@@ -232,10 +238,10 @@ function MetricRange({ metric, policy, point, node }) {
   </div>
 }
 
-export function Trend({ resource, space, request, expanded = false, cursor = 0, recent, shared, policy, inReport }) {
+export function Trend({ startMetric='', resource, space, request, expanded = false, cursor = 0, recent, shared, policy, inReport }) {
   const [localResolution, precision] = useState(''),
     [localPeriod, localRange] = useState(['certificate','domain'].includes(resource.kind) ? 24 : 1),
-    [metric, choose] = useState(''),
+    [metric, choose] = useState(startMetric),
     [rows, set] = useState(null),
     [failed, warn] = useState(false)
   const resolution = shared?.resolution ?? localResolution
@@ -492,12 +498,58 @@ function incidentSamples(rows,event) {
     repeats:p.State==='bad'?failures.slice(1):[] }))
 }
 
+function IncidentComparison({event,resource,space,request}) {
+  const [points,set]=useState()
+  const [metric,select]=useState('')
+  const ended=event.Phase==='resolved' ? event.Ended : 0
+  useEffect(()=>{
+    let active=true
+    set(undefined)
+    const load=cursor=>request('history',{space,target:event.Key,revision:1,cursor})
+      .then(r=>(r.History || []).map(observationPoint))
+    Promise.all([load(event.Opened),ended && load(ended)]).then(([start,end])=>{
+      if (!active) return
+      const during=start.findLast(p=>p.At<=event.Opened)
+      const before=start.findLast(p=>p.At<(during?.At ?? event.Opened) && p.State==='ok')
+      const after=ended ? end.find(p=>p.At>=ended && p.State==='ok') : null
+      set([before,during,after])
+    }).catch(()=>{if(active)set(null)})
+    return ()=>{active=false}
+  },[space,event.Key,event.Opened,ended,request])
+  if(!points) return <p>{points===null?'读取历史采样失败':'正在读取历史采样…'}</p>
+  const metrics=Object.keys(fields).filter(k=>points.some(p=>p && value(p,k)!=null))
+  if(!metrics.length) return <p>对应时段没有原始采样。</p>
+  return <>
+    <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>恢复后</th></tr></thead>
+    <tbody>{metrics.map(k=><tr key={k}><td><button aria-expanded={metric===k} onClick={()=>select(metric===k?'':k)}>{fields[k][0]}</button></td>
+    {points.map((p,i)=><td key={i}>{p && value(p,k)!=null ? <>{k==='State'?p.Text || (p.State==='ok'?'正常':'异常'):fixed(value(p,k))+' '+fields[k][1]}<small>{when(p.At)}</small></>:'—'}</td>)}</tr>)}</tbody></table>
+    <small>取触发前一次正常采样、触发时或之前最近一次采样、恢复后首次正常采样。时间窗内缺少记录显示 —。点击检查项看曲线。</small>
+    {metric && <Trend key={metric} startMetric={metric} {...{resource,space,request}} cursor={event.Opened}/>}
+  </>
+}
+
 function IncidentMap({event,resource,space,catalog,request}) {
   const owners=catalog.projects.filter(p=>projectNodes(catalog.resources,p).some(n=>n.key===event.Key))
   const [owner,choose]=useState('')
   const [key,pick]=useState(event.Key)
   const [time,seek]=useState(event.Opened)
   const [snapshot,set]=useState()
+  const [playing,play]=useState(false)
+  const frames=[['异常前',event.Opened-60],['触发',event.Opened]]
+  if(event.Ended>event.Opened+1) frames.push(['持续中',Math.floor((event.Opened+event.Ended)/2)])
+  if(event.Ended) frames.push([phase[event.Phase],event.Ended])
+  const next=frames.find(([,at])=>at>time)?.[1]
+  function move(at) {
+    if(time!==at)set(undefined)
+    seek(at)
+    pick(event.Key)
+  }
+  useEffect(()=>{
+    if(!playing || snapshot===undefined) return
+    if(!next){play(false);return}
+    const id=setTimeout(()=>move(next),1600)
+    return ()=>clearTimeout(id)
+  },[playing,next,snapshot])
   const target=owner || owners[0]?.id
   useEffect(()=>{
     if (!target) return
@@ -518,10 +570,10 @@ function IncidentMap({event,resource,space,catalog,request}) {
       {owners.length>1 && <select aria-label="回放项目" value={target} onChange={e=>{set(undefined);choose(e.target.value);pick(event.Key)}}>
         {owners.map(p=><option value={p.id} key={p.id}>{scopeLabel(p)}</option>)}
       </select>}
-      <button aria-pressed={time===event.Opened} onClick={()=>{if(time!==event.Opened)set(undefined);seek(event.Opened);pick(event.Key)}}>触发 · {when(event.Opened)}</button>
-      {!!event.Ended && <button aria-pressed={time===event.Ended} onClick={()=>{if(time!==event.Ended)set(undefined);seek(event.Ended);pick(event.Key)}}>{phase[event.Phase]} · {when(event.Ended)}</button>}
+      <button onClick={()=>{if(!playing)move(frames[0][1]);play(!playing)}}>{playing?'暂停':'播放过程'}</button>
+      {frames.map(([label,at])=><button key={label} aria-pressed={time===at} onClick={()=>{play(false);move(at)}}>{label} · {when(at)}</button>)}
     </div>
-    {node ? <Topology siteMap scan={{graph:snapshot}} {...{model,node}} set={pick} query=""><small>历史采样 · {when(node.latest?.At)}</small></Topology>
+    {node ? <Topology siteMap scan={{graph:snapshot}} {...{model,node}} set={pick} query=""><small>{node.latest?.At?'历史采样 · '+when(node.latest.At):'此时刻没有可用读数'}</small></Topology>
       : <p>{snapshot===undefined?'正在读取历史拓扑…':snapshot===false?'历史拓扑读取失败':'该时刻没有此资源的历史拓扑'}</p>}
   </>
 }
@@ -550,21 +602,23 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
     return ()=>{current=false}
   },[space,event.ID,event.Phase,edit])
   return <>
-    <p>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : '仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</p>
+    <p><b>{resource?.name || '历史资源'}</b> · {event.Message}{event.Phase==='resolved'?'，该告警条件已解除。':''}</p>
+    <small>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : '仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
     <div className="row incidentTabs">{['时间树','拓扑回放','性能变化'].map(t=>
       <button key={t} aria-pressed={tab===t} onClick={()=>switchTab(t)}>{t}</button>)}</div>
     {tab==='拓扑回放' ? <IncidentMap {...{event,resource,space,catalog,request}}/> :
-      tab==='性能变化' ? resource ? <Trend resource={resource} space={space} request={request} cursor={event.Opened}/> : <p>资源已不可用。</p> : <>
+      tab==='性能变化' ? resource ? <IncidentComparison key={event.ID} {...{event,resource,space,request}}/> : <p>资源已不可用。</p> : <>
     {resource?.kind==='site' && <p>当前 · {summary([resource])==='访问偏慢' && '可访问，'}{siteReading(resource)}{resource.latest?.State==='ok' && resource.latest.MS!=null && ' · '+resource.latest.MS+' ms'}。{event.Phase==='resolved' && '恢复仅表示本次告警条件已解除。'}</p>}
     {includeSite && !samples?.length && <small>{samples ? '该时段缺少对应失败采样，仅显示可核实的事件记录。' : '正在读取事发采样…'}</small>}
     {typeof children==='function' ? children([
       ...(samples || []),
       ...(log || []).map(r=>({notice:true,receipt:r.Receipt,At:r.Created,Message:'同组通知 · '+channels[r.Channel]+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])}))
     ]) : children || <ol><li>{when(event.Opened)} · {event.Message}</li>
+      {log && [...log].reverse().filter(r=>r.Created>=event.Opened && (!event.Ended || r.Created<event.Ended)).map(r=><li key={r.ID}>{when(r.Created)} · 同组通知 · {r.Receipt?'接收端已回执':delivery[r.Status]}</li>)}
       {event.Actor && <li>{event.Actor} 已确认</li>}
       {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}</ol>}
     </>}
-    <details open={!event.Ended}><summary>影响分析 · 当前依赖与可能影响</summary>
+    <details open><summary>影响分析 · 当前依赖与可能影响</summary>
       <small>事发时的依赖以项目事件时间树中的历史回放为准。</small>
       <Impact {...{event,catalog,go}}/>
     </details>
@@ -597,12 +651,12 @@ function Recoveries({data,request,catalog,go,edit}) {
     if (!batches.has(k)) batches.set(k,[])
     batches.get(k).push(event)
   }
-  return <><small>已载入 {rows.length} 条恢复记录，按资源、规则和原因合为 {batches.size} 组</small>{[...batches.values()].slice(0,5).map(batch=>{
+  return <>{[...batches.values()].map(batch=>{
     const event=batch[0]
     const resource=catalog.resources.find(n=>n.key===event.Key)
     return <details key={event.ID} name="recoveries" className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
       <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
-      {batch.length>1 && <button onClick={()=>go('events')}>查看全部事件 →</button>}
+      {active===event.ID && batch.length>1 && <button onClick={()=>go('events')}>查看全部事件 →</button>}
       {active===event.ID && <IncidentBody {...{event,resource,request,catalog,go,edit}} space={data.Space}/>}
     </details>
   })}</>
@@ -752,7 +806,7 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
   return (
     <div className="dailyMonitor">
       {edit && pendingCounts && !!(pendingCounts.agent || pendingCounts.cloud) &&
-        <button className="between discoverLink" onClick={()=>go('discovery',pendingCounts.agent?'@pending':'@sources')}>
+        <button className="between discoverLink" onClick={()=>go('discovery',pendingCounts.agent?'@results':'@sources')}>
           <span>{pendingCounts.projects ? '发现 '+pendingCounts.projects+' 个项目有待确认的资源' : '发现 '+pendingCounts.unassigned+' 项待确认资源'}
             {!!pendingCounts.projects && !!pendingCounts.unassigned && '，另有 '+pendingCounts.unassigned+' 项待确认归属'}</span><ArrowRight/></button>}
       {edit && hasAgent && !pendingCounts && <button className="between discoverLink" onClick={()=>go('discovery','@pending')}>查看新发现 <ArrowRight/></button>}
@@ -760,7 +814,7 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
         <HealthBadge state={summary(scoped)} iconOnly/>
         <div><h2>{!resources.length ? '接入网址或服务器' : !monitored ? '还未启用监控' : !count ? first===monitored?'正在进行首次检查':'暂无有效读数' :
           summary(scoped)==='正常' ? '所有项目运行正常' : headline || '有项目需关注'}</h2>
-        <p>{testing && '测试 · '}{shown.length} 个项目 · {summary(scoped)} · 当前无活动告警{!!slow.length && ' · '+slow.length+' 个项目访问偏慢'}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
+        <p>最近 24 小时 · {testing && '测试 · '}{shown.length} 个项目{!degraded && (catalog.brief?.Active>events.length?' · 当前仅显示部分记录':' · 当前无活动告警')}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
         </div>
       </section>}
       {!!review.length && <details className="briefStats">
@@ -801,7 +855,7 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
       <div className="row briefTools">
         {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {catalog.brief?.RecoveryGroups ?? recovered} {showRecent?'⌃':'⌄'}</button>}
       </div>
-      {showRecent && !!recovered && <section><small>全空间 · 共恢复 {recovered} 次（含重复），以下展示已载入的最近 5 组</small><Recoveries {...{data,request,catalog,go,edit}}/></section>}
+      {showRecent && !!recovered && <section><Recoveries {...{data,request,catalog,go,edit}}/></section>}
       <div className="between projectLabel">
         <div className="row"><h2>项目状态</h2><small>最近 24 小时</small></div>
         <button onClick={()=>go('projects')}>全部项目 ({projects.filter(p=>!p.parent).length}) <ArrowRight/></button>
@@ -908,15 +962,16 @@ export function HealthBadge({state,iconOnly}) {
 
 export function ProjectRows({rows,catalog,choose}) {
   if (!rows.length) return <p>没有匹配的项目</p>
-  return <div className="focusRows">{rows.map(({p,nodes,slowest,target})=>{
+  return <div className="focusRows">{rows.map(({p,nodes,slowest})=>{
     const incident=catalog.events?.find(e=>['ack','open'].includes(e.Phase) && nodes.some(n=>n.key===e.Key))
     const state=incident?'有风险':summary(nodes)
     const samples=slowest && catalog.brief?.Trends?.[slowest.key]
     const labels=[...new Set(nodes.map(n=>n.provider || ({site:'网站',host:'服务器',container:'容器',database:'数据库'})[n.kind]).filter(Boolean))]
-    const Icon=[ChartBar,Globe,Lightning,Cloud,Planet,Cube][Array.from(p.title).reduce((a,c)=>a+c.charCodeAt(0),0)%6]
-    return <button className="briefLine" key={p.id} onClick={()=>choose(p,incident?nodes.find(n=>n.key===incident.Key):target)}>
+    const icons=[ChartBar,Storefront,Planet,ChatCircle,Lightning,Cloud,Globe,Cube,Database,Cpu,Newspaper]
+    const Icon=icons[Math.max(0,catalog.projects.findIndex(item=>item.id===p.id))%icons.length]
+    return <button className="briefLine" key={p.id} onClick={()=>choose(p,incident?nodes.find(n=>n.key===incident.Key):undefined)}>
       <span className="tile"><Icon weight="duotone"/></span>
-      <span><b>{scopeLabel(p)}</b><small>{labels.slice(0,3).join(' · ') || nodes.length+' 项资源'}</small></span>
+      <span><b>{p.parent ? scopeLabel(p) : p.title}</b><small>{labels.slice(0,3).join(' · ') || nodes.length+' 项资源'}</small></span>
       <span className="rowSpark">{samples?.length>1 && <Spark points={samples} metric="MS" small/>}</span>
       <span className="rowReading" title={slowest?.name}>{slowest ? <Reference node={slowest} mini/> : '—'}</span>
       <HealthBadge state={state}/><CaretRight/>

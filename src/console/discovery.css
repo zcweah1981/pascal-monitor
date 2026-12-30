@@ -701,19 +701,11 @@
   .siteChoices button {display:none}
   .siteChoices select {width:100%; min-width:0}
   .siteGrid .siteScroll {max-height:44vh}
-  .siteJump {display:flex; justify-content:space-between; gap:4px; flex-wrap:wrap}
-  .siteJump button {color:var(--accent); background:var(--tinted); border-radius:8px; padding:6px; font-size:12px}
-  .siteMap {flex-direction:column; min-width:0; gap:12px; padding:10px 28px 10px 10px}
-  .siteMap > section {width:100%; flex:auto; gap:5px}
-  .siteMap .scanNode {grid-template-columns:auto auto minmax(0,1fr) auto; padding:7px; gap:5px; min-height:44px}
-  .siteMap .scanNode svg {grid-row:1}
-  .siteMap .scanNode b {grid-column:3; grid-row:1}
-  .siteMap .scanNode small:last-child {grid-column:4; grid-row:1}
-  .siteMap .scanNode small:nth-child(2) {grid-column:2}
+  .siteMap > section {flex:0 0 215px;width:215px}
   .quickOwner select {width:100%}
 }
 
-@media(min-width:701px) { .siteJump, .siteChoices select {display:none} }
+@media(min-width:701px) { .siteChoices select {display:none} }
 .siteMap > svg > path[data-type="承载"][data-active=false] {opacity:.18}
 .siteMap > svg > path[data-type="跳转"] {stroke:var(--accent); opacity:1}
 .desk .quickOwner {display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding-block:10px}
@@ -817,7 +809,6 @@
 .siteMap .entryBundle .scanNode small:last-child {margin-left:auto}
 .siteImpact {display:flex;gap:10px;flex-wrap:wrap;overflow-wrap:anywhere}
 .siteImpact b {color:var(--warn)}
-.nodeShortcut {display:none}
 .desk .quickOwner label,.desk .quickOwner form {display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}
 .desk .quickOwner form,.desk .quickOwner small {flex-basis:100%}
 .desk .quickOwner input[type=checkbox] {width:auto}
@@ -829,7 +820,6 @@
 .siteMap .entryBundle .scanNode:has(.signal-warn) {background:color-mix(in srgb,var(--warn) 6%,var(--bg))}
 @media(max-width:700px) {
   .siteMap .entryBundle .scanNode {min-height:44px}
-  .siteGrid .nodeShortcut {display:block;text-align:left;overflow-wrap:anywhere;color:var(--accent);padding:8px;background:var(--soft)}
   .desk .quickOwner label,.desk .quickOwner select {min-width:0}
 }
 .siteChoices button small,.jumpFrame b {display:block}

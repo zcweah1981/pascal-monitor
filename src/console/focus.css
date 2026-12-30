@@ -70,7 +70,7 @@
 .live .workTabs>button {padding:12px 4px;font-size:15px}
 .live .siteGrid {padding:18px;background:var(--soft);border:1px solid var(--line);border-radius:12px}
 .live .siteGrid .mapLegend {order:5;font-size:12px}
-.live .siteGrid .siteScroll {background:transparent;border:0}
+.live .siteGrid .siteScroll {background:radial-gradient(var(--line) .8px,transparent 1px) 0 0/18px 18px;border:0}
 .live .siteGrid .siteMap {gap:clamp(36px,6vw,106px);padding:24px 16px;min-height:370px}
 .live .siteMap>section {align-content:center;gap:10px}
 .live .siteMap>section>small:first-child {position:absolute;clip-path:inset(50%)}
@@ -115,7 +115,7 @@
   .live .metricLine .focusScale {grid-row:2;grid-column:1/-1}
   .live .metricLine .scaleValue small {font-size:11px}
   .live .siteGrid {padding:8px}
-  .live .siteGrid .siteMap {min-height:0}
+  .live .siteGrid .siteMap {min-height:330px;width:max-content}
   .live .sourceLine {padding:10px;gap:8px;overflow-wrap:anywhere}
   .live .sourceLine>span:nth-of-type(2){display:none}
   .live .workTabs {gap:10px}
@@ -137,7 +137,7 @@
 
 .live .projectHeading {field-sizing:content}
 .live .siteGrid .siteImpact {order:4}
-.live .siteGrid:not(:has([aria-pressed=true])) .siteImpact {display:none}
+.live .siteGrid:not(:has(.scanNode[aria-pressed=true])) .siteImpact {display:none}
 .live .hostBar button b {border-radius:50%;background:var(--ink);color:var(--bg)}
 .live .entry .hosted:has(.platformSearch) {gap:0}
 .live .sourceLine {border-radius:0;min-height:80px;border-bottom:0}
@@ -196,4 +196,17 @@
   .live .installGuide .box,.live .assetDetail .resourceBlock {padding:14px}
   .live .installGuide .box>.between {flex-wrap:wrap}
   .live .assetDetail h2 {font-size:21px}
+}
+
+.live .touchHint {display:none}
+.live .incidentCompare {width:100%;table-layout:fixed;overflow-wrap:anywhere}
+.live .incidentCompare small {display:block}
+.live .incidentCompare button {text-align:left;color:var(--accent)}
+.live .assetDetail>.between {flex-wrap:wrap}
+.live .accessDrawer button[aria-pressed=true] {color:var(--accent);background:var(--tinted)}
+@media(max-width:700px) {
+  .live .pointerHint {display:none}
+  .live .touchHint {display:inline}
+  .live .globalBar .barLinks button[aria-label="事件通知"] svg {display:block}
+  .live .incidentCompare :is(td,th) {padding:6px 3px;font-size:12px;white-space:normal}
 }

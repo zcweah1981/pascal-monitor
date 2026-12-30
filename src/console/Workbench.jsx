@@ -576,7 +576,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
               jump(null)
               collapse('')
               compare('')
-              openView(t,index.get(focus))
+              openView(t,t==='事件记录'?undefined:index.get(focus))
             }}
           >
             {tabs[t]}
@@ -630,13 +630,13 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
               </select>
             </div>
           )}
-          {['性能','事件记录'].includes(view) && services.length>1 && <div className="siteChoices" aria-label="切换入口">
+          {['性能','事件记录'].includes(view) && services.length>1 && <details><summary>切换站点入口</summary><div className="siteChoices" aria-label="切换入口">
             <select aria-label="选择站点入口" value={services.some(n=>n.key===focus)?focus:''} onChange={e=>switchEntry(index.get(e.target.value))}>
               <option value="" disabled>选择站点入口</option>
               {services.map(n=><option key={n.key} value={n.key}>{n.name} · {siteReading(n)}</option>)}
             </select>
             {services.map(n=><button key={n.key} aria-pressed={n.key===focus} onClick={()=>switchEntry(n)}><b>{n.name}</b><small>{n.latest?.State==='ok' && n.latest.MS!=null && n.latest.MS+' ms · '}{siteReading(n)}</small></button>)}
-          </div>}
+          </div></details>}
           {view === '事件记录' && (
             <div className="dailyMonitor">
               {outside.length > 0 && <section>
@@ -665,7 +665,11 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
                   <MetricCells node={n} policy={board.Effective?.[n.key]} alert={incidents.some(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
                 </button>
                 {n === resource && metric !== null && <div className="metricBody">
-                <div className="row">
+                <div className="between">
+                  <b>{resource.name}</b>
+                  <button onClick={()=>go('resources',resource.key)}>进入资源详情</button>
+                </div>
+                <details><summary>关联排查</summary><div className="row">
                   <button onClick={()=>openView('拓扑图',resource)}>定位拓扑</button>
                   <button onClick={()=>openView('事件记录',resource)}>查看相关事件</button>
                   <button onClick={()=>openView('明细表',resource)}>资源明细</button>
@@ -675,6 +679,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
                     value={peer?.key || ''} choose={compare} /></label>
                   <small>同一时段对照各自的单位与峰值。同步波动只是排查线索。</small>
                 </div></details>}
+                </details>
                 <Trend inReport key={resource.key} policy={board.Effective?.[resource.key]} {...{ resource, space, request }} expanded
                   shared={{period, changePeriod,resolution,precision}} />
                 {peer && <>

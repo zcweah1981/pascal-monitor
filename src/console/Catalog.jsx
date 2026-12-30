@@ -401,7 +401,10 @@ function AssetGroups({nodes,go}) {
 
 function ProjectAssets({nodes,selected,select,data,go,openView}) {
   const order=['domain','certificate','site','host','platform','container','systemd','database','job']
-  return <div className={openView?'focusRows':'resourceRows'}>{[...nodes].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind)).map(n=>{
+  const entry=n=>['domain','certificate','site'].includes(n.kind) ? n.name.replace(/^https?:\/\//,'').split('/')[0].toLowerCase() : ''
+  return <div className={openView?'focusRows':'resourceRows'}>{[...nodes].sort((a,b)=>
+    (entry(a) && entry(b) ? entry(a).localeCompare(entry(b)) : Number(!!entry(b))-Number(!!entry(a))) ||
+    order.indexOf(a.kind)-order.indexOf(b.kind)).map(n=>{
     const Glyph=icons[n.kind]
     const state=summary([n])
     return <React.Fragment key={n.key}>
@@ -459,12 +462,12 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
   const graph = view === '拓扑图'
   function openView(next, n) {
     resetFilters()
+    if (!n && next==='事件记录') select('')
     if (n) {
       if (n.kind==='site') siteFocus.current=n.key
       select(n.key)
-      if (next === '明细表') filter(n.host)
     }
-    if (next !== '明细表') filter('')
+    filter('')
     switchView(next)
   }
   const [op, action] = useState('')
@@ -546,9 +549,10 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
     const rows=projects.filter(p=>!p.parent).map(p=>{
       const nodes=projectNodes(resources,p)
       return {p,nodes,...projectReadings(nodes)}
-    }).filter(({p,nodes})=>matches([p.title,...nodes.map(n=>n.name),...projects.filter(t=>t.parent===p.id).map(t=>t.title)],query))
+    }).filter(({p,nodes})=>matches([p.title,...nodes.flatMap(n=>[n.name,n.provider,n.host]),...projects.filter(t=>t.parent===p.id).map(t=>t.title)],query))
     return (
       <section className="scanPage">
+        <input type="search" aria-label="搜索项目" placeholder="按项目名或来源查找" value={query} onChange={e=>search(e.target.value)}/>
         <ProjectRows rows={rows} catalog={catalog} choose={choose}/>
         {projects.length>0 && <details><summary>筛选与排序</summary><Table key={query} items={rows.map(r=>r.p)}
           columns={['项目名称','网站入口','监控状态']} pageSize={20} select={choose}
@@ -685,7 +689,7 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
           {archived && <p>检查已停用。打开资源可查看保留的历史与重新纳管条件。</p>}
         </>
       )}
-      {project && <button className="backProjects" aria-label="全部项目" onClick={()=>choose()}>←　项目</button>}
+      {project && <button className="backProjects" aria-label={workbench.fromDaily?"今日简报":"全部项目"} onClick={()=>workbench.fromDaily?go("daily"):choose()}>←　{workbench.fromDaily?"今日简报":"项目"}</button>}
       {project && (
         <div className="between scanGroups focusTitle">
           <div className="row">
@@ -816,13 +820,13 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
           )}
           {(deviceFilter || (graph && project && data.Role !== 'viewer')) && (
             <div className="between scanGroups">
-            {deviceFilter && <select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
+            {deviceFilter && <details open={!!current}><summary>{current || '筛选设备'}</summary><select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
               <option value="">全部设备</option>
               {unbound && <option value="?">未绑定设备</option>}
               {hosts.map((h) => (
                 <option key={h}>{h}</option>
               ))}
-            </select>}
+            </select></details>}
             {graph && project && data.Role !== 'viewer' && (
               <Links {...{ list, catalog, project, request, reload, Modal }} space={data.Space} focus={node?.key}
                 showAll={(k) => { filter(''); select(k) }} />
@@ -860,7 +864,7 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
           {!(graph && node) && (
             <>
               {project && <ProjectAssets nodes={visible} {...{selected,select,data,go,openView}}/>}
-              {!project && <details open={archived || !!coverage || !!status || !!owner || !!kind || !visible.length}><summary>筛选与监控覆盖 · {visible.length} 项</summary>
+              {!project && <details open={archived || !!coverage || !!status || !!owner || !!kind || !visible.length}><summary>筛选与监控覆盖 · {visible.length} 项{!archived && !showProbes && grouped.size>0 && ' · '+grouped.size+' 项正常探针已并入容器'}</summary>
               {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项{!showProbes && grouped.size>0 ? ' · 另有 '+grouped.size+' 项正常探针汇入容器' : ''} · 下方覆盖统计按整个范围计算</small>}
               {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
                 change={value => { resetFilters(); select(''); setCoverage(value) }} />}
