@@ -22,7 +22,7 @@ import { useTable } from '../prototype/Table.jsx'
 import { origin, envName, kinds, moduleLabel, evidence, describe, routes, siteBranches, projectNames, changes, inGroup, reviewScan, scanStatus } from './discovery.js'
 import './discovery.css'
 
-const icons = {
+export const icons = {
   platform: Stack,
   job: ClockCounterClockwise,
   host: HardDrives,
@@ -244,7 +244,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
         let d
         if (same) {
           const side=x+lane(x,y,v,4)
-          d=`M${x} ${y} H${side} V${v} H${u}`
+          d=`M${x} ${y} C${side+10} ${y} ${side+10} ${v} ${u} ${v}`
         } else if (u-x>from.rect.width) {
           const top=lane('top',x,u,5)-4
           const left=x+lane(x,y,top,4), right=u-lane(u,top,v,4)
@@ -272,6 +272,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
     board.current.parentElement.scrollTo(0,0)
   }
   return <>
+    <div className="between mapCaption"><b>站点拓扑</b><small>悬停看读数 · 点击看下方概况</small></div>
     <small className="mapLegend">实线表示依赖，虚线表示配置、跳转或承载。同一主机上的服务不一定互相调用。</small>
     {signal(node)==='warn' && node.kind==='site' && node.latest?.State==='ok' && <div className="siteImpact">
       <b>网站可访问，响应{siteReading(node)} · {node.latest.MS} ms</b>
@@ -303,7 +304,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
         section.querySelector('button').focus({preventScroll:true})
       }}>{['入口','主机','应用','数据'][sections.indexOf(g.title)]} {g===entryGroup?entrances.size:g.items.length}</button>)}
     </div>}
-    <button className="nodeShortcut" onClick={()=>board.current.closest('.siteGrid').querySelector('.scanDetail').scrollIntoView({block:'center'})}>
+    <button className="nodeShortcut" onClick={()=>{set(node.key);requestAnimationFrame(()=>board.current.closest('.siteGrid').querySelector('.scanDetail').scrollIntoView({block:'center'}))}}>
       {node.name} · {node.checks?.length ? summary([node]) : '仅登记'}　查看详情 ↓
     </button>
     <div className="siteScroll"><div className="siteMap" ref={board}>
@@ -313,8 +314,8 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
         {...(l.active && ['依赖','跳转'].includes(l.type) ? {[l.reverse?'markerStart':'markerEnd']:'url(#'+arrow+')'} : {})} data-direct={l.direct} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.status==='ok'} data-status={l.status} data-reverse={l.reverse}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g===entryGroup?entrances.size:g.items.length}</small>
         {g===entryGroup ? [...entrances].map(([name,checks])=><div key={name} className="entryBundle" role="group" aria-label={name}>
-          <strong>{name}</strong>
-          {checks.map(n=>card(n,false,n.name===name && !checks.some(other=>other!==n && other.kind===n.kind)))}
+
+          {checks.map(n=>card(n))}
         </div>) : g.byHost ? [...g.byHost].map(([host,items])=><React.Fragment key={host}>
           {host && <small className="hostCaption">运行于 {host}</small>}
           {items.map(n=>card(n))}
@@ -342,7 +343,7 @@ function relation(type,forward,other) {
   return forward?'依赖':'被以下资源使用'
 }
 
-export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false, siteFocus, coverage }) {
+export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false, siteFocus, coverage, inspected=true }) {
   const panel = useRef()
   const canvas = useRef()
   const previous = useRef(node.key)
@@ -382,7 +383,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         title={n.name + ' · ' + describe(n, scan)}
         className="scanNode"
         data-related={node.checks && connections.some(c => c.key === n.key)}
-        aria-pressed={node.key === n.key}
+        aria-pressed={inspected && node.key === n.key}
         onClick={() => inspect(n.key)}
       >
         <Glyph />
@@ -444,7 +445,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
           <small>{query ? '没有匹配的路径' : '暂未发现可连接的服务，请核对采集范围。'}</small>
         )}
       </div>}
-      <aside className="scanDetail" ref={panel}>
+      <aside className="scanDetail" ref={panel} hidden={siteMap && !inspected}>
         <small>节点详情　/　{kinds[node.kind]}</small>
         <h3>
           <Icon />

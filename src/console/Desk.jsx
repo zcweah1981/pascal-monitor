@@ -602,7 +602,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
               change(recommend(withTests))
             }}>{matchesDraft(recommend(false)) ? '同时纳入测试环境预览' : '只预览生产环境'}</button>}
           </div>}
-          {!picks.length && projectNames.length > 0 && <small>{projectNames.slice(0, 5).join('、')}{projectNames.length > 5 ? ' 等' : ''}
+          {!perHost && !picks.length && projectNames.length > 0 && <small>{projectNames.slice(0, 5).join('、')}{projectNames.length > 5 ? ' 等' : ''}
             {shared > 0 && ` · ${shared} 项共享资源`}
             {Object.keys(suggested.Parents).length > 0 && ` · ${Object.keys(suggested.Parents).length} 组生产与测试环境`}
           </small>}

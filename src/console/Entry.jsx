@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { TreeStructure } from '@phosphor-icons/react'
+import { TreeStructure, Planet, Code, Globe, LockKey, Plugs, Database, Clock, Robot } from '@phosphor-icons/react'
 import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { infrastructureName } from './discovery.js'
@@ -9,7 +9,7 @@ import { Review } from './Review.jsx'
 import { Desk } from './Desk.jsx'
 import { savedSources, deskRows, pendingReview } from './desk.js'
 
-export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children, Modal }) {
+export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children, Modal }) {
   const [mode, show] = useState(initial==='@website' ? '网站' : '')
   const [busy, lock] = useState(false)
   const [input, edit] = useState('')
@@ -57,6 +57,11 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   if (desk && !home && !manualPage && !cloud)
     for (const n of deskRows(catalog,scans,sources,desk))
       if (n.host && pendingReview(n)) hostPending.set(n.host,(hostPending.get(n.host)||0)+1)
+  useEffect(()=>{
+    if(!desk || !setPending || home || manualPage) return
+    const candidates=deskRows(catalog,scans,sources,desk).filter(pendingReview)
+    setPending({space:data.Space,agent:candidates.filter(n=>n.host).length,cloud:candidates.filter(n=>!n.host).length})
+  },[desk,scans,catalog,data.Space,home,manualPage,setPending])
   const tab = choice ?? active.find(d=>hostPending.has(d.Host))?.Host ?? ''
   const device = active.find(d => d.Host === tab)
   useEffect(()=>{
@@ -168,9 +173,9 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   }
   return (
     <section className="scanPage entry">
-      {home && <section className="taskSummary">
-        <h2>从一个已有服务开始</h2>
-        <p>安装轻量 Agent 发现服务器上的服务，也可以直接连接云平台或输入网址。确认前不会开启监控。</p>
+      {home && <section className="taskSummary welcomeFocus">
+        <h1>欢迎使用 Pascal Monitor</h1>
+        <p>安装轻量 Agent，自动发现服务器上的网站、容器和服务。</p>
         <div className="row">
           <button className="primary" onClick={() => go('discovery')}>安装 Agent</button>
           <button className="border" onClick={() => go('discovery','@sources')}>连接外部平台</button>
@@ -197,21 +202,23 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             </div>
           )}
         {manualPage ? <>
+          <p>选择要检查的对象，先预览项目归属和监控范围。</p>
           {[
-            ['公网检查 · 输入网址或域名即可', ['网站','API 接口','域名与 DNS','SSL 证书'],
+            ['网站与域名', ['网站','API 接口','域名与 DNS','SSL 证书'],
               ['首页能否打开、响应速度','接口状态码与耗时','解析是否正常、注册到期','HTTPS 有效性与到期']],
-            ['服务与任务 · 可独立监控，按提示配置观察器或回执', Object.keys(jobs),
+            ['服务与任务', Object.keys(jobs),
               ['检查 TCP 端口或 HTTP 路径','只读检查连接与队列','任务有没有按时完成','接收助手的执行结果']]
           ].map(([title,names,tips]) => <section key={title}>
             <h2>{title}</h2>
-            <div className="entryOptions">{names.map((name,i) =>
-              <button key={name} className="border" aria-label={name} onClick={() => open(name)}><b>{name}</b><small>{tips[i]}</small></button>)}
+            <div className="entryOptions">{names.map((name,i) => {
+              const Icon=(title==='网站与域名'?[Planet,Code,Globe,LockKey]:[Plugs,Database,Clock,Robot])[i]
+              return <button key={name} className="border" aria-label={name} onClick={() => open(name)}><span className="tile"><Icon/></span><b>{name}</b><small>{tips[i]}</small></button>})}
             </div>
           </section>)}
           <details><summary>其他方式</summary><button onClick={() => open('manual')}>手动创建空项目</button></details>
         </> : cloud ? <>
-          <div className="between"><small>按账号维护只读授权，确认监控前可先核对发现结果。</small>
-            <button className="primary" onClick={() => open('vercel')}>＋ 新增账号</button>
+          <div className="addSource">
+            <button className="primary" onClick={() => open('vercel')}>＋ 新增</button>
           </div>
           {!sources.length && !catalog.hosted?.length && <p>还没有连接云平台或 DNS 账号。</p>}
           {!!catalog.hosted?.length && <Hosted {...{ catalog, data, request, reload, go, attach, connect }} />}
@@ -225,7 +232,6 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             </details>
           )}
         </> : <>
-          {desk && !!active.length && <small>{active.filter(d=>d.State==='online').length} 台在线 · 共 {[...hostPending.values()].reduce((a,b)=>a+b,0)} 项待确认</small>}
           <div className="scanTabs hostBar" ref={hostBar} aria-label="选择服务器">
             <button aria-pressed={!tab} onClick={() => selectHost('')}>＋ 安装 Agent</button>
             {active.map(d => {
@@ -248,7 +254,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             </div>
           </>}
           {device && <section className="hostActions">
-            <div className="between row"><small>{device.State==='online'?'在线':'未连接'} · {device.Received ? '最近发现 '+new Date(device.Received*1000).toLocaleString() : '等待首次发现'}</small>
+            <div className="between row"><div><h2>{device.Host}</h2><small>{device.State==='online'?'在线':'未连接'} · {device.Received ? '最近发现 '+new Date(device.Received*1000).toLocaleString() : '等待首次发现'}</small></div>
               <button className="border" disabled={device.State !== 'online' || device.Rescan === 'pending'} onClick={() => rescan([device.Host])}>
                 {device.Rescan === 'pending' ? '正在发现…' : '重新发现'}
               </button>

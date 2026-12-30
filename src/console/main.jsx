@@ -38,8 +38,9 @@ import light from '../prototype/pascal-light.svg?inline'
 import '../prototype/monitor.css'
 import '../prototype/shell.css'
 import './console.css'
+import './focus.css'
 import { CatalogPage } from './Catalog.jsx'
-import { scanStatus } from './discovery.js'
+import { kinds, scanStatus } from './discovery.js'
 import { remoteOrigin } from './install.js'
 import { Install } from './Install.jsx'
 import { BatchInstall, HostBatch } from './Fleet.jsx'
@@ -659,16 +660,49 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
 import { resourceGroups } from './resourceGroups.js'
 import { consoleLink } from './briefing.js'
 
+function QuickFind({space,request,open}) {
+  const [q,set]=useState('')
+  const [result,load]=useState()
+  useEffect(()=>{
+    let current=true
+    request('catalog',{space,operation:'daily'}).then(r=>{if(current)load(r.Catalog)}).catch(()=>{if(current)load(null)})
+    return ()=>{current=false}
+  },[space,request])
+  const term=q.toLowerCase().trim()
+  const projects=result?.projects.filter(p=>p.title.toLowerCase().includes(term)) || []
+  const assets=result?.resources.filter(n=>[n.name,n.host,...n.projects].join(' ').toLowerCase().includes(term)) || []
+  return <div className="fields">
+    <input autoFocus type="search" aria-label="搜索项目或资源" placeholder="搜索项目或资源" value={q} onChange={e=>set(e.target.value)}/>
+    {!result?<small>{result===null?'目录读取失败':'正在搜索…'}</small>:!projects.length && !assets.length && <p>没有匹配的项目或资源</p>}
+    {!!projects.length && <h3>项目</h3>}
+    {projects.map(p=><button className="between" key={p.id} onClick={()=>open('projects',p.id)}>{p.title}<CaretRight/></button>)}
+    {!!assets.length && <h3>资源</h3>}
+    {assets.map(n=><button className="between" key={n.key} onClick={()=>open('resources',n.key)}>{n.name} <small>{kinds[n.kind]} · {n.host || n.projects.join('、')}</small></button>)}
+  </div>
+}
+
 function App() {
   const [night, toggle] = useState(() => localStorage.getItem('pm-theme') === 'dark')
   const [data, set] = useState()
   const [page, navigate] = useState('daily')
   const [query, search] = useState('')
+  const [finding,find] = useState(false)
   const [modal, open] = useState(null)
   const [drawer, expand] = useState(false)
   const [branch, unfold] = useState('')
   const workbench = useRef({})
+  useEffect(()=>{
+    function focusSearch(e) {
+      if (e.key!=='/' || e.ctrlKey || e.altKey || e.metaKey || e.target.closest('input,textarea,select,dialog,[contenteditable]')) return
+      e.preventDefault()
+      if (document.querySelector('.globalSearch')) find(true)
+    }
+    window.addEventListener('keydown',focusSearch)
+    return ()=>window.removeEventListener('keydown',focusSearch)
+  },[])
   const profile = useRef(null)
+  const [counts,setPending] = useState(null)
+  const pending=counts && counts.space===data?.Space && data?.Role!=='viewer' ? counts : null
   const [shortcuts, setShortcuts] = useState([])
   useEffect(() => {
     if (branch !== 'projects' || page === 'projects' || !data?.Space) return
@@ -846,6 +880,7 @@ function App() {
       <button key={id + focus} title={label} aria-label={label} aria-current={selected ? 'page' : undefined}
         className={selected ? 'on' : ''} onClick={() => go(id, id==='discovery' && manage && !focus ? '@pending' : focus)}>
         <Icon /><span>{label}</span>
+        {id==='discovery' && !!(focus==='@sources'?pending?.cloud:!focus && pending?.agent) && <b className="pendingDot">{focus==='@sources'?pending.cloud:pending.agent}</b>}
       </button>
     )
   }
@@ -868,7 +903,7 @@ function App() {
           {id === 'resources' && Object.entries(resourceGroups).map(([key, [name]]) =>
             link('resources', name, '@group/' + key, {
               domain: Globe, certificate: ShieldCheck, site: Pulse, host: DesktopTower,
-              container: Cube, platform: Stack, database: Database, job: ListChecks,
+              proxy: Stack, service: Pulse, cache: Database, container: Cube, platform: Stack, database: Database, job: ListChecks,
             }[key]))}
           {children.slice(1).filter(child => child !== 'devices').map(child => link(child))}
           {id === 'projects' && shortcuts.map(p => (
@@ -922,20 +957,23 @@ function App() {
                 ))}
               </select>
             </div>
+            {finding && <Modal close={()=>find(false)}><QuickFind key={data.Space} space={data.Space} request={request} open={(page,key)=>{find(false);go(page,key)}}/></Modal>}
             <label className="globalSearch">
               <MagnifyingGlass />
               <input
                 aria-label="搜索"
-                placeholder={'搜索' + pages[page][0]}
+                placeholder="搜索项目或资源"
+                onClick={()=>find(true)}
                 value={query}
                 onChange={(e) => search(e.target.value)}
               />
-            </label>
+            <kbd>/</kbd></label>
           </>
         )}
         <div className="barLinks">
           {data ? (
             <>
+              {ready && <button aria-label="事件通知" onClick={()=>go('events')}><Bell/></button>}
               <button className="profile" aria-label="账户与工作空间" popoverTarget="account-panel">
                 <UserCircle />
                 <span>{data.User}</span>
@@ -977,11 +1015,11 @@ function App() {
           {branch && <button className="railShade" aria-label="收起二级菜单" onClick={() => unfold('')} />}
           {nav}
           {drawer && <Modal close={() => expand(false)}>{nav}</Modal>}
-          <main className="content adminPage">
-            <section className="between heading">
+          <main className="content adminPage" data-view={page}>
+            <section className="between heading" hidden={page==='projects' && !!target || page==='resources' && !!target && !target.startsWith('@')}>
               <div>
-                <h1 hidden={page==='projects' && !!target}>{page === 'discovery' ? (!manage ? '发现结果' : target === '@sources' ? '外部平台' : target === '@website' ? '监控网址' : target === '@manual' ? '手动接入' : target && !target.startsWith('@') ? '发现快照' : 'Agent 接入') : page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
-                {!['daily','discovery','projects'].includes(page) && <p>
+                <h1 hidden={page==='projects' && !!target}>{page === 'discovery' ? (!manage ? '发现结果' : target === '@sources' ? '外部平台' : target === '@website' ? '监控网址' : target === '@manual' ? '手动接入' : target && !target.startsWith('@') ? '发现快照' : 'Agent 接入') : page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : page==='resources'?'全部资源':page==='projects'?'全部项目':pages[page][0]}</h1>
+                {!['daily','discovery','projects','resources'].includes(page) && <p>
                   {space.Title} ·{' '}
                   {
                     {
@@ -1002,7 +1040,9 @@ function App() {
                 </p>}
               </div>
               <div className="row">
-                <button className="border" aria-label="刷新" onClick={() => refresh(data.Space)}>
+                {page==='daily' && manage && <button className="border" onClick={()=>go('discovery')}><Plus/>添加监控</button>}
+                {page==='projects' && <input type="search" aria-label="搜索项目" placeholder="搜索项目" value={query} onChange={e=>search(e.target.value)}/>}
+                <button className="border" aria-label="刷新"  onClick={() => refresh(data.Space)}>
                   <ArrowsClockwise />
                 </button>
                 {page === 'devices' && <button onClick={() => go('resources','@group/host')}>服务器健康</button>}
@@ -1026,7 +1066,7 @@ function App() {
               page,
             ) ? (
               <CatalogPage workbench={workbench.current}
-                setShortcuts={setShortcuts}
+                setShortcuts={setShortcuts} pendingCounts={pending} setPending={setPending}
                 reloadDevices={() => refresh(data.Space)}
                 rescan={rescan}
                 busy={busy}
@@ -1039,7 +1079,7 @@ function App() {
                 sourceNotice={sourceNotice}
                 request={request}
                 states={states}
-                query={query}
+                query={query} search={search}
                 add={(action = 'pair', host, assistant) => show({ action, host, assistant })}
               />
             ) : (

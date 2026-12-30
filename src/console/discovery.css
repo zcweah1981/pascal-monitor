@@ -764,7 +764,7 @@
 .candidateCard > summary span:last-child {margin-left:auto}
 .candidateCard > summary::after {content:'▾';color:var(--sub)}
 .candidateCard[open] > summary::after {content:'▴'}
-.decisionBar {position:sticky;bottom:8px;background:var(--bg);z-index:2;padding:12px}
+.decisionBar {padding:12px}
 .decisionBar .primary {margin-left:auto}
 .siteMap > svg > path[data-reverse=true] {animation-direction:reverse}
 .siteMap .scanNode {background:var(--bg);border-radius:12px;gap:4px 8px}
@@ -782,7 +782,6 @@
   .siteGrid .mapLegend {order:3}
   .siteGrid .siteImpact {font-size:13px;padding:6px}
   .live .event.metricList {padding:8px}
-  .decisionBar {position:static}
   .candidateCard > summary {gap:6px}
 }
 
@@ -806,10 +805,9 @@
   .siteGrid .scanDetail {scroll-margin-top:65px}
   .siteGrid .siteScroll {max-height:40vh}
   .hostActions details[open] {width:100%}
-  .desk .decisionBar {position:sticky;bottom:0;gap:6px}
+  .desk .decisionBar {gap:6px}
   .desk .decisionBar > div {flex:1 0 100%}
   .desk .decisionBar > small {font-size:12px}
-  .hostReview {scroll-padding-bottom:124px}
 }
 .entryBundle {border:1px solid var(--line);border-radius:12px;min-width:0;background:var(--bg)}
 .entryBundle strong {display:block;padding:9px 10px;overflow-wrap:anywhere;font-size:13px}

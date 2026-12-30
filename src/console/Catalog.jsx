@@ -13,16 +13,16 @@ import { Asset, AssetSummary, WebsiteRule } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
 import { groupEvidence, observedRoutes } from './requests.js'
-import { previewCoverage } from './desk.js'
+import { deskRows, savedSources, pendingReview, previewCoverage } from './desk.js'
 import { Links } from './Links.jsx'
 import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
 import { projectNodes, projectReadings } from './projectHealth.js'
-import { Discovery, Table, Topology } from './Discovery.jsx'
+import { Discovery, Table, Topology, icons } from './Discovery.jsx'
 import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
-import { resourceGroups, groupOf, profileColumns } from './resourceGroups.js'
-import { Filter, Monitor, Notifications, summary, when } from './Monitor.jsx'
+import { resourceGroups, resourceCategory, groupOf, profileColumns } from './resourceGroups.js'
+import { Reference, HealthBadge, ProjectRows, Filter, Monitor, Notifications, summary, when } from './Monitor.jsx'
 
 const modes = { monitor: '纳入监控', record: '仅登记', infrastructure: '独立基础设施', ignore: '跳过', defer: '稍后确认' }
 const included = (r) => r.mode === 'monitor' || r.mode === 'record' || r.mode === 'infrastructure'
@@ -304,7 +304,7 @@ function Initialize({ scan, catalog: initial, request, data, query: search, exit
   )
 }
 
-function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, report }) {
+function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, report, countOnly }) {
   const [result, setResult] = useState(null)
   const [category, setCategory] = useState('')
   const [env, setEnv] = useState('')
@@ -330,13 +330,24 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
       }
       items.sort((a,b) => Number(!a.sites.length) - Number(!b.sites.length) || a.title.localeCompare(b.title) || a.host.localeCompare(b.host))
       if (active) {
+        if (countOnly) {
+          if (failed.length) {countOnly(null);return}
+          try {
+            const {Desk}=await request('desk-load',{space:data.Space})
+            if (!active) return
+            const rows=deskRows(catalog,scans,savedSources(Desk),Desk).filter(pendingReview)
+            countOnly({space:data.Space,agent:rows.filter(n=>n.host).length,cloud:rows.filter(n=>!n.host).length})
+          } catch { if(active) countOnly(null) }
+          return
+        }
         setResult({ sources, items: classifyBusinesses(items, catalog), failed })
         report?.(scans.sort((a,b)=>a.scan.graph.host.localeCompare(b.scan.graph.host)))
       }
     }
     load()
     return () => { active = false }
-  }, [data.Space, sources, catalog, request, report])
+  }, [data.Space, sources, countOnly ? catalog.generation : catalog, request, report, countOnly])
+  if (countOnly) return null
   if (sources === '[]') return null
   if (result?.sources !== sources) return <small>正在汇总设备发现…</small>
   const { items, failed } = result
@@ -377,7 +388,36 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
   </>
 }
 
-function Library({ workbench, rescan, startReview, catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
+function AssetGroups({nodes,go}) {
+  const grouped=new Map()
+  for (const n of nodes) {
+    const name=n.projects.length>1?'共享资源':n.projects[0] || '独立资源'
+    if (!grouped.has(name)) grouped.set(name,[])
+    grouped.get(name).push(n)
+  }
+  return [...grouped].sort(([a],[b])=>Number(['独立资源','共享资源'].includes(a))-Number(['独立资源','共享资源'].includes(b)) || a.localeCompare(b,'en')).map(([name,items])=>
+    <section key={name}><h3>{name}</h3><ProjectAssets nodes={items} go={go}/></section>)
+}
+
+function ProjectAssets({nodes,selected,select,data,go,openView}) {
+  const order=['domain','certificate','site','host','platform','container','systemd','database','job']
+  return <div className={openView?'focusRows':'resourceRows'}>{[...nodes].sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind)).map(n=>{
+    const Glyph=icons[n.kind]
+    const state=summary([n])
+    return <React.Fragment key={n.key}>
+      <button className="assetLine" aria-expanded={openView ? n===selected : undefined} onClick={()=>openView ? select(n===selected?'':n.key) : go('resources',n.key)}>
+        {Glyph && <Glyph/>}<b>{n.name}</b><small>{kinds[n.kind]}{n.projects.length>1?' · 共享':''}</small>
+        <span>{['site','certificate','host','container'].includes(n.kind) && n.latest?.State==='ok' && state!=='外部异常' && Number.isFinite(n.latest[n.kind==='site'?'MS':n.kind==='certificate'?'Days':'CPU'])
+          ? <Reference node={n} mini/> : <HealthBadge state={state}/>}</span>
+        {!openView?'›':n===selected?'⌃':'⌄'}
+      </button>
+      {n===selected && <div className="assetOpen inlineAsset"><AssetSummary node={n} {...{data,go}} locate={()=>openView('拓扑图',n)}/>
+        <button onClick={()=>openView('性能',n)}>查看性能趋势 →</button></div>}
+    </React.Fragment>
+  })}{!nodes.length && <p>没有匹配的资源</p>}</div>
+}
+
+function Library({ reviewing, search, workbench, rescan, startReview, catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
   const { resources, projects, edges, generation, inactive = [] } = catalog
   const link = page === 'projects' && /^@(?:impact|metric)\/([^/]+)\/(.+)$/.exec(initial)
   const linkedProject = link && projects.find(p => p.id === link[1])
@@ -386,7 +426,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
     : resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
   const category = page === 'resources' && initial.startsWith('@group/') ? initial.slice(7) : ''
   const profile = Object.hasOwn(resourceGroups, category) ? resourceGroups[category] : null
-  const categoryRows = rows => profile ? rows.filter(n => groupOf(n) === category) : rows
+  const categoryRows = rows => profile ? rows.filter(n => resourceCategory(n) === category) : rows
   const [showProbes, toggleProbes] = useState(false)
   const [stage, showStage] = useState(focus?.lifecycle?.Status || 'active')
   const dormant = new Set(data.Devices?.filter((d) => d.Dormant).map((d) => d.Host))
@@ -450,7 +490,6 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
     finally { lock(false) }
   }
   const project = projects.find((p) => p.id === id)
-  const members = (p) => resources.filter((n) => n.projects.includes(p.title))
   const list = project ? projectNodes(resources,project) : groups[stage]
   const hosts = [...new Set(list.map((n) => n.host).filter(Boolean))]
   const unbound = hosts.length > 0 && list.some((n) => !n.host)
@@ -504,29 +543,18 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
       </div>
     )
   if (page === 'projects' && !project) {
-    const projectRow = (p) => {
-      const test = projects.find(t => t.parent === p.id)
-      const all = test ? resources.filter(n => n.projects.includes(p.title) || n.projects.includes(test.title)) : members(p)
-      return [
-        p.title,
-        all.find(n=>n.kind==='site')?.name || '无网站入口',
-        new Set(all.map((n) => n.host).filter(Boolean)).size,
-        all.length,
-        all.filter((n) => n.projects.length > 1).length,
-        test ? '生产 · ' + summary(members(p)) + ' / 测试 · ' + summary(members(test)) : summary(all),
-      ]
-    }
+    const rows=projects.filter(p=>!p.parent).map(p=>{
+      const nodes=projectNodes(resources,p)
+      return {p,nodes,...projectReadings(nodes)}
+    }).filter(({p,nodes})=>matches([p.title,...nodes.map(n=>n.name),...projects.filter(t=>t.parent===p.id).map(t=>t.title)],query))
     return (
       <section className="scanPage">
-        {data.Role !== 'viewer' && <button className="border" onClick={() => go('discovery')}>发现项目与资源</button>}
-        <Table
-          key={query}
-          items={projects.filter((p) => !p.parent && matches([...projectRow(p), ...projects.filter(t => t.parent === p.id).map(t => t.title)], query))}
-          columns={['项目名称', '网站入口', '主机', '资源', '共享资源', '监控状态']}
-          pageSize={20} values={projectRow}
-          select={choose}
-        />
-        <DiscoveredProjects {...{catalog, data, query, request, go, rescan}} start={startReview} />
+        <ProjectRows rows={rows} catalog={catalog} choose={choose}/>
+        {projects.length>0 && <details><summary>筛选与排序</summary><Table key={query} items={rows.map(r=>r.p)}
+          columns={['项目名称','网站入口','监控状态']} pageSize={20} select={choose}
+          values={p=>{const items=projectNodes(resources,p);return [p.title,items.find(n=>n.kind==='site')?.name || '无网站入口',summary(items)]}}/></details>}
+        <details open={reviewing || !projects.length}><summary>发现项目与资源</summary>
+        <DiscoveredProjects {...{catalog, data, query, request, go, rescan}} start={startReview} /></details>
       </section>
     )
   }
@@ -581,7 +609,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
   const activeEvent = selected && catalog.events?.find(e=>e.Key===selected.key && !e.Ended)
   const statuses = ['正常', '访问偏慢', '超出参考范围', '异常', '外部异常', '有风险', '状态未知', '待验证', '按需等待', '仅登记']
   const asset = selected && (
-    <Asset key={selected.key} node={selected} {...{ data, catalog, go, request, reload }} close={() => select('')}
+    <Asset key={selected.key} node={selected} {...{ data, catalog, go, request, reload }} close={() => initial===selected.key ? go('resources','@group/'+resourceCategory(selected)) : select('')}
       locate={project ? () => openView('拓扑图', selected) : null} schedule={schedule(selected.checks)}>
       {project && <button className="border" onClick={() => go('resources', selected.key)}>进入资源详情</button>}
       {!selected.lifecycle && <CapacityDetail node={selected} {...{catalog,go}} />}
@@ -633,8 +661,10 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
       )}
     </Asset>
   )
+  if (!project && selected && page==='resources') return asset
   return (
     <section className="scanPage">
+      {page==='resources' && <input type="search" aria-label="搜索资源或项目" placeholder="搜索资源或项目" value={query} onChange={e=>search(e.target.value)}/>}
       {reviewError && <p role="alert">{reviewError}</p>}
       {page === 'resources' && (
         <>
@@ -642,7 +672,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
             <p>{profile[3]}</p>
             {category === 'host' && <button className="border" onClick={() => go('devices')}>设备管理</button>}
           </div>}
-          <details open={stage!=='active'}><summary>资源范围 · {({active:'在管',dormant:'待核对',archived:'已归档',removed:'已移除'})[stage]} {groups[stage].length}</summary>
+          <details className="assetScope" open={stage!=='active'}><summary>资源范围 · {({active:'在管',dormant:'待核对',archived:'已归档',removed:'已移除'})[stage]} {groups[stage].length}</summary>
           <div className="scanTabs" role="group" aria-label="资源生命周期">
             {Object.entries({ active: '在管', dormant: '待核对', archived: '已归档', removed: '已移除' }).map(([k, label]) => (
               <button key={k} aria-pressed={k === stage} onClick={() => { showStage(k); select(''); filter(''); resetFilters() }}>
@@ -655,18 +685,21 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
           {archived && <p>检查已停用。打开资源可查看保留的历史与重新纳管条件。</p>}
         </>
       )}
+      {project && <button className="backProjects" aria-label="全部项目" onClick={()=>choose()}>←　项目</button>}
       {project && (
-        <div className="between scanGroups">
+        <div className="between scanGroups focusTitle">
           <div className="row">
-            <button onClick={() => choose()}>全部项目</button>
+
             <select className="projectHeading" aria-label="切换项目" value={project.parent || project.id} onChange={e => go('projects', e.target.value)}>
               {projects.filter(p => !p.parent).map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
             </select>
             <Environments picker {...{ project, catalog, choose }} />
-            <small>{hosts.length > 0 && hosts.length + ' 台主机 · '}{list.length} 项资源</small>
+
           </div>
-          {data.Role !== 'viewer' && (
-            <details><summary>项目管理</summary><div className="row">
+          <HealthBadge state={catalog.events?.some(e=>['open','ack'].includes(e.Phase) && list.some(n=>n.key===e.Key))?'有风险':summary(list)}/>
+        </div>)}
+      {project && data.Role !== 'viewer' && (
+            <details className="projectManage"><summary>项目管理</summary><div className="row">
               <Environments {...{ project, catalog, data, choose, request, reload, Modal }} />
               {data.Role === 'owner' && !project.stage && list.length > 0 && list.every(n => n.kind === 'host') &&
                 <button disabled={busy} onClick={() => { action('project-release-hosts'); edit(project.title); warn('') }}>转为独立主机</button>}
@@ -685,8 +718,6 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
                 </button>
               ))}
             </div></details>
-          )}
-        </div>
       )}
       {op && data.Role !== 'viewer' && (
         <div className="row scanGroups">
@@ -733,11 +764,11 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
       {project && (
         <Workbench
           key={id}
-          workbench={workbench} siteFocus={siteFocus} focus={key || (graph ? node?.key : null)}
+          workbench={workbench} siteFocus={siteFocus} focus={key || null}
           {...{ project, list, catalog, data, query, view, openView, request, go, reload }}
         />
       )}
-      {project && view==='明细表' && !!list.length && <details><summary>部署、任务与平台授权</summary>
+      {project && view==='明细表' && !!list.length && <details className="projectManage"><summary>部署、任务与平台授权</summary>
       <Deployments list={list} query={query} show={n => openView('明细表', n)} />
       {project && view === '明细表' && <JobStatus {...{ catalog, project, data, request, reload }} />}
       <Hosted {...{ catalog, data, project, go }} /></details>}
@@ -745,6 +776,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
         <>
           {graph && node && (
             <Topology
+              inspected={!!key}
               scan={scan}
               model={model}
               query={query}
@@ -827,7 +859,8 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
           </details>}
           {!(graph && node) && (
             <>
-              {!project && asset}
+              {project && <ProjectAssets nodes={visible} {...{selected,select,data,go,openView}}/>}
+              {!project && <details open={archived || !!coverage || !!status || !!owner || !!kind || !visible.length}><summary>筛选与监控覆盖 · {visible.length} 项</summary>
               {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项{!showProbes && grouped.size>0 ? ' · 另有 '+grouped.size+' 项正常探针汇入容器' : ''} · 下方覆盖统计按整个范围计算</small>}
               {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
                 change={value => { resetFilters(); select(''); setCoverage(value) }} />}
@@ -847,10 +880,10 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
                 columns={['资源名称', profile && !archived ? profile[1] : '类型', '项目归属', profile && !archived ? profile[2] : '设备', '状态', ...(archived ? ['操作人', '操作时间'] : ['检查计划', '最近采样'])]}
                 values={values}
                 expanded={selected}
-                inline={!!project}
-                detail={project && selected && <AssetSummary node={selected} {...{data,go}} locate={()=>openView('拓扑图',selected)}/>}
+
                 select={(n) => select(selected === n ? '' : n.key)}
-              />
+              /></details>}
+              {!project && !archived && <AssetGroups nodes={visible} go={go}/>}
             </>
           )}
         </>
@@ -867,11 +900,12 @@ export function CatalogPage(props) {
   const [tick, refresh] = useState(0)
 
   const [scans, report] = useState([])
+  const [reviewing,resume] = useState(false)
   useEffect(() => {
     if (scan && data.Role === 'viewer') start(null)
     if ((['projects','discovery'].includes(page) && scan) || page === 'policy' || page === 'notifications') return
     let canceled = false
-    const scope = page === 'daily' ? { operation: 'daily' }
+    const scope = page === 'daily' || (page==='projects' && !props.initial) ? { operation: 'daily' }
       : page === 'resources' && props.initial && !props.initial.startsWith('@') ? { operation: 'detail', target: props.initial }
       : page === 'events' && props.initial ? { operation: 'incident', target: props.initial } : {}
     request('catalog', { space: data.Space, ...scope })
@@ -905,7 +939,10 @@ export function CatalogPage(props) {
   if (page === 'daily' && entry && !scan && !catalog.resources.length) return <div className="dailyMonitor">{entry}</div>
   if (page === 'probes') return <Probes {...props} catalog={catalog} reload={() => refresh(tick + 1)} />
   if (!scan && ['daily', 'events'].includes(page))
-    return <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />
+    return <>
+      {page==='daily' && data.Role!=='viewer' && <DiscoveredProjects catalog={catalog} data={data} request={request} countOnly={props.setPending}/>}
+      <Monitor {...props} Table={Table} catalog={catalog} reload={() => refresh(tick + 1)} />
+    </>
   return scan ? (
     <Initialize
       {...props}
@@ -920,6 +957,6 @@ export function CatalogPage(props) {
       }}
     />
   ) : (
-    <Library startReview={start} {...props} initial={props.initial} catalog={catalog} reload={() => refresh(tick + 1)} />
+    <Library reviewing={reviewing} startReview={scan=>{resume(true);start(scan)}} {...props} initial={props.initial} catalog={catalog} reload={() => refresh(tick + 1)} />
   )
 }

@@ -142,10 +142,13 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   const current = catalog.projects.find(p => p.id === projectID) || catalog.projects[0]
   const editable = data.Role !== 'viewer'
   const [alias,note]=useState('')
+  const [group,filterGroup]=useState('全部')
   const [match,search]=useState('')
   const apps = (catalog.hosted || []).filter(a => !project || a.Project === project.id)
   const connections=new Map()
   for (const a of apps) {
+    const kind=['dns','digitalocean','dnspod','alidns'].includes(a.Provider)?'DNS':['supabase','supabase_public','database'].includes(a.Provider)?'数据服务':'云部署'
+    if (!project && group!=='全部' && group!==kind) continue
     const id=a.Snapshot.Connection || a.ID
     if (!project && ![platforms[a.Provider][0],id,a.Snapshot.Alias,a.Snapshot.Name,a.Snapshot.Label,catalog.projects.find(p=>p.id===a.Project)?.title].join(' ').toLowerCase().includes(match.trim().toLowerCase())) continue
     if (!connections.has(id)) connections.set(id,[])
@@ -195,7 +198,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   if (connect?.provider && step === 3) return connect.review({ ...preview, label:name, evidence:preview.hosted.Snapshot.Health && <Evidence snap={preview.hosted.Snapshot} resources={[]} />, back:()=>{ view(null);show(2) } })
   if (project && !apps.length) return null
   return <section className="hosted">
-    {!project && !connect?.provider && <div className="between">
+    {!project && !connect && <div className="between">
       <div><b><Cloud /> 托管应用与数据库</b><small>Vercel、Railway、Cloudflare、Supabase 与数据库</small></div>
       {!step && editable && !connect && <button className="border" onClick={() => connect ? connect.open() : reset(1)}>连接平台</button>}
     </div>}
@@ -269,8 +272,9 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     </fieldset>}
     {error && <p className="red" role="alert">{error}</p>}
     {!project && !connect?.provider && !!apps.length && <>
-      <small>按授权连接核对。历史绑定无账号依据时单列，续授权只更新所选服务。</small>
-      <input type="search" aria-label="查找已授权服务" placeholder="平台、连接编号、项目或环境" value={match} onChange={e=>search(e.target.value)}/>
+      <div className="between platformSearch"><div className="scanTabs">{['全部','云部署','DNS','数据服务'].map(g=><button key={g} aria-pressed={group===g} onClick={()=>filterGroup(g)}>{g}</button>)}</div>
+      <input type="search" aria-label="查找已授权服务" placeholder="搜索平台、账号或域名" value={match} onChange={e=>search(e.target.value)}/></div>
+      {!connections.size && <small>没有匹配的授权</small>}
     </>}
     {!connect?.provider && [...connections].map(([id,items])=>{
       const first=items[0]
@@ -279,7 +283,10 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
-        <summary>{platforms[app.Provider][0]} · {owner?.title} · {app.Snapshot.Alias || '连接'} #{id.slice(-8)} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : '已连接'}</summary>
+        <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || owner?.title || app.Snapshot.Name}</b>
+          <small>{platforms[app.Provider][0]} · {app.Snapshot.Label}</small></span><span>{app.Snapshot.Name}</span>
+          <strong className={app.Issue?'warn':'good'}>{app.Issue?'授权需核对':'已连接'}</strong></summary>
+        <small>{platforms[app.Provider][0]} · {owner?.title} · {app.Snapshot.Alias || '连接'} #{id.slice(-8)} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : '已连接'}</small>
         <p>部署 · {state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</p>
         <div className="hostedBody">
           <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>

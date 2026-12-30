@@ -8,7 +8,7 @@ import { IncidentBody, MetricCells, Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
-const tabs = { 拓扑图: '站点拓扑', 明细表: '资源明细', 性能: '性能趋势', 事件记录: '事件记录' }
+const tabs = { 拓扑图: '拓扑图', 明细表: '资源明细', 性能: '性能趋势', 事件记录: '事件记录' }
 const rules = { authorization: '平台授权', offline: '设备离线', expiry: '注册到期', 'tls-expiry': '证书到期', check: '监控检查' }
 function ResourcePicker({ nodes, value, choose, compare }) {
   return (
@@ -256,7 +256,7 @@ function Timeline({ workbench, backToTrend, focus, board, list, query, jump, cat
       }
       return <details className="incidentSteps" key={last.ID} name="incident" open={active===last.ID}
         onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
-        <summary>{last.Name || node?.name || '历史资源'} · {title} · {last.Action} · {when(last.At)}</summary>
+        <summary className="focusIncident"><span><b>{title}</b><small>{last.Name || node?.name || '历史资源'} · {when(steps.at(-1).At)} — {when(last.At)}</small></span><b className={last.Action.includes('恢复')?'good':'warn'}>{last.Action}</b></summary>
       {title==='网站跳转检查失败' && <p>跳转未得到预期结果。仅凭这次检查无法认定数据库或其他入口故障。</p>}
       {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit,reload}}>{tree}</IncidentBody> : tree()}
       </details>
@@ -496,7 +496,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
   const [policy, edit] = useState(false)
   const [initial, jump] = useState(() => workbench.project===project.id ? workbench.moment : null)
   const [collapsed, collapse] = useState('')
-  const [showNormal, reveal] = useState(false)
+  const [showNormal, reveal] = useState(true)
   const metric = focus && collapsed!==focus ? focus : null
   const [against, compare] = useState('')
   const [period, changePeriod] = useState(workbench.period ?? 24)
@@ -547,10 +547,6 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
   }
   const sorted = view==='性能' ? [...monitored].sort((a,b)=>priority(b)-priority(a) || (a.kind===b.kind && a.kind==='site' ? (b.latest?.MS||0)-(a.latest?.MS||0) : 0)) : []
   const attention = sorted.filter(n=>priority(n)>1)
-  const delayed = sorted.filter(n=>priority(n)<0)
-  const onDemand = delayed.filter(n=>summary([n])==='按需等待').length
-  const pending = delayed.filter(n=>summary([n])==='待验证').length
-  const missing = delayed.length-onDemand-pending
   const slowCount = services.filter(n=>summary([n])==='访问偏慢').length
   const resource = monitored.find(n=>n.key===focus)
   const normal = sorted.filter(n=>n!==resource && priority(n)>=0 && priority(n)<2)
@@ -586,13 +582,14 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
             {tabs[t]}
           </button>
         ))}
-        {(replay || view === '拓扑图') && (
+        {replay && <button onClick={()=>openView('拓扑图',index.get(focus))}>回到当前</button>}
+        <details className="workOptions"><summary>更多</summary>
+        {view === '拓扑图' && (
           <button className="scopeButton" onClick={() => {
             jump(null)
-            openView(replay ? '拓扑图' : '回放',index.get(focus))
-          }}>{replay ? '回到当前' : '历史回放'}</button>
+            openView('回放',index.get(focus))
+          }}>历史回放</button>
         )}
-        <details className="workOptions"><summary>更多</summary>
         <button className="scopeButton" aria-expanded={policy} onClick={() => edit(!policy)}>
           {policy ? '收起策略' : '分级策略'}
         </button></details>
@@ -610,11 +607,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
               {!services.length && !inside.length && <strong>{recent.length} / {monitored.length} 项检查有读数</strong>}
               {!!waiting.length && <p role="status">已接入，等待首次网站检测 · {waiting.map(n => n.name).join('、')}。解析、证书和访问结果分别更新。</p>}
             </div>
-            {resource?.kind==='site' && <div className="row">
-              {board.Effective?.[focus]?.Latency===0 && <small>未启用耗时告警</small>}
-              <button className="border" onClick={()=>openView('性能',resource)}>查看入口性能 <ArrowRight/></button>
-            </div>}
-            <button onClick={() => openView('事件记录',index.get(incidents[0]?.Key || focus))}>活动告警 · {incidents.length} <ArrowRight /></button>
+            <button onClick={() => openView('事件记录',index.get(incidents[0]?.Key || focus))}>查看事件 {!!incidents.length && ' · '+incidents.length} <ArrowRight /></button>
           </div>}
           {policy && <Strategy {...{ board, project, list, data, request, reload }} />}
           {(view === '事件记录' || replay) && (
@@ -664,11 +657,8 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
           {view === '性能' &&
             (monitored.length ? (
               <section className="event metricList">
-                <h3>性能体检 · {attention.length ? attention.length+' 项需关注' : delayed.length===sorted.length?'等待有效读数':'已读指标未见异常'}{!!onDemand && ' · '+onDemand+' 项按需等待'}{!!pending && ' · '+pending+' 项待验证'}{!!missing && ' · '+missing+' 项状态未知'}</h3>
+                <div className="between"><h2>性能体检</h2><small>参考范围 · 单次超限不等于持续故障</small></div>
                 {focus && !resource && <p>所选资源没有独立检查，以下为项目其他指标。</p>}
-                {!!slowCount && <p>{slowCount} 个入口可访问但偏慢。{resource && '当前查看 '+resource.name}</p>}
-                <small>色带为参考范围，告警按实际策略触发。</small>
-                <div className="metricLine briefHead"><span>指标与资源</span><span>最新读数</span><span>参考范围</span><span>当前判断</span></div>
                 {visible.map(n => <React.Fragment key={n.key}>
                 <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}
                   onClick={() => {collapse(metric===n.key ? n.key : '');openView('性能',n);compare('')}}>

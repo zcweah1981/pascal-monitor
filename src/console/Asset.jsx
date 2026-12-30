@@ -407,14 +407,19 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
           </select><button disabled={linking} className="border">关联项目</button>
           {problem && <span role="alert">{problem}</span>}
         </form>}
-      {children}
       {failed && (
         <p className="red" role="alert">
           资源证据读取失败，请刷新重试。
         </p>
       )}
       {!failed && !info && <small>读取资源详情…</small>}
-      <div className="taskSummary">
+      <section className="taskSummary"><h3>{kinds[n.kind]}信息</h3>
+        <div className="assetFacts">
+          {n.kind==='domain' && <span><small>注册商</small>未提供</span>}
+          {readings(n,device).filter(([,v])=>typeof v==='string'||typeof v==='number').map(([k,v])=><span key={k}><small>{k}</small>{v}</span>)}
+        </div>
+      </section>
+      <details><summary>发现依据</summary>
         <b>
           {n.host ? <>发现依据 · 第 {n.revision} 版 {info?.Revision === n.revision && ' · ' + when(info.Received)}</> : n.provider ? '平台授权' : n.job ? '任务上报' : '网址接入'}
         </b>
@@ -432,7 +437,7 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
           </>
         )}
         {['database', 'container'].includes(n.kind) && <small>新版 Linux Agent 按扣除非活跃文件缓存后的内存用量告警，缓存数据缺失时使用总量。容器存活、端口和健康路径分别判断。检查通过不代表业务请求成功。</small>}
-      </div>
+      </details>
       {n.instance && n.latest?.Instance && n.latest.Instance !== n.instance && (
         <div className="between">
           <span className="warn">采样实例与已确认的发现记录不同。请核对复扫结果，历史仍按同一服务保留。</span>
@@ -472,14 +477,10 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
               {schedule} · 最近采样 {when(n.latest?.At)}
             </small>
           </div>
-          <div className="deviceStats">
-            {readings(n, device).map(([label, value]) => (
-              <div key={label}>
-                <small>{label}</small>
-                <b>{value}</b>
-              </div>
-            ))}
-          </div>
+          <h3>健康检查</h3>
+          {recent?.slice().sort((a,b)=>b.At-a.At).slice(0,3).map(point=>
+            <div key={point.At} className="between item"><span>{when(point.At)}</span>
+              <b className={'signal-'+point.State}>{point.Text || ({ok:'正常',bad:'异常',warn:'需关注'})[point.State] || '未知'}</b></div>)}
           {n.kind === 'site' && !failed && info?.Quality && <WebsiteQuality report={info.Quality} />}
           {n.kind === 'domain' && (
             <small className={n.registration?.Conflict ? 'warn' : ''}>
@@ -508,6 +509,7 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
           </>
         ) : <p>此资源仅登记，未启用监控。</p>
       )}
+      {children}
       {!n.lifecycle && <Related n={n} catalog={catalog} go={go} />}
       {info && <History {...{go,data,request,catalog,reload}} resource={n} events={info.Events || []} />}
     </section>

@@ -1,0 +1,176 @@
+/* Pascal-Focus.html · console layout and shared reading scales */
+.live {font-size:15px;--bar:64px}
+.live [hidden] {display:none!important}
+.live .adminPage h1,.live .focusTitle .projectHeading {font-size:29px;line-height:1.25;letter-spacing:-.7px;font-weight:700}
+.live .adminPage h2 {font-size:20px}
+.live .globalBar,.live .globalSearch input:not([type=range]),.live .sidebar nav button {font-size:15px}
+.live .navLeaves button>svg {display:none}
+.live .sidebar nav .navLeaves button {font-size:14px;font-weight:500;min-height:38px}
+.live .sidebar nav>button,.live .navBranch>button {min-height:45px}
+.live .globalBar .homeLink {font-weight:550;letter-spacing:-.55px}
+.live .adminPage:is([data-view=daily],[data-view=projects],[data-view=discovery]) .heading button[aria-label=刷新] {display:none}
+.live .heading {margin-bottom:24px}
+@media(min-width:1050px){
+  .app.live:not(.platformOnly){--rail:222px}
+  .live .globalBar .homeLink {width:182px}
+  .live .globalSearch {max-width:460px;height:44px}
+  .live .adminPage {padding:38px 50px}
+  .live .adminPage[data-view=discovery] {max-width:1150px;margin-inline:auto}
+}
+.live .dailyMonitor .briefing {background:var(--soft);border:1px solid var(--line);border-radius:12px;display:flex;justify-content:start;gap:16px;padding:22px}
+.healthBadge {display:inline-flex;gap:6px;align-items:center;font-size:14px;white-space:nowrap}
+.healthBadge svg {width:16px;height:16px}
+.briefing .healthBadge svg {width:34px;height:34px}
+.live .discoverLink {width:100%;margin:0 0 22px;padding:10px 3px}
+.live .projectLabel {margin:24px 0 12px}
+.live .projectLabel button,.live .assetOpen>button {color:var(--accent)}
+.live .focusRows {padding:0 22px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.live .focusRows button.briefLine,.live .assetLine {display:grid;align-items:center;width:100%;text-align:left;grid-template-columns:44px minmax(120px,1.5fr) 1fr minmax(170px,.8fr) 100px 18px;padding:18px 6px;border:0;border-radius:0;gap:14px;font-size:15px}
+.live .focusRows button+button,.live .assetOpen+.assetLine {border-top:1px solid var(--line)}
+.live .briefLine small {font-size:13px;font-weight:400}
+.live .tile,.sourceLine>svg {display:grid;place-items:center;background:var(--tinted);color:var(--accent);width:42px;height:42px;border-radius:11px}
+.live .tile svg {width:23px;height:23px}
+.live .briefLine:nth-child(4n+2) .tile {color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--bg))}
+.live .briefLine:nth-child(4n+3) .tile {color:var(--good);background:color-mix(in srgb,var(--good) 10%,var(--bg))}
+.live .rowSpark .spark {color:var(--good);width:min(94%,180px);height:38px}
+.live .assetLine {grid-template-columns:20px auto auto 1fr 16px;gap:10px;padding:13px 0;min-height:57px;overflow-wrap:anywhere}
+.live .assetLine>svg {color:var(--accent)}
+.live .assetLine>span {justify-self:end}
+.live .assetLine .mini {width:205px}
+.live .assetOpen {padding:16px;background:var(--soft)}
+.live .focusScale {display:grid;gap:9px;min-width:0;width:100%;font-weight:400;font-size:14px}
+.live .focusScale.mini {gap:6px}
+.live .scaleValue {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.live .scaleValue small {font-weight:400;font-size:13px}
+.live .mini .scaleValue small {font-size:12px}
+.scaleTrack {display:grid;position:relative;gap:2px}
+.scaleTrack i {height:6px;border-radius:4px;background:currentColor;opacity:.78}
+.mini .scaleTrack i {height:4px}
+.scaleTrack em {position:absolute;transform:translateX(-50%);top:-5px;border:5px solid transparent;border-top-color:var(--ink)}
+.live .scaleValue .good {color:var(--good)}
+.live .scaleValue .warn {color:var(--warn)}
+.live .scaleValue .red {color:var(--bad)}
+.live .metricList.event {border:0;background:none;padding:0;display:grid;gap:17px;grid-template-columns:minmax(0,1fr)}
+.live .metricList .metricLine,.live .focusIncident,.live .sourceLine {border:1px solid var(--line);border-radius:12px;padding:16px 20px;background:var(--bg);min-height:90px;width:100%;gap:18px;align-items:center;text-align:left}
+.live .metricList .metricLine:has(.focusScale) {grid-template-columns:190px minmax(0,1fr) 20px}
+.live .metricRule {grid-column:1/-1}
+.live .metricLine>span>small:not(.readingHelp) {display:block;font-weight:400}
+.live .focusIncident,.live .sourceLine {display:flex;cursor:pointer;justify-content:space-between}
+.live .focusIncident>span,.live .sourceLine>span:first-of-type {flex:1}
+.live .sourceLine>span:nth-of-type(2) {width:20%;overflow-wrap:anywhere}
+.live .sourceLine>svg {padding:10px}
+.live .focusIncident small,.live .sourceLine small {display:block;margin-top:4px;font-weight:400}
+.live :is(.sourceLine,.focusIncident):after {content:'⌄';color:var(--sub)}
+.live details[open]>:is(.sourceLine,.focusIncident):after {content:'⌃'}
+.live .backProjects {justify-self:start;color:var(--sub);padding:0}
+.live .scanPage:has(>.focusTitle) {display:flex;flex-direction:column;gap:17px}
+.live .projectManage {order:10;align-self:start}
+.live .focusTitle .projectHeading {border:0;padding:0 8px 0 0;max-width:min(55vw,500px)}
+.live .workTabs {gap:24px}
+.live .workTabs>button {padding:12px 4px;font-size:15px}
+.live .siteGrid {padding:18px;background:var(--soft);border:1px solid var(--line);border-radius:12px}
+.live .siteGrid .mapLegend {order:5;font-size:12px}
+.live .siteGrid .siteScroll {background:transparent;border:0}
+.live .siteGrid .siteMap {gap:clamp(36px,6vw,106px);padding:24px 16px;min-height:370px}
+.live .siteMap>section {align-content:center;gap:10px}
+.live .siteMap>section>small:first-child {position:absolute;clip-path:inset(50%)}
+.live .siteMap .scanNode {background:var(--bg);border:1px solid var(--line);box-shadow:0 2px 6px #0c193509;border-radius:8px;min-height:60px;gap:1px 9px}
+.live .siteMap .scanNode>svg {color:var(--good);background:color-mix(in srgb,currentColor 10%,transparent);padding:5px;width:32px;height:32px;border-radius:7px}
+.live .siteMap .scanNode:has(.signal-warn) {color:var(--warn);background:color-mix(in srgb,var(--warn) 6%,var(--bg));border-color:var(--warn)}
+.live .siteMap .scanNode:has(.signal-bad) {color:var(--bad);background:color-mix(in srgb,var(--bad) 6%,var(--bg));border-color:var(--bad)}
+.live .siteMap .scanNode:not(:has(.signal-ok))>svg {color:inherit}
+.live .siteMap .scanNode b {color:var(--ink)}
+.live .siteMap .scanNode small:last-child {grid-column:3;grid-row:1;font-size:11px}
+.live .siteMap .scanNode small:last-child:before {content:'● ';font-size:10px}
+.live .siteMap .entryBundle .scanNode {border:0;border-radius:0;min-height:60px}
+.live .siteMap .entryBundle .scanNode+.scanNode {border-top:1px solid var(--line)}
+.live .siteMap .scanNode[aria-pressed=true] {outline:1px solid var(--accent);background:var(--tinted)}
+.live .siteMap>svg>path[data-ok=true] {stroke:var(--good);opacity:.65}
+.live .siteMap>svg>path[data-status=bad] {stroke:var(--bad);opacity:.85}
+.live .siteMap>svg>path[data-status=warn] {stroke:var(--warn);opacity:.85}
+.live .siteGrid:not(:has(.scanNode[aria-pressed=true])) .relatedNodes {display:none}
+.live .entry .hostActions {display:grid;gap:24px}
+.live .entry .hostActions>div {width:100%}
+.live .entry .hostActions b {margin-right:auto}
+.live .entry .entryOptions:has(>.border) {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.live .entry .entryOptions>button.border {display:grid;justify-content:start;text-align:left;padding:20px;gap:9px;min-height:144px}
+.live .platformSearch {flex-wrap:wrap;gap:12px}
+.live .platformSearch input {max-width:260px}
+.live .entry .hosted:has(.platformSearch) {border:0;padding:0}
+.live .addSource {justify-self:end;align-self:end}
+@media(min-width:761px){.live .addSource {position:absolute;top:0;right:0}.live .adminPage[data-view=discovery] {position:relative}.live .adminPage[data-view=discovery] .addSource{top:36px;right:50px}}
+@container (max-width:900px) {
+  .live .focusRows button.briefLine {grid-template-columns:42px minmax(90px,1fr) minmax(145px,1fr) 86px 16px}
+  .rowSpark {display:none}
+  .live .entry .entryOptions:has(>.border) {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:620px) {
+  .live .focusRows {padding:0 10px}
+  .live .focusRows button.briefLine {grid-template-columns:38px 1fr auto 12px;gap:8px;padding:12px 0}
+  .live .briefLine .rowReading {grid-column:2/-1;grid-row:2}
+  .live .briefLine .tile {width:34px;height:34px}
+  .live .assetLine {grid-template-columns:18px 1fr auto 14px}
+  .live .assetLine>span {grid-column:2/-1;grid-row:2}
+  .live .metricList .metricLine:has(.focusScale) {grid-template-columns:1fr 16px;padding:12px;gap:10px}
+  .live .metricLine .focusScale {grid-row:2;grid-column:1/-1}
+  .live .metricLine .scaleValue small {font-size:11px}
+  .live .siteGrid {padding:8px}
+  .live .siteGrid .siteMap {min-height:0}
+  .live .sourceLine {padding:10px;gap:8px;overflow-wrap:anywhere}
+  .live .sourceLine>span:nth-of-type(2){display:none}
+  .live .workTabs {gap:10px}
+  .live .workTabs>button {font-size:14px}
+  .live .entry .entryOptions>button.border {padding:12px}
+}
+
+.live .helpPoint {position:relative;display:inline-block}
+.live .helpPoint .readingHelp {display:none;left:-75px;right:auto}
+.live .helpPoint:is(:focus,:hover) .readingHelp {display:block}
+.live .backProjects {align-self:flex-start}
+.live .entry .hostActions {grid-template-columns:minmax(0,1fr)}
+.live .entry .hostActions>div {display:flex}
+.live .issueLine {grid-template-columns:22px minmax(110px,1fr) auto;gap:3px 12px;min-height:90px;border:1px solid var(--line);border-radius:12px;padding:18px 22px}
+.live .issueLine>svg {grid-row:1/3;width:22px;height:22px}
+.live .issueLine>span:last-child {grid-column:3;grid-row:1/3;color:var(--bad)}
+.live .issueLine>small,.live .issueLine>span:not(:last-child) {grid-column:2;font-size:13px;color:var(--sub)}
+.live .scanPage .focusTitle,.live .scanPage:has(>.focusTitle)>.scanGroups {margin:0;padding:0}
+
+.live .projectHeading {field-sizing:content}
+.live .siteGrid .siteImpact {order:4}
+.live .siteGrid:not(:has([aria-pressed=true])) .siteImpact {display:none}
+.live .hostBar button b {border-radius:50%;background:var(--ink);color:var(--bg)}
+.live .entry .hosted:has(.platformSearch) {gap:0}
+.live .sourceLine {border-radius:0;min-height:80px;border-bottom:0}
+.live details:last-child>.sourceLine {border-bottom:1px solid var(--line)}
+.live .platformSearch {margin-bottom:20px}
+.live .resourceRows .assetLine {border-bottom:1px solid var(--line);min-height:64px}
+.live .resourceRows .assetLine>svg {display:none}
+.live .resourceRows .assetLine {grid-template-columns:auto auto 1fr 12px}
+.live .resourceRows .assetLine>small {grid-area:1/1;color:var(--ink)}
+.live .assetDetail {border:0;padding:0;background:transparent;gap:22px}
+.live .assetDetail .assetFacts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:20px}
+.live .assetDetail h2 {font-size:28px}
+.live .incidentTabs {background:var(--soft);width:fit-content;border-radius:10px;padding:5px;gap:4px}
+.live .incidentTabs button[aria-pressed=true] {color:var(--accent);background:var(--bg);box-shadow:0 1px 4px #0c19351a}
+.live .incidentSteps ol {margin:18px;padding-left:18px;border-left:1px solid var(--line);list-style:disc}
+.live .incidentSteps li::marker {color:var(--accent)}
+.live .incidentSteps li:first-child::marker {color:var(--bad)}
+.live .incidentSteps[open]>.focusIncident {background:var(--tinted)}
+.live .welcomeFocus {margin:12vh auto;text-align:center;align-items:center;justify-items:center;gap:24px;border:0}
+.live .entry .hostActions {justify-content:stretch}
+.live .entry .hostActions>div {justify-content:space-between}
+@container(max-width:620px) {
+  .live .resourceRows .assetLine {grid-template-columns:auto 1fr 12px}
+  .live .resourceRows .assetLine>span {grid-column:1/-1}
+}
+
+.live .pendingDot {margin-left:auto;background:var(--ink);color:var(--bg);border-radius:20px;padding:2px 7px;font-size:12px}
+.live .scanPage>input[type=search] {width:100%;max-width:none}
+.live .adminPage[data-view=resources] .scanPage:has(.resourceRows) {display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+.live .scanPage:has(.resourceRows)>:is(section,details[open],input) {flex-basis:100%;min-width:0}
+.live .scanPage:has(.resourceRows)>.scanGroups:has(select[aria-label=筛选设备]) {margin:0;padding:0}
+.live .hostReview .reviewList {border-radius:12px;max-height:none;overflow:visible;padding:0}
+.live .hostReview .reviewList h4 {padding:9px 18px;margin:0;color:var(--sub);font-size:13px;font-weight:500}
+.live .hostReview .candidateCard {border:0;border-top:1px solid var(--line);margin:0;border-radius:0;padding-inline:18px}
+.live .hostReview .candidateCard>summary {min-height:76px}
+.live .entry section:has(>.entryOptions)>h2 {display:block;margin:20px 0;font-size:18px}
