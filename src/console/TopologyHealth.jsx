@@ -48,7 +48,7 @@ export function IssueAdvice({ node, catalog, event, go }) {
 export function ProjectEffects({ node, catalog, event, go, collapsed=false }) {
   if (!node) return null
   const effects = projectEffects(node,catalog,event)
-  const priority = status => status.includes('异常') ? 0 : status.includes('风险') ? 1 : 2
+  const priority = status => status.includes('异常') ? 0 : /风险|偏慢/.test(status) ? 1 : 2
   effects.sort((a,b)=>priority(a.status)-priority(b.status))
   if (!effects.length) return collapsed ? null : <small>尚无已确认的项目归属或依赖路径。</small>
   const normal = effects.filter(e => e.status === '关联入口正常').length

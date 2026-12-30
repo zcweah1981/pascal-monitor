@@ -1,4 +1,4 @@
-import { projectNodes, projectReadings, referenceGrade, summary } from '../src/console/projectHealth.js'
+import { projectNodes, projectReadings, referenceGrade, siteReading, summary } from '../src/console/projectHealth.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { briefing, consoleLink, coverageLabel } from '../src/console/briefing.js'
@@ -22,6 +22,11 @@ test('项目和简报使用同一台承载主机，不影响其他环境，也�
 test('参考线只解释有效读数，网站与证书方向相反，外部失败优先', () => {
   const site={kind:'site',checks:[{}],latest:{State:'ok',MS:1000}}
   assert.equal(referenceGrade(site).grade,2)
+  assert.equal(siteReading(site),'严重偏慢')
+  assert.equal(siteReading({...site,latest:{State:'ok',MS:500}}),'轻微偏慢')
+  assert.equal(siteReading({...site,latest:{State:'bad',MS:500}}),'异常')
+  assert.equal(referenceGrade({kind:'job'},'MS',1500),null)
+  assert.equal(projectReadings([{...site,latest:{State:'ok',MS:800}},site]).target,site)
   assert.equal(referenceGrade({...site,latest:{State:'ok',MS:500}}).grade,1)
   assert.equal(summary([{...site,vantages:[{State:'online',Latest:{State:'bad'}}]}]),'外部异常')
   assert.equal(referenceGrade({kind:'certificate',latest:{Days:7}}).grade,2)

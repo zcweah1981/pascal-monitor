@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import { Topology } from './Discovery.jsx'
-import { kinds, routes } from './discovery.js'
-import { projectReadings, referenceGrade } from './projectHealth.js'
+import { kinds, routes, siteBranches } from './discovery.js'
+import { projectReadings, referenceGrade, siteReading } from './projectHealth.js'
 import { IncidentBody, MetricCells, Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
@@ -13,6 +13,7 @@ const rules = { authorization: '平台授权', offline: '设备离线', expiry: 
 function ResourcePicker({ nodes, value, choose, compare }) {
   return (
     <select aria-label={compare ? '对照资源' : '选择监控资源'} value={value} onChange={(e) => choose(e.target.value)}>
+      {!value && !compare && <option value="" disabled>请选择历史资源</option>}
       {compare && <option value="">不对照</option>}
       {nodes.map((n) => (
         <option key={n.key} value={n.key}>
@@ -192,14 +193,16 @@ function Strategy({ board, project, list, data, request, reload }) {
   )
 }
 
-function Timeline({ board, list, query, jump, catalog, go, request, space, edit, reload }) {
+function Timeline({ focus, board, list, query, jump, catalog, go, request, space, edit, reload }) {
   const nodes = new Map(list.map(n => [n.key, n]))
   const incidents = new Map()
   for (const step of board.Timeline || []) {
     if (!incidents.has(step.ID)) incidents.set(step.ID, [])
     incidents.get(step.ID).push(step)
   }
-  const groups = [...incidents.values()].filter(steps => steps.some(t =>
+  const [others, showOthers] = useState(false)
+  const current = nodes.get(focus)
+  const groups = [...incidents.values()].filter(steps => (!focus || (steps[0].Key!==focus)===others) && steps.some(t =>
     [t.Name || nodes.get(t.Key)?.name, t.Action, t.Message, rules[t.Rule], when(t.At)].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   const [active, setActive] = useState('')
   const batches = new Map()
@@ -211,21 +214,29 @@ function Timeline({ board, list, query, jump, catalog, go, request, space, edit,
   const page = useTable([...batches.values()], [], null, query)
   return <section className="scanPage">
     <h2>故障时间线</h2>
+    {focus && <div className="scanTabs">
+      <button aria-pressed={!others} onClick={()=>showOthers(false)}>{current?.name || '所选历史资源'}</button>
+      <button aria-pressed={others} onClick={()=>showOthers(true)}>同项目其他事件</button>
+    </div>}
+    {others && <p>以下事件来自其他资源，尚未证实与当前问题有关。</p>}
+    {!others && current?.kind==='site' && <p>当前入口 · {siteReading(current)}{board.Effective?.[focus]?.Latency===0 && ' · 未开启响应时间告警，访问失败仍单独检查。'}</p>}
     <small>按事件合并所选时段内的记录。{board.Truncated && '最多显示最近 500 条变化。'}</small>
-    {!groups.length && <p>这个时段没有匹配的事件变化。</p>}
+    {!groups.length && <p>所选时段{query && '和搜索范围'}内没有匹配的事件变化。</p>}
     {page.items.map(batch => {
       const episode = steps => {
       const last = steps[0]
       const first = steps.at(-1)
       const node = nodes.get(last.Key)
       const event = catalog?.events?.find(e => e.ID === last.ID)
-      const tree=<ol>{[...steps].reverse().map((t,i) => <li key={i}>
-          <button onClick={() => jump(t)}>{when(t.At)} · {t.Action} · 查看当时拓扑</button> {t.Message}
+      const title = /HTTP\s*30[1278]/i.test(first.Message) ? '网站跳转检查失败' : first.Message || rules[last.Rule] || '外部探针'
+      const tree=(notices=[]) => <ol>{steps.slice().reverse().concat(notices).sort((a,b)=>a.At-b.At).map((t,i) => <li key={i}>
+          {t.ID ? <button onClick={() => jump(t)}>{when(t.At)} · {t.Action} · 查看当时拓扑</button> : when(t.At)} {t.Message}
         </li>)}</ol>
       return <details className="incidentSteps" key={last.ID} name="incident"
         onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
-        <summary>{last.Name || node?.name || '历史资源'} · {first.Message || rules[last.Rule] || '外部探针'} · {last.Action} · {when(last.At)}</summary>
-      {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit,reload}}>{tree}</IncidentBody> : tree}
+        <summary>{last.Name || node?.name || '历史资源'} · {title} · {last.Action} · {when(last.At)}</summary>
+      {title==='网站跳转检查失败' && <p>跳转未得到预期结果。仅凭这次检查无法认定数据库或其他入口故障。</p>}
+      {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit,reload}}>{tree}</IncidentBody> : tree()}
       </details>
       }
       const last=batch[0][0]
@@ -240,7 +251,7 @@ function Timeline({ board, list, query, jump, catalog, go, request, space, edit,
 
 function Replay({ board, list, request, space, project, hours, query, openView, initial }) {
   const [cursor, seek] = useState(initial?.At || board.To)
-  const [selected, pick] = useState(initial?.Key || list[0]?.key)
+  const [selected, pick] = useState(initial?.Key)
   const [frame, set] = useState(null)
   const [failed, warn] = useState(false)
   const [play, run] = useState(false)
@@ -248,7 +259,9 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
   const current = frame?.cursor === cursor && frame?.version === version ? frame : null
   const snapshot = current?.board.Topology
   const historical = snapshot?.Nodes || []
-  const node = historical.find((n) => n.key === selected) || historical[0]
+  const node = selected ? historical.find(n=>n.key===selected) : historical[0]
+  const origin = initial?.ID && list.find(n=>n.key===initial.Key)
+  const moments = initial?.ID ? (board.Timeline || []).filter(t=>t.ID===initial.ID && ['触发','恢复'].includes(t.Action)).reverse() : []
   const versions = board.Versions || []
   const stamps = [
     ...new Set([
@@ -306,17 +319,24 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
     candidates: historical.map((n) => ({ ...n, instance: '', latest: points?.[n.key] })),
     edges: snapshot?.Edges || [],
   }
-  const event =
-    events.find((e) => e.Key === node?.key) || events.find((e) => graph.candidates.some((n) => n.key === e.Key))
+  const event = events.find((e) => e.Key === node?.key)
   const model = routes(graph, '')
   const active = model.nodes.find((n) => n.key === node?.key)
+  const path = origin && active?.kind==='site' && siteBranches(graph.candidates,graph.edges).find(b=>b.site.key===active.key)
+  const isJump = path && (path.redirects.length || /^30[1278]$/.test(String(active.latest?.Code)) || /跳转|HTTP 30[1278]/.test(initial.Message+' '+active.latest?.Text))
   return (
     <>
       <div className="event policyPage">
         <div className="between">
           <h2>{when(cursor)}</h2>
-          {node && <ResourcePicker nodes={historical} value={node.key} choose={pick} />}
+          {!!historical.length && <ResourcePicker nodes={historical} value={node?.key || ''} choose={pick} />}
         </div>
+        <div className="row scanGroups">
+          {moments.map(t=><button className="border" key={t.Action} aria-pressed={cursor===t.At}
+            onClick={()=>move(t.At,t.Key,t.Version)}>{t.Action==='触发'?'故障发生':'确认恢复'} · {when(t.At)}</button>)}
+          {origin && <button onClick={()=>openView('拓扑图',origin)}>{origin.kind==='site'?'回到当前入口':'回到当前资源'}</button>}
+        </div>
+        <details open={!initial?.ID || node?.kind!=='site'}><summary>高级回放 · 版本与时间轴</summary>
         <div className="row scanGroups">
           <select
             aria-label="历史拓扑版本"
@@ -374,6 +394,7 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
           </button>
           <small>按当时确认的资源与依赖回放。仅使用当时收到的原始采样，缺失或过期显示未知。</small>
         </div>
+        </details>
         {(board.Timeline || [])
           .filter((t) => t.At === cursor)
           .map((t) => (
@@ -389,7 +410,22 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
       ) : !snapshot ? (
         <p className="empty">该时刻尚无可用的历史拓扑版本。</p>
       ) : !node ? (
-        <p className="empty">此版本没有资源。</p>
+        <p className="empty">此版本没有所选资源，无法还原该时刻的状态。</p>
+      ) : isJump ? (
+        <section className="event">
+          <h3>故障回放 · {moments.find(t=>t.At===cursor)?.Action || '历史采样'}</h3>
+          <div className="jumpFrame">
+            <div><small>访问入口</small><b>{active.name}</b></div>
+            <ArrowRight/>
+            <div><small>跳转目标 · {path.redirects.length?'历史配置':'未记录目标地址'}</small>
+              <b>{path.redirects.length ? path.target.name : '目标未知'}</b></div>
+          </div>
+          <p>当时检查 · {active.latest?.Text || '缺少读数'}{active.latest?.State==='ok' && ' · '+siteReading(active)}</p>
+          <small>仅展示当时记录的跳转。无法由此推断其他服务的状态。</small>
+          <details><summary>检查证据</summary>第 {current.board.Version} 版 · {when(active.latest?.At)}
+            {active.latest?.Code>0 && <p>当时响应 · HTTP {active.latest.Code} {active.latest.MS!=null && active.latest.MS+' ms'}</p>}
+          </details>
+        </section>
       ) : (
         active && (
           <Topology
@@ -416,7 +452,7 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
           />
         </section>
       )}
-      <Timeline {...{ board, list, query }} jump={(t) => move(t.At, t.Key, t.Version)} />
+      <Timeline focus={initial?.Key} {...{ board, list, query }} jump={(t) => move(t.At, t.Key, t.Version)} />
     </>
   )
 }
@@ -427,7 +463,9 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
   const [failed, warn] = useState(false)
   const [policy, edit] = useState(false)
   const [initial, jump] = useState(null)
-  const [metric, pick] = useState(view==='性能' && focus ? focus : null)
+  const [collapsed, collapse] = useState('')
+  const [showNormal, reveal] = useState(false)
+  const metric = focus && collapsed!==focus ? focus : null
   const [against, compare] = useState('')
   const [period, changePeriod] = useState(workbench.period ?? 24)
   const [resolution,precision] = useState(workbench.resolution || '')
@@ -458,30 +496,38 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
   const waiting = services.filter(n => !n.latest?.At)
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
-  const outside = incidents.filter(e=>!board?.Timeline?.some(t=>t.ID===e.ID))
+  const outside = incidents.filter(e=>(!focus || e.Key===focus) && !board?.Timeline?.some(t=>t.ID===e.ID))
   function priority(n) {
     if (incidents.some(e=>e.Key===n.key) || ['异常','外部异常'].includes(summary([n]))) return 6
     if (n.latest?.State==='warn') return 5
     if (['待验证','按需等待','状态未知'].includes(summary([n]))) return -1
     return (referenceGrade(n)?.grade || 0)*2 || (n.kind==='site' ? 1 : 0)
   }
-  const sorted = view==='性能' ? [...monitored].sort((a,b)=>priority(b)-priority(a)) : []
+  function switchEntry(n) {
+    collapse('')
+    compare('')
+    openView(view,n)
+  }
+  const sorted = view==='性能' ? [...monitored].sort((a,b)=>priority(b)-priority(a) || (a.kind===b.kind && a.kind==='site' ? (b.latest?.MS||0)-(a.latest?.MS||0) : 0)) : []
   const attention = sorted.filter(n=>priority(n)>1)
   const delayed = sorted.filter(n=>priority(n)<0)
   const slowCount = services.filter(n=>summary([n])==='访问偏慢').length
-  const resource = monitored.find(n => n.key === (metric || focus)) || services[0] || monitored[0]
+  const resource = monitored.find(n=>n.key===focus)
+  const normal = sorted.filter(n=>n!==resource && priority(n)>=0 && priority(n)<2)
+  const visible = sorted.filter(n=>n!==resource && (showNormal || !attention.length || !normal.includes(n)))
+  if (resource) visible.unshift(resource)
   const linked = new Set()
   for (const {from,to} of catalog.edges || []) {
     if (from===resource?.key) linked.add(to)
     if (to===resource?.key) linked.add(from)
   }
-  const similarity = n => (linked.has(n.key)?8:0) + (n.kind===resource.kind?4:0) +
-    (n.host && n.host===resource.host?2:0) + (['domain','certificate'].includes(n.kind)?0:1)
+  const similarity = n => (linked.has(n.key)?8:0) + (n.kind===resource?.kind?4:0) +
+    (n.host && n.host===resource?.host?2:0) + (['domain','certificate'].includes(n.kind)?0:1)
   const peer = monitored.find(n => n.key === against && n.key !== resource?.key)
   const valid = board != null
   const selectedRow = React.useRef(null)
   useEffect(()=>{
-    if (valid && view==='性能' && metric) selectedRow.current?.scrollIntoView({block:'start'})
+    if (valid && view==='性能' && metric && selectedRow.current?.getBoundingClientRect().top>window.innerHeight-100) selectedRow.current.scrollIntoView({block:'center'})
   },[valid,view,metric])
   return (
     <>
@@ -492,9 +538,9 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
             aria-pressed={t === (replay ? '拓扑图' : view)}
             onClick={() => {
               jump(null)
-              pick(null)
+              collapse('')
               compare('')
-              openView(t)
+              openView(t,index.get(focus))
             }}
           >
             {tabs[t]}
@@ -503,7 +549,7 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
         {(replay || view === '拓扑图') && (
           <button className="scopeButton" onClick={() => {
             jump(null)
-            openView(replay ? '拓扑图' : '回放')
+            openView(replay ? '拓扑图' : '回放',index.get(focus))
           }}>{replay ? '回到当前' : '历史回放'}</button>
         )}
         <details className="workOptions"><summary>更多</summary>
@@ -519,12 +565,16 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
         <>
           {view === '拓扑图' && <div className="between scanGroups">
             <div>
-              {!!services.length && <strong>公网入口 · {status==='访问偏慢'?'可访问，响应偏慢':status} </strong>}
+              {!!services.length && <strong>公网入口 · {status==='访问偏慢'?services.length+' 个均可访问，'+slowCount+' 个偏慢':status} </strong>}
               {!!inside.length && <strong>内部服务 · {internal}</strong>}
               {!services.length && !inside.length && <strong>{recent.length} / {monitored.length} 项检查有读数</strong>}
               {!!waiting.length && <p role="status">已接入，等待首次网站检测 · {waiting.map(n => n.name).join('、')}。解析、证书和访问结果分别更新。</p>}
             </div>
-            <button onClick={() => openView('事件记录')}>活动告警 · {incidents.length} <ArrowRight /></button>
+            {resource?.kind==='site' && <div className="row">
+              {board.Effective?.[focus]?.Latency===0 && <small>未启用耗时告警</small>}
+              <button className="border" onClick={()=>openView('性能',resource)}>查看入口性能 <ArrowRight/></button>
+            </div>}
+            <button onClick={() => openView('事件记录',index.get(incidents[0]?.Key || focus))}>活动告警 · {incidents.length} <ArrowRight /></button>
           </div>}
           {policy && <Strategy {...{ board, project, list, data, request, reload }} />}
           {(view === '事件记录' || replay) && (
@@ -547,6 +597,13 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
               </select>
             </div>
           )}
+          {['性能','事件记录'].includes(view) && services.length>1 && <div className="siteChoices" aria-label="切换入口">
+            <select aria-label="选择站点入口" value={services.some(n=>n.key===focus)?focus:''} onChange={e=>switchEntry(index.get(e.target.value))}>
+              <option value="" disabled>选择站点入口</option>
+              {services.map(n=><option key={n.key} value={n.key}>{n.name} · {siteReading(n)}</option>)}
+            </select>
+            {services.map(n=><button key={n.key} aria-pressed={n.key===focus} onClick={()=>switchEntry(n)}><b>{n.name}</b><small>{n.latest?.State==='ok' && n.latest.MS!=null && n.latest.MS+' ms · '}{siteReading(n)}</small></button>)}
+          </div>}
           {view === '事件记录' && (
             <div className="dailyMonitor">
               {outside.length > 0 && <section>
@@ -555,30 +612,32 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
                   {index.get(e.Key).name} · {e.Message} <ArrowRight />
                 </button>)}
               </section>}
-              <Timeline
+              <Timeline key={focus} focus={focus}
                 {...{ board, list, query, catalog, request, space, go, reload }} edit={data.Role!=='viewer'}
                 jump={(t) => {
                   jump(t)
-                  openView('回放')
+                  openView('回放',index.get(t.Key) || {key:t.Key})
                 }}
               />
             </div>
           )}
           {view === '性能' &&
-            (resource ? (
+            (monitored.length ? (
               <section className="event metricList">
                 <h3>性能体检 · {attention.length ? attention.length+' 项需关注' : delayed.length===sorted.length?'等待有效读数':'已读指标未见异常'}{!!delayed.length && ' · '+delayed.length+' 项等待或缺少读数'}</h3>
-                {!!attention.length && <p>先看 {attention[0].name} · {incidents.some(e=>e.Key===attention[0].key)?'有活动告警':summary([attention[0]])}。{!!slowCount && slowCount+' 个入口可访问但偏慢。'}</p>}
+                {focus && !resource && <p>所选资源没有独立检查，以下为项目其他指标。</p>}
+                {!!slowCount && <p>{slowCount} 个入口可访问但偏慢。{resource && '当前查看 '+resource.name}</p>}
                 <small>颜色表示健康参考范围。告警按实际策略触发，展开查看条件和历史趋势。</small>
                 <div className="metricLine briefHead"><span>指标与资源</span><span>最新读数</span><span>参考范围</span><span>当前判断</span></div>
-                {sorted.map(n => <React.Fragment key={n.key}>
+                {visible.map(n => <React.Fragment key={n.key}>
                 <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}
-                  onClick={() => {pick(n === resource && metric !== null ? null : n.key); compare('')}}>
+                  onClick={() => {collapse(metric===n.key ? n.key : '');openView('性能',n);compare('')}}>
                   <MetricCells node={n} policy={board.Effective?.[n.key]} alert={incidents.some(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
                 </button>
                 {n === resource && metric !== null && <div className="metricBody">
                 <div className="row">
                   <button onClick={()=>openView('拓扑图',resource)}>定位拓扑</button>
+                  <button onClick={()=>openView('事件记录',resource)}>查看相关事件</button>
                   <button onClick={()=>openView('明细表',resource)}>资源明细</button>
                 </div>
                 {monitored.length > 1 && <details key={resource.key}><summary>对照其他资源</summary><div className="row">
@@ -595,6 +654,7 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
                 </>}
                 </div>}
                 </React.Fragment>)}
+                {!!attention.length && !!normal.length && <button className="item" aria-expanded={showNormal} onClick={()=>reveal(!showNormal)}>{showNormal?'收起':'展开'}其余正常指标 · {normal.length}</button>}
               </section>
             ) : (
               <div className="empty">项目尚无监控资源</div>
@@ -602,7 +662,7 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
           {replay && (
             <Replay
               key={hours}
-              {...{ board, list, catalog, request, space, project, hours, query, openView, initial }}
+              {...{ board, list, catalog, request, space, project, hours, query, openView }} initial={initial || (focus ? {Key:focus}:null)}
             />
           )}
         </>

@@ -18,7 +18,7 @@ import { Links } from './Links.jsx'
 import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
-import { projectNodes } from './projectHealth.js'
+import { projectNodes, projectReadings } from './projectHealth.js'
 import { Discovery, Table, Topology } from './Discovery.jsx'
 import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
 import { resourceGroups, groupOf, profileColumns } from './resourceGroups.js'
@@ -382,7 +382,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
   const link = page === 'projects' && /^@(?:impact|metric)\/([^/]+)\/(.+)$/.exec(initial)
   const linkedProject = link && projects.find(p => p.id === link[1])
   const focus = link
-    ? resources.find(r => r.key === link[2] && linkedProject && r.projects.includes(linkedProject.title))
+    ? linkedProject && projectNodes(resources,linkedProject).find(r=>r.key===link[2])
     : resources.find((r) => r.key === initial) || inactive.find((r) => r.key === initial)
   const category = page === 'resources' && initial.startsWith('@group/') ? initial.slice(7) : ''
   const profile = Object.hasOwn(resourceGroups, category) ? resourceGroups[category] : null
@@ -401,6 +401,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
     page === 'projects' ? linkedProject || projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
   const id = start?.id || ''
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
+  const siteFocus = React.useRef()
   const [key, select] = useState(focus?.key || '')
   const [view, switchView] = useState(page === 'projects' ? (focus && initial.startsWith('@metric/') ? '性能' : !focus && id && workbench.view || '拓扑图') : '明细表')
   const [kind, setKind] = useState('')
@@ -418,12 +419,12 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
   function openView(next, n) {
     resetFilters()
     if (n) {
+      if (n.kind==='site') siteFocus.current=n.key
       select(n.key)
       if (next === '明细表') filter(n.host)
     }
-    if (next === '拓扑图') filter('')
+    if (next !== '明细表') filter('')
     if (page==='projects') workbench.view = next==='回放' ? '拓扑图' : next
-    if (!n && next==='性能') select('')
     switchView(next)
   }
   const [op, action] = useState('')
@@ -467,7 +468,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
     !edges.some(e => e.to === n.key && e.evidence.startsWith('manual:') &&
       list.some(source => source.key === e.from))) : []
   const health = project && graph ? projectHealth(model.nodes, catalog.events) : null
-  const node = model.nodes.find((n) => n.key === key) || health?.issues[0] || model.nodes.find(n=>n.checks?.length && summary([n])==='外部异常') || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
+  const node = model.nodes.find((n) => n.key === key) || (health && projectReadings(model.nodes).target) || health?.issues[0] || model.nodes.find(n=>n.checks?.length && summary([n])==='外部异常') || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
     go('projects', p?.id || '')
   }
@@ -730,8 +731,8 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
       )}
       {project && (
         <Workbench
-          key={id+(view==='性能' && key ? key : '')}
-          workbench={workbench} focus={key}
+          key={id}
+          workbench={workbench} focus={key || (graph ? node?.key : null)}
           {...{ project, list, catalog, data, query, view, openView, request, go, reload }}
         />
       )}
@@ -748,7 +749,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
               query={query}
               node={node}
               set={select}
-              siteMap={!!project} coverage={coverageByKey}
+              siteFocus={siteFocus} siteMap={!!project} coverage={coverageByKey}
               proofs={proofs}
               detail={() => { select(node.key); openView('明细表', node) }}
             >
@@ -774,7 +775,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
                   查看性能
                 </button>
               )}
-              {health?.active.has(node.key) && <button onClick={()=>go('events',health.active.get(node.key).ID)}>查看事件</button>}
+              {project && <button onClick={()=>openView('事件记录',node)}>查看相关事件</button>}
               {node.checks.length > 0 && (
                 <small>最近检查 · {node.latest?.At ? new Date(node.latest.At*1000).toLocaleString() : '等待采样'}</small>
               )}

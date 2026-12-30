@@ -1,4 +1,4 @@
-import { projectNodes, projectReadings, summary, referenceGrade } from './projectHealth.js'
+import { projectNodes, projectReadings, summary, siteReading, referenceGrade } from './projectHealth.js'
 export { summary } from './projectHealth.js'
 import { jobFields, jobValue, observationPoint } from './jobMetrics'
 import { Destination, Impact } from './Center.jsx'
@@ -47,14 +47,15 @@ function plotPoints(rows, metric) {
     return [{ ...peak, [metric]: peak.Value, State: fault?.At === peak.At ? fault.State : '', peak: true }, p]
   })
 }
-function Spark({ points: rows, metric, small, limit }) {
+function Spark({ points: rows, metric, small, limit, resource }) {
   const points = plotPoints(rows, metric)
   const good = points.filter((p) => value(p, metric) != null)
   if (!good.length) return null
   const xs = points.map((p) => p.At),
     ys = good.map((p) => value(p, metric))
+  const band = resource && !resource.job && referenceGrade(resource,metric,0)
   const span = xs.at(-1) - xs[0] || 1,
-    top = Math.max(...ys, 1, limit || 0)
+    top = Math.max(...ys, 1, limit || 0, band ? Math.max(band.a,band.b)*1.15 : 0)
   let previous = null
   const coords = points.map((p) => {
     const v = value(p, metric),
@@ -69,6 +70,8 @@ function Spark({ points: rows, metric, small, limit }) {
     return pos
   })
   return (
+    <>{!small && metric!=='State' && <small className="plotTicks"><span>0 — {fixed(top)} {fields[metric][1]}</span>{band && <span>参考分界 · {band.a} / {band.b} {fields[metric][1]}</span>}</small>}
+    {!small && band && <small className="axisBand"><span>{fixed(top)}</span><span>{fixed(top/2)}</span><span>0</span></small>}
     <svg
       className={small ? 'spark' : 'trendPlot'}
       viewBox="0 0 300 72"
@@ -76,6 +79,9 @@ function Spark({ points: rows, metric, small, limit }) {
       aria-label={fields[metric][0] + '趋势'}
       preserveAspectRatio="none"
     >
+      {band && [0,Math.min(band.a,band.b),Math.max(band.a,band.b),top].map((v,i,marks)=>i>0 &&
+        <rect key={i} x="4" width="292" y={66-v*60/top} height={(v-marks[i-1])*60/top}
+          fill={['var(--good)','var(--warn)','var(--bad)'][band.days?3-i:i-1]} opacity=".12"/>)}
       {!small && [6, 36, 66].map((y) => <path key={y} stroke="var(--line)" d={'M4 ' + y + 'H296'} />)}
       {limit>0 && <path stroke="var(--warn)" strokeDasharray="4 3" d={'M4 '+(66-limit*60/top)+'H296'}><title>当前阈值 {limit}</title></path>}
       {coords.map(
@@ -110,7 +116,7 @@ function Spark({ points: rows, metric, small, limit }) {
             </g>
           ),
       )}
-    </svg>
+    </svg></>
   )
 }
 function SiteChanges({ rows }) {
@@ -137,8 +143,9 @@ export function Reference({node,metric,last,compact}) {
   const pos = grade === 0 ? 50*(days?a/x:x/a) : grade === 1 ? 50+25*(x-a)/(b-a) : 75+25*(days?1-x/b:1-b/x)
   const unit=fields[key][1]
   const help = ({MS:'一次网站检查的耗时，越低越快。',Days:'证书剩余有效期，越少越需关注。',Disk:'根分区已用空间占比。',CPU:node?.kind==='container'?'按单核计算，100% 约为一个核心，多核可超过 100%。':'处理器使用比例。',Memory:'内存使用比例。'}[key])+'分段标尺仅供参考，黄色为需关注，红色为严重。实际告警按生效策略判断。'
-  return <span className="reference" tabIndex={0} aria-label={help} onClick={e=>{e.stopPropagation();e.currentTarget.focus()}}>
-    <small className="readingHelp">{help}</small>
+  return <span className="reference">
+    <span className="helpPoint" tabIndex={0} role="note" aria-label={help} onClick={e=>{e.stopPropagation();e.currentTarget.focus()}}
+      onKeyDown={e=>{if (['Enter',' '].includes(e.key)) {e.stopPropagation();e.preventDefault()}}}>ⓘ<small className="readingHelp">{help}</small></span>
     {!compact && <span>{fields[key][0]} {fixed(x)} {unit} · 参考{['正常','需关注','严重'][grade]}</span>}
     <i style={{'--position':Math.min(99,Math.max(1,pos))+'%'}}/>
     <span className="bandLabels"><span>正常{days?'＞':'＜'}{a} {unit}</span><span>关注 {days ? '＞'+b+' 至 '+a : a+' 至＜'+b}</span><span>严重{days?'≤':'≥'}{b} {unit}</span></span>
@@ -169,14 +176,14 @@ export function MetricCells({node,alert,open,policy}) {
   const state=node.firstPending?'等待首检':summary([node])
   const threshold = band && policy?.[({MS:'Latency',Days:'TLS'})[key] || key]
   const rule = band && policyNote(key,threshold,reading,policy)
-  const grade = key==='MS' && node.kind==='site' ? band?.grade===2?'严重偏慢 · 可访问':'偏慢 · 可访问' : band?.grade===2?'严重偏离':'超出参考范围'
+  const grade = key==='MS' && node.kind==='site' ? siteReading(node)+' · 可访问' : band?.grade===2?'严重偏离':'超出参考范围'
   return <>
     <span><b>{key?fields[key][0]:'检查结果'}</b><small>{node.name}</small></span>
     <span>{reading==null ? key?'暂无读数':state : fixed(reading)+' '+fields[key][1]}{open && <small>{when(jobKey && reading!=null ? node.job.Run : node.latest?.At)}</small>}</span>
     {band ? <Reference node={node} metric={key} last={reading} compact/> : state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>当前策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>无通用参考范围</small>}
     <span className={alert || band?.grade===2 || ['异常','外部异常'].includes(state)?'red':band?.grade?'warn':tone(state)}>
       {band?.grade && node.latest.State==='ok' && state!=='外部异常' ? grade : state}
-      {rule && (open || band.grade || threshold==null || threshold===0) && <small>策略 · {rule}</small>}
+      {rule && <small>{open ? '策略 · '+rule : threshold==null?'策略未知':threshold===0?'耗时告警未开启':'已设告警条件'}</small>}
       {key==='CPU' && node.kind==='container' && <small>{reading!=null && '约 '+fixed(reading/100)+' 核 · '}每个核心按 100% 计</small>}
       <small>{alert?'有活动告警':open || band?.grade?'未见活动告警':''} {open?'▴':'▾'}</small>
     </span>
@@ -326,10 +333,10 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
           <small>趋势图 · 橙点为峰值或需关注的采样，红点为异常采样，不代表已发出通知。</small>
           {!resource.job && <MetricRange node={resource} metric={selected} policy={policy} point={series.at(-1)} />}
           {limit>0 && <small>虚线为当前检查阈值 · ≥ {limit} {fields[selected][1]}</small>}
-          <Spark points={rows} metric={selected} limit={limit} />
+          <Spark points={rows} metric={selected} resource={resource} limit={limit} />
           {!!cursor && resource.kind === 'site' && <SiteChanges rows={rows} />}
           {rows.some(p => p.Job?.Received) && <small>包含离线补传读数，按采样时间显示。历史补传不会触发或解除当前告警。</small>}
-          {series.length>1 && <small className="between"><span>{when(series[0].At)}</span><span>{when(series.at(-1).At)}</span></small>}
+          {series.length>1 && <small className="plotTicks"><span>{when(series[0].At)}</span><span>{when(series.at(-1).At)}</span></small>}
           {rows.some(p => p.Signals?.Partial) && <small>部分旧汇总未记录峰值，无法还原完整范围。</small>}
           {fault && <small className="warn">{cursor ? '距告警最近的异常' : '最近异常'} · {when(fault.At)} · {fault.Text}{fault.Replayed && ' · 断网补传'}{fault.Instance && ' · 实例 ' + fault.Instance.slice(0,12)}</small>}
           {expanded && available.some(k=>k!==selected && k!=='State') && (
@@ -452,10 +459,31 @@ function IncidentActions({event,request,reload,space}) {
   </>
 }
 
+// Only include the failure run adjacent to this alert, never another outage in the same hour.
+function incidentSamples(rows,event) {
+  const before = rows.filter(p=>p.At<=event.Opened)
+  const failures = before.slice(before.findLastIndex(p=>p.State!=='bad')+1)
+  if (!failures.length) return []
+  const nearby = rows.filter(p=>p.At>event.Opened && (!event.Ended || p.At<=event.Ended))
+  const recovered = nearby.find(p=>p.State==='ok')
+  return [...failures,...(recovered?[recovered]:[])].map(p=>({
+    At:p.At,Message:(p.State==='ok'?'访问成功':'检查失败')+' · '+(p.Text || (p.Code?'HTTP '+p.Code:'网站检查'))}))
+}
+
 export function IncidentBody({event, resource, space, request, catalog, go, edit, reload, children}) {
   const [expanded, expand] = useState(false)
   event = catalog.events?.find(e=>e.ID===event.ID) || event
   const seconds = Math.max(0, Math.floor((event.Ended || Date.now()/1000)-event.Opened))
+  const [samples, setSamples] = useState(null)
+  const includeSite = typeof children==='function' && resource?.kind==='site' && event.Rule==='check'
+  useEffect(()=>{
+    if (!includeSite) return
+    let live = true
+    request('history',{space,target:event.Key,revision:1,cursor:event.Opened})
+      .then(r=>{ if (live) setSamples(incidentSamples(r.History || [],event)) })
+      .catch(()=>{ if (live) setSamples([]) })
+    return ()=>{ live=false }
+  },[includeSite,space,event.Key,event.Opened,event.Ended])
   const [log,setLog] = useState(null)
   useEffect(()=>{
     if (!edit) return
@@ -475,7 +503,12 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       <small>{event.Phase==='ack' ? '已确认，等待检查恢复。' : '确认表示已看到告警，检查恢复后才会解除。'}</small>
       {edit && reload && <IncidentActions key={event.ID} {...{event,space,request,reload}}/>}
     </div>}
-    {children || <ol><li>{when(event.Opened)} · {event.Message}</li>
+    {resource?.kind==='site' && <p>当前 · {siteReading(resource)}{resource.latest?.State==='ok' && resource.latest.MS!=null && ' · '+resource.latest.MS+' ms'}。{event.Phase==='resolved' && '恢复仅表示本次告警条件已解除。'}</p>}
+    {includeSite && !samples?.length && <small>{samples ? '该时段缺少对应失败采样，仅显示可核实的事件记录。' : '正在读取事发采样…'}</small>}
+    {typeof children==='function' ? children([
+      ...(samples || []),
+      ...(log || []).map(r=>({At:r.Created,Message:'同组通知 · '+channels[r.Channel]+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])}))
+    ]) : children || <ol><li>{when(event.Opened)} · {event.Message}</li>
       {event.Actor && <li>{event.Actor} 已确认</li>}
       {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}</ol>}
     {edit && <details><summary>本组投递 · {log===null?'读取中':log===false?'无法读取':log.length? (log[0].Receipt?'接收端已回执':delivery[log[0].Status]):'暂无记录'}</summary>
@@ -618,20 +651,23 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
     if (['异常','外部异常','有风险','状态未知'].includes(status)) return 1
     return status==='正常' ? 3 : 2
   }
-  const shown = groups.filter(({p})=>isTest(p)===(testing && hasTests)).sort((a,b)=>rank(a)-rank(b))
+  const shown = groups.filter(({p})=>isTest(p)===(testing && hasTests)).sort((a,b)=>rank(a)-rank(b) || (b.slowest?.latest.MS || 0)-(a.slowest?.latest.MS || 0))
   const titles = new Set(shown.map(({p})=>p.title))
   const scoped = resources.filter(n=>n.projects.some(t=>titles.has(t)))
   const sites = scoped.filter(n=>n.kind==='site')
   const alerts = pending.filter(g=>[...g.projects].some(t=>titles.has(t)))
   const slow = shown.filter(g=>g.status==='访问偏慢')
   const attention = shown.filter(g=>['异常','外部异常','有风险','超出参考范围'].includes(g.internal))
-  const next = shown.find(g=>g.target)
+  const next = alerts.length ? shown.find(g=>g.nodes.some(n=>n.key===alerts[0].event.Key)) : shown.find(g=>g.target)
+  const priority = alerts.length ? index.get(alerts[0].event.Key) : next?.target
   const openProject = (p,target)=>go('projects',target ? '@impact/'+p.id+'/'+target.key : p.id)
   const map = coverageMap(catalog)
   const review = sites.filter(n=>!n.checks.length && map.get(n.key)?.group!=='可复用检查')
   const checked = sites.filter(n=>n.checks.length)
   const entryState = summary(checked)
-  const headline = !sites.length ? (hasTests || query ? '当前范围没有网站入口' : '') : !checked.length ? '网站可用性待核对'
+  const degraded = entryState==='访问偏慢' && priority?.kind==='site' && !alerts.length && summary([priority])==='访问偏慢'
+  const headline = degraded ? scopeLabel(next.p)+' 可访问，'+next.sites.filter(n=>summary([n])==='访问偏慢').length+' 个入口偏慢'
+    : !sites.length ? (hasTests || query ? '当前范围没有网站入口' : '') : !checked.length ? '网站可用性待核对'
     : entryState==='正常' ? '已检查的网站均可访问'
     : entryState==='访问偏慢' ? '已检查的网站均可访问，部分响应偏慢'
     : '网站检查 · '+entryState
@@ -669,9 +705,10 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
           <p>{testing && hasTests?'测试':'生产及未分环境'} · {shown.length} 个项目 · {catalog.brief?.Active>events.length?'已载入 ':''}当前范围告警 {alerts.length} 组
             {!!slow.length && ' · '+slow.length+' 个项目访问偏慢'}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
           {alerts.length ? <b className="red">优先核查 {index.get(alerts[0].event.Key)?.name} · {alerts[0].event.Message}</b>
-            : next && <button onClick={()=>openProject(next.p,next.target)}>先看 {scopeLabel(next.p)} →</button>}
+            : priority?.kind==='site' && <b className={referenceGrade(priority)?.grade===2?'red':'warn'}>{priority.name} · {siteReading(priority)}{priority.latest?.State==='ok' && ' '+priority.latest.MS+' ms · 正常参考低于 '+siteSpeed[0]+' ms'}</b>}
         </div>
         {singleSite ? <button className="primary" onClick={()=>go('projects',projects[0].id)}>查看项目拓扑 <ArrowRight/></button>
+          : next && priority ? <button className="primary" onClick={()=>openProject(next.p,priority)}>{degraded?'查看最慢入口':'先看 '+scopeLabel(next.p)} <ArrowRight/></button>
           : edit && <button className="primary" onClick={()=>go('discovery',hasAgent?'@pending':'')}>{hasAgent?'查看新发现':'安装 Agent'} <ArrowRight/></button>}
       </section>
       {!!review.length && <details className="briefStats">
@@ -698,7 +735,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             </summary>
             {active===e.ID && <>
               <b>{resource?.name} · {phase[e.Phase]}</b>
-              {related.filter(p=>resource?.projects.includes(p.title)).map(p=><div className="row" key={p.id}>
+              {related.filter(p=>projectNodes(resources,p).includes(resource)).map(p=><div className="row" key={p.id}>
                 {scopeLabel(p)}
                 <button onClick={()=>go('projects','@impact/'+p.id+'/'+e.Key)}>定位拓扑</button>
                 <button onClick={()=>go('projects','@metric/'+p.id+'/'+e.Key)}>查看性能</button>
@@ -710,6 +747,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         {groupsPage.pager}
       </section>}
       <div className="row briefTools">
+        {edit && hasAgent && next && !singleSite && <button onClick={()=>go('discovery','@pending')}>查看新发现</button>}
         <button onClick={()=>go('events')}>全部事件</button>
         {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>24 小时恢复 {catalog.brief?.RecoveryGroups!=null ? catalog.brief.RecoveryGroups+' 组':'记录'} {showRecent?'▴':'▾'}</button>}
         {edit && <details><summary>＋ 添加监控</summary><div className="row">
@@ -761,7 +799,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         </div>
       )}
       <details className="briefStats" open={!!(coverage?.Failed || coverage?.Uncertain || coverage?.Unavailable)}>
-      <summary>监控覆盖与通知 · {monitored} / {resources.length} 项已设检查{blind > 0 && ' · ' + blind + ' 项盲区'}</summary>
+      <summary>监控覆盖与通知 · {monitored} / {resources.length} 项已设检查 · {resources.length-monitored} 项未单设检查{blind > 0 && ' · ' + blind + ' 项盲区'}</summary>
       <small>{coverageText}</small>
       {resources.filter(n=>map.get(n.key)?.group==='可复用检查').map(n=>{
         const peer=map.get(n.key).hint.peer
@@ -808,7 +846,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             const alert=pending.find(g=>g.projects.has(p.title))?.event
             return <button className="briefLine" key={p.id} onClick={()=>openProject(p,alert ? nodes.find(n=>n.key===alert.Key) : target)}>
               <span><b>{scopeLabel(p)}</b><small>{(target?.kind==='site' ? target : slowest || publicNodes[0])?.name}{publicNodes.length>1 && ' 等 '+publicNodes.length+' 个入口'}</small></span>
-              <span className={tone(status)}>{status==='正常'?'访问正常':status}{incomplete && <small>来源待核对</small>}</span>
+              <span className={tone(status)}>{status==='正常'?'访问正常':status==='访问偏慢'?siteReading(slowest):status}{incomplete && <small>来源待核对</small>}</span>
               <span><ProjectTrend n={target?.kind==='site' && target!==slowest ? null : slowest} trends={catalog.brief?.Trends}/></span>
               <span className={alert?'':tone(internal)}>{alert?'最新内部检查':'内部'} · {internal}
                 {['有风险','异常','超出参考范围','外部异常'].includes(internal) && <small>先核查 {inside.find(n=>summary([n])===internal)?.name}</small>}{alert && <small className="red">告警中 · {index.get(alert.Key)?.name} · {alert.Message}</small>}</span>
@@ -825,7 +863,7 @@ function ProjectTrend({ n, trends }) {
   const samples = trends?.[n.key] || []
   return <span className="briefSpark" title={n.name+' · 最近成功响应中最慢的入口'}>
     {samples.length>1 && <Spark points={samples} metric="MS" small/>}
-    {fixed(n.latest.MS)} ms
+    <span>{fixed(n.latest.MS)} ms<small>正常 ＜{siteSpeed[0]} ms</small></span>
   </span>
 }
 

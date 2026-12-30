@@ -198,6 +198,59 @@ async function flow(browser) {
     await page.getByLabel('关联项目',{exact:true}).waitFor({state:'hidden'})
     assert.equal((await catalog()).resources.find(n=>n.name==='api.example.com/ready').projects.length,1)
     assert.deepEqual(errors,[])
+    if (process.env.PM_LOCAL_CLOCK==='1') {
+      // Simulate a degraded site and its previous incident without hitting an external target.
+      stage='site journey'
+      const site=c.resources.find(n=>n.kind==='site')
+      const now=Math.floor(Date.now()/1000)
+      const incident={ID:'site-case',Rule:'check',Key:site.key,Name:site.name,Opened:now-80,Ended:now-20,Phase:'resolved',Message:'HTTP 301'}
+      const bad={State:'bad',Code:301,MS:4800,Text:'HTTP 301'}
+      const ok={State:'ok',Code:200,MS:1450,Text:'HTTP 200'}
+      const history=[{...bad,At:now-150},{...bad,At:now-90},{...ok,At:now-25}]
+      await page.route('**/api/console/v1/*',async route=>{
+        const op=route.request().url().split('/').at(-1)
+        const input=route.request().postDataJSON()
+        if (op==='notifications' && input.target===incident.ID) return route.fulfill({json:{Notify:{Log:[{ID:1,Channel:'webhook',Receipt:true,Created:now-79}]}}})
+        if (op==='history' && input.target===site.key) return route.fulfill({json:{History:history}})
+        if (!['catalog','workbench'].includes(op)) return route.continue()
+        const response=await route.fetch(), json=await response.json()
+        if (json.Catalog) {
+          const item=json.Catalog.resources.find(n=>n.key===site.key)
+          if(item) Object.assign(item,{latest:history.at(-1),firstPending:false})
+          json.Catalog.events=[incident]
+        }
+        if (json.Board) {
+          json.Board.Timeline=[{...incident,Action:'恢复',At:incident.Ended},{...incident,Action:'触发',At:incident.Opened}]
+          if(input.cursor) Object.assign(json.Board,{Topology:{Nodes:[site],Edges:[]},Frame:{[site.key]:input.cursor===incident.Opened?history[1]:history[2]}})
+        }
+        await route.fulfill({response,json})
+      })
+      await nav(page,'今日简报')
+      await page.locator('button.briefLine').filter({hasText:'独立站'}).first().click()
+      await page.locator('.siteImpact').filter({hasText:'严重偏慢'}).waitFor()
+      await click('性能趋势')
+      const row=page.locator('.metricLine[aria-expanded=true]')
+      assert.match(await row.innerText(),/1450/)
+      await row.locator('.helpPoint').click()
+      await row.locator('.readingHelp').waitFor()
+      await row.locator('.reference i').click()
+      await page.locator('.metricLine[aria-expanded=false]').filter({hasText:'1450'}).locator('.reference i').click()
+      await click('查看相关事件')
+      await page.locator('.incidentSteps > summary').first().click()
+      const tree=page.locator('.incidentSteps ol').first()
+      await tree.getByText(/接收端已回执/).waitFor()
+      assert.equal(await tree.getByText(/检查失败/).count(),2)
+      await tree.locator('button').first().click()
+      await page.getByText('检查证据',{exact:true}).click()
+      await page.getByText(/当时响应 · HTTP 301/).waitFor()
+      await page.getByRole('button',{name:/确认恢复 ·/}).click()
+      await page.getByText(/当时检查 · HTTP 200 · 严重偏慢/).waitFor()
+      await page.getByText('检查证据',{exact:true}).click()
+      await page.getByText(/当时响应 · HTTP 200/).waitFor()
+      await click('回到当前入口')
+      await page.locator('.siteImpact').filter({hasText:'严重偏慢'}).waitFor()
+      assert.deepEqual(errors,[])
+    }
     console.log('PASS URL, cancellation, confirmation, reload, notifications')
     await ctx.close()
     return
@@ -994,7 +1047,17 @@ async function flow(browser) {
       await page.getByLabel('回放时间').fill(String(incident.Opened))
       await page.getByText('当前待处理 7 项').first().waitFor()
       await click('性能趋势')
-      await page.locator('.event button.item[aria-expanded=false]').first().click()
+      assert.match(await page.locator('.metricLine[aria-expanded=true]').innerText(),/报表队列/)
+      await click('查看相关事件')
+      const episode = page.locator('.incidentSteps').first()
+      await episode.locator('summary').first().click()
+      await episode.locator('ol button').first().click()
+      await page.getByRole('button',{name:/确认恢复 ·/}).click()
+      await page.getByText('当前待处理 2 项').first().waitFor()
+      await page.getByRole('button',{name:/故障发生 ·/}).click()
+      await page.getByText('当前待处理 7 项').first().waitFor()
+      await click('回到当前资源')
+      await click('性能趋势')
       await page.getByLabel('趋势指标').first().selectOption('Depth')
       await page.getByLabel('到期待处理趋势').first().waitFor()
       await nav(page,'手动接入')

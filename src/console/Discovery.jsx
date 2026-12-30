@@ -1,5 +1,5 @@
 import { checkAdvice, planScope } from './checkAdvice.js'
-import { summary } from './projectHealth.js'
+import { summary, siteReading } from './projectHealth.js'
 import { coverageLabel, siteSpeed } from './briefing.js'
 import React, { useState, useEffect, useRef } from 'react'
 import {
@@ -110,7 +110,7 @@ function signal(n) {
 }
 
 // Only draw relationships supplied by the catalog. Layout order is not evidence of a call.
-function SiteMap({ model, scan, node, proofs, query, card, set }) {
+function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
   const board = useRef(null)
   const arrow = React.useId().replace(/:/g,'')
   const [lines, draw] = React.useState([])
@@ -263,8 +263,10 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     for (const el of root.querySelectorAll('.scanNode')) observer.observe(el)
     return ()=>observer.disconnect()
   },[geometry])
+  const reading = n => siteReading(n)+(n.latest?.State==='ok' && n.latest.MS!=null?' '+n.latest.MS+' ms':'')
   const label = b => b.site.name + (branches.some(other=>other!==b && other.site.name===b.site.name) ? ' · '+(b.site.host || origin(b.site)) : '')
   function switchSite(key) {
+    if (siteFocus) siteFocus.current=key
     change(key)
     if (key) set(key)
     board.current.parentElement.scrollTo(0,0)
@@ -272,7 +274,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
   return <>
     <details className="mapLegend"><summary>如何读图</summary>实线为依赖，虚线为配置、跳转或承载。选中后突出已知上下游，主机同驻不代表互相调用。</details>
     {signal(node)==='warn' && node.kind==='site' && node.latest?.State==='ok' && <div className="siteImpact">
-      <b>网站可访问，响应{node.latest.MS>=siteSpeed[1]?'明显':''}偏慢 · {node.latest.MS} ms</b>
+      <b>网站可访问，响应{siteReading(node)} · {node.latest.MS} ms</b>
       <span>正常参考低于 {siteSpeed[0]} ms。{branch?.redirects.length ? '入口配置了跳转。':''}先看性能趋势，单次总耗时无法定位慢在哪一段。</span>
     </div>}
     {(signal(node)==='bad' || node.latest?.State==='warn') && <div className="siteImpact" role="status">
@@ -282,16 +284,16 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     {!query && branches.length > 1 && <div className="siteChoices" role="group" aria-label="按站点查看">
       <select aria-label="选择站点入口" value={branch?.site.key || ''} onChange={e=>switchSite(e.target.value)}>
         <option value="">全部资源 · {all.length}</option>
-        {branches.map(b=><option key={b.site.key} value={b.site.key}>{label(b)} · {summary([b.site])}</option>)}
+        {branches.map(b=><option key={b.site.key} value={b.site.key}>{label(b)} · {reading(b.site)}</option>)}
       </select>
       <button aria-pressed={!branch} onClick={()=>switchSite('')}>全部资源 · {all.length}</button>
       {branches.map(b=><button key={b.site.key} aria-pressed={b===branch}
         onClick={()=>switchSite(b.site.key)}>
         <span className={'signal-'+signal(b.site)} aria-hidden="true">● </span>
-        {label(b)}{signal(b.site)!=='ok' && ' · '+summary([b.site])}
+        {label(b)}{' · '+reading(b.site)}
       </button>)}
     </div>}
-    {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示</small>}
+    {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示。共有 {branches.filter(b=>b.redirects.length && b.target.key===branch.target.key).length} 个入口跳转到此站点。</small>}
     {branch && (branch.unresolved || !nodes.some(n=>!['domain','site','certificate'].includes(n.kind))) &&
       <small>尚未确认这个入口的后端。可在「全部资源」查看项目中的其他服务。</small>}
     {sequence.length>6 && groups.length>1 && <div className="siteJump" role="group" aria-label="定位拓扑分组">
@@ -340,7 +342,7 @@ function relation(type,forward,other) {
   return forward?'依赖':'被以下资源使用'
 }
 
-export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false, coverage }) {
+export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false, siteFocus, coverage }) {
   const panel = useRef()
   const canvas = useRef()
   const previous = useRef(node.key)
@@ -371,7 +373,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
     const short = name => name.replace(/^.+?[-_](?=(?:api|web|redis|postgres|(?:historical-|realtime-)?worker)[-_]?[0-9]*$)/i,'')
     const alias = siteMap && n.kind==='container' && n.name.length>20 && !model.nodes.some(m=>
       m.key!==n.key && m.kind==='container' && short(m.name)===short(n.name)) ? short(n.name) : n.name
-    const status = siteMap && n.checks?.length ? (n.latest?.State==='unknown' && signal(n)!=='bad' ? coverageLabel(n) : summary([n]))
+    const status = siteMap && n.checks?.length ? (n.latest?.State==='unknown' && signal(n)!=='bad' ? coverageLabel(n) : siteReading(n))
       : ({ ok:'正常', bad:'异常', warn:'需关注', unknown:'未知' }[n.latest?.State] || '待验证')
     return (
       <button
@@ -418,7 +420,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   }
   return (
     <div className={'scanGrid'+(siteMap?' siteGrid':'')}>
-      {siteMap ? <SiteMap {...{model,scan,node,proofs,query,card,set}}/> : <div className="scanCanvas" ref={canvas}>
+      {siteMap ? <SiteMap {...{siteFocus,model,scan,node,proofs,query,card,set}}/> : <div className="scanCanvas" ref={canvas}>
         {links.map((p,i) => path(p,i))}
         {lanes.map(({ name, host, paths, other }) => (
           <section className="hostLane" key={name || 'scan'}>
@@ -449,7 +451,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
           {node.name}
         </h3>
         <strong className={siteMap ? 'signal-'+signal(node):node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
-          {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && '访问偏慢 · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
+          {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && siteReading(node)+' · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
         </strong>
         {siteMap && children}
         <details open={!siteMap}><summary>{siteMap ? '关联资源与识别依据' : '识别依据'}</summary>

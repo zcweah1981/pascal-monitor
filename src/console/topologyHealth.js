@@ -1,3 +1,4 @@
+import { projectReadings, siteReading } from './projectHealth.js'
 import { containerDepth } from './checkAdvice.js'
 import { coverageLabel } from './briefing.js'
 import { incidentScope, rankCauses } from './impact.js'
@@ -93,9 +94,11 @@ export function projectEffects(node, catalog, event) {
     const external = entries.find(n=>n.vantages?.some(v=>v.State==='online' && v.Latest?.State==='bad'))
     const risk = entries.find(n=>n.checks.length && n.latest?.State==='warn')
     const missing = entries.find(n=>!n.checks.length || !n.latest?.At || n.latest.State!=='ok')
+    const {slowest,status:reading} = projectReadings(entries)
+    const slow = reading==='访问偏慢' && slowest
     const status = !entries.length ? '暂无关联入口' : bad ? '关联入口异常' : external ? '外部探测异常'
-      : risk ? '关联入口有风险' : missing ? '入口读数不足' : '关联入口正常'
-    const entry = bad || external || risk || missing || entries[0]
+      : risk ? '关联入口有风险' : missing ? '入口读数不足' : slow ? '可访问 · '+siteReading(slow) : '关联入口正常'
+    const entry = bad || external || risk || missing || slow || entries[0]
     const focus = (event?.Rule !== 'offline' && entry) || [node,...impacted].find(n => n.projects.includes(title))
     const path = incoming.get(focus?.key)
     const chain = path ? path.slice().reverse().map(k=>index.get(k)?.name).join(' → ')

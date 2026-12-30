@@ -11,11 +11,16 @@ const bands = {CPU:[75,90], Memory:[80,90], Disk:[80,95], MS:siteSpeed, Days:[30
 export function referenceGrade(node,metric,last) {
   const key = metric || (node.kind === 'site' ? 'MS' : node.kind === 'certificate' ? 'Days' : ['host','container'].includes(node.kind) ? 'CPU' : '')
   const x = last ?? node?.latest?.[key]
-  if (!bands[key] || !Number.isFinite(x) || (!metric && node.latest.State === 'unknown')) return null
+  if ((key==='MS' && node.kind!=='site') || !bands[key] || !Number.isFinite(x) || (!metric && node.latest.State === 'unknown')) return null
   const [a,b] = bands[key], days = key === 'Days'
   const grade = days ? x <= b ? 2 : x <= a ? 1 : 0 : x >= b ? 2 : x >= a ? 1 : 0
   return {key,x,a,b,days,grade}
 }
+export function siteReading(node) {
+  const state = summary([node])
+  return state==='访问偏慢' ? (referenceGrade(node).grade===2?'严重偏慢':'轻微偏慢') : state
+}
+
 export function projectReadings(nodes) {
   const sites = nodes.filter(n=>n.kind==='site' && n.checks.length)
   const inside = nodes.filter(n=>n.checks.length && !['site','domain','certificate'].includes(n.kind))

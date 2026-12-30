@@ -164,6 +164,8 @@ test('端口与健康路径独立判断，探针异常不改写公网入口健�
     {from:'app',to:'http',evidence:'health_http'}
   ]}
   assert.equal(projectEffects(http,catalog)[0].status,'关联入口正常')
+  site.latest={At:4,State:'ok',MS:1800}
+  assert.equal(projectEffects(http,catalog)[0].status,'可访问 · 严重偏慢')
   assert.equal(coverageMap(catalog).get('http').group,'有检测结果')
   http.latest = null
   assert.equal(coverageMap(catalog).get('http').group,'监控盲区')
