@@ -24,11 +24,13 @@ import { Connect, sections } from './Connect'
 import { seed, suspended, changes } from './connections'
 import './focus.css'
 import './site.css'
+import { Journey, JumpIncident, entrances, same } from './Journey'
+import './journey.css'
 
 import { Events } from './Events'
 import { incidents, inScope } from './incidents'
 import { Site, Asset, State } from './Site'
-import { Performance, Trend, Scale, metrics } from './Performance'
+import { Performance, Trend, Scale, metrics, grade } from './Performance'
 
 function Dialog({ children, close, title, className }) {
   const ref = useRef()
@@ -63,7 +65,7 @@ function Dialog({ children, close, title, className }) {
 const query = new URLSearchParams(location.search)
 export function App() {
   const [dark, theme] = useState(query.has('dark'))
-  const [mode, scenario] = useState(query.get('demo') || 'issue')
+  const [mode, scenario] = useState(query.get('demo') || 'slow')
   const [catalog, save] = useState(mode === 'new' ? [] : initial)
   const projects = catalog.filter((p) => !p.standalone)
   const [page, show] = useState(
@@ -74,18 +76,27 @@ export function App() {
         ? '工作台'
         : '今日简报',
   )
-  const [group, expand] = useState(page === '工作台' ? '项目' : page === '接入管理' ? '接入管理' : '')
+  const [group, expand] = useState(
+    page === '工作台' ? '项目' : page === '接入管理' ? '接入管理' : '',
+  )
   const [mobile, drawer] = useState(false)
   const [modal, pop] = useState('')
   const [search, find] = useState('')
-  const [id, select] = useState(0)
+  const [id, select] = useState(mode === 'slow' && page === '工作台' ? 1 : 0)
   const [test, env] = useState(false)
   const [tab, switchTab] = useState(
     Math.max(0, ['map', 'assets', 'metrics', 'events'].indexOf(query.get('page'))),
   )
   const [target, setTarget] = useState(null)
-  function inspect(index, node = null) {
+  const [branch, setBranch] = useState(() =>
+    mode === 'slow' && tab === 3
+      ? entrances(nodes({ ...initial[1], slow: true })).find((n) => n.name.startsWith('www.'))?.name
+      : '',
+  )
+  function inspect(index, node = target) {
+    if (['网站', '域名', '证书'].includes(node?.type)) setBranch(node.name)
     setTarget(node)
+    if (index !== tab) window.scrollTo(0, 0)
     switchTab(index)
   }
   const [asset, setAsset] = useState(null)
@@ -99,25 +110,37 @@ export function App() {
   const [draft, revise] = useState({})
   const pendingGroups = changes(links, projects, draft.ignored)
   const pendingChanges = pendingGroups.length
-  const agentChanges = pendingGroups.filter((q) => q.bindings.some((c) => c.kind === '服务器')).length
+  const agentChanges = pendingGroups.filter((q) =>
+    q.bindings.some((c) => c.kind === '服务器'),
+  ).length
   function reviewPending() {
     const c = pendingGroups[0]?.bindings[0]
     add(c && c.kind !== '服务器' ? '外部平台' : 'Agent 接入', c?.id)
   }
   const notices = links.filter((c) => ['授权失效', '即将到期'].includes(c.status))
   const [install, start] = useState(
-    { connections: '外部平台', website: '网站', manual: '手动接入' }[query.get('page')] || 'Agent 接入',
+    { connections: '外部平台', website: '网站', manual: '手动接入' }[query.get('page')] ||
+      'Agent 接入',
   )
   const [step, restart] = useState(0)
   const paused = (q) => suspended(q, links)
   function projectNodes(q, ...args) {
     const before = pending.find((item) => item.name === q.name)?.before
-    return nodes({ ...q, before, offline: paused(q).map((c) => c.vendor) }, ...args)
+    return nodes(
+      { ...q, slow: mode === 'slow' && q.i === 1, before, offline: paused(q).map((c) => c.vendor) },
+      ...args,
+    )
   }
   const p = catalog[id],
     list = p ? projectNodes(p, test, mode === 'issue') : [],
     selected = list.find((n) => n.name === asset?.name && n.type === asset?.type)
 
+  const sites = entrances(list)
+  const entry = sites.find((n) => n.name === branch) || sites[0]
+  const current = list.find((n) => same(n, target)) || (sites.length > 1 ? entry : null)
+  const slowProject = mode === 'slow' && projects.find((q) => q.i === 1)
+  const slowSites = slowProject ? entrances(projectNodes(slowProject)) : []
+  const incidentSite = slowSites.find((n) => n.name.startsWith('www.'))
   const bad = (q) => affected(q, mode)
 
   const owners = projects.filter((q) => q.i < 2 && q.sources.includes('服务器'))
@@ -128,7 +151,8 @@ export function App() {
   const fresh = (q) => pending.some((item) => item.name === q.name && !item.before)
   const historic = mode === 'restored'
 
-  const matches = (...fields) => fields.join(' ').toLowerCase().includes(search.trim().toLowerCase())
+  const matches = (...fields) =>
+    fields.join(' ').toLowerCase().includes(search.trim().toLowerCase())
   const resourceGroups = []
   if (page === '资源') {
     const independent = []
@@ -160,14 +184,19 @@ export function App() {
     restart((x) => x + 1)
     go('接入管理', '接入管理')
   }
-  function open(q, testing = false) {
+  function open(q, testing = false, node = null) {
     if (page !== '工作台') {
       from(page === '接入管理' ? '今日简报' : page)
       restorePoint(null)
-    } else if (q !== p) restorePoint({ p, test, tab })
+    } else if (q !== p) restorePoint({ p, test, tab, target, branch })
     select(catalog.indexOf(q))
     env(testing)
-    inspect(0)
+    setBranch('')
+    inspect(
+      0,
+      node ||
+        (bad(q) && !testing ? projectNodes(q).find((n) => n.shared && n.type === '数据库') : null),
+    )
     go('工作台', '项目')
   }
   function back() {
@@ -175,6 +204,8 @@ export function App() {
     select(catalog.indexOf(restore.p))
 
     env(restore.test)
+    setBranch(restore.branch)
+    setTarget(restore.target)
     switchTab(restore.tab)
     restorePoint(null)
   }
@@ -186,6 +217,8 @@ export function App() {
     confirm(false)
     wait([])
     select(0)
+    setBranch('')
+    setTarget(null)
     filter('')
     go('今日简报')
   }
@@ -220,7 +253,8 @@ export function App() {
     restorePoint(null)
     from('今日简报')
 
-    inspect(0)
+    setBranch('')
+    inspect(0, null)
     env(false)
     go('工作台', '项目')
   }
@@ -250,32 +284,45 @@ export function App() {
     )
   }
   const status = (q) =>
-    pending.some((item) => item.name === q.name) ? (
+    q === slowProject && slowSites.length && !pending.some((item) => item.name === q.name) ? (
+      <strong className="critical">
+        <WarningCircle weight="fill" />
+        {grade(slowSites[0])}
+      </strong>
+    ) : pending.some((item) => item.name === q.name) ? (
       <span>首次检查中</span>
     ) : (
       <strong className={bad(q) || paused(q).length ? 'risk' : 'ok'}>
-        {bad(q) || paused(q).length ? <WarningCircle weight="fill" /> : <CheckCircle weight="fill" />}
+        {bad(q) || paused(q).length ? (
+          <WarningCircle weight="fill" />
+        ) : (
+          <CheckCircle weight="fill" />
+        )}
         {bad(q) ? '需关注' : paused(q).length ? '同步受限' : '正常'}
       </strong>
     )
   const choose = (q) => (
-    <button key={q.name} className={page === '工作台' && q === p ? 'on' : ''} onClick={() => open(q)}>
+    <button
+      key={q.name}
+      className={page === '工作台' && q === p ? 'on' : ''}
+      onClick={() => open(q)}
+    >
       <span className="cut">{q.name}</span>
-      {bad(q) && <WarningCircle className="risk" />}
+      {(bad(q) || q === slowProject) && <WarningCircle className="risk" />}
     </button>
   )
   const projectsView = (rows) => (
     <div className="sheets">
       {rows.map((q) => {
-        const website = projectNodes(q).find((n) => n.type === '网站')
+        const website = entrances(projectNodes(q))[0]
         return (
           <button className="projectRow" key={q.name} onClick={() => open(q)}>
             {icon(q)}
             <b>
               {q.name}
-              <small>{q.sources.join(' · ')}</small>
+              <small>{q === slowProject ? '3 个入口 · 生产环境' : q.sources.join(' · ')}</small>
             </b>
-            {fresh(q) || q.added || !website ? <span /> : <Trend p={q} />}
+            {fresh(q) || q.added || !website ? <span /> : <Trend p={q} site={website} />}
             <span className="time">
               {website ? <Scale compact m={metrics(website, fresh(q), false)[0]} /> : '已连接'}
             </span>
@@ -337,7 +384,9 @@ export function App() {
   const siteProps = {
     list,
     inspect,
-    target,
+    target: current && target?.metricId ? { ...current, metricId: target.metricId } : current,
+
+    entry,
     waiting: p && fresh(p),
     problem,
     owners,
@@ -452,7 +501,9 @@ export function App() {
                   ) : (
                     ['全部资源', ...Object.keys(kinds)].map((t) => (
                       <button
-                        className={['具体资源', '资源'].includes(page) && category === t ? 'on' : ''}
+                        className={
+                          ['具体资源', '资源'].includes(page) && category === t ? 'on' : ''
+                        }
                         key={t}
                         onClick={() => {
                           filter(t)
@@ -501,8 +552,31 @@ export function App() {
                 添加监控
               </button>
             </div>
+            {slowProject && incidentSite && (
+              <>
+                <section className="hero row slowHero">
+                  <div>
+                    <small>生产环境 · {projects.length} 个项目 · 当前无活动告警</small>
+                    <h2>{slowProject.name} 可访问，3 个入口偏慢</h2>
+                    <p>
+                      最慢入口 {slowSites[0].name} · {slowSites[0].value}，正常参考低于 500 ms。
+                    </p>
+                  </div>
+                  <button className="primary" onClick={() => open(slowProject)}>
+                    查看最慢入口 <ArrowRight />
+                  </button>
+                </section>
+                <details className="scopeNote">
+                  <summary>监控覆盖 · {slowSites.length} 个入口均已检查</summary>
+                  <p>
+                    {slowProject.name}{' '}
+                    每分钟检查一次访问结果，连续两次访问失败会告警。响应时间未设告警，耗时颜色只作健康参考。容量预警提示资源使用风险，和访问故障分开判断。
+                  </p>
+                </details>
+              </>
+            )}
             {pendingChanges > 0 && (
-              <button className="jump" onClick={reviewPending}>
+              <button className="plain" onClick={reviewPending}>
                 发现 {pendingChanges} 个项目有待确认的资源 <ArrowRight />
               </button>
             )}
@@ -518,13 +592,24 @@ export function App() {
                 <ArrowRight />
               </button>
             )}
-            {projects.length > 0 && issueBox}
+            {projects.length > 0 &&
+              (!incidentSite || limited > 0 || pending.length > 0) &&
+              issueBox}
             {recent.length > 0 && (
               <details className="recent" key={focus} open={focus === 'web'}>
                 <summary>
-                  近期恢复 · {recent.length}
+                  近期恢复 · {recent.length + Number(!!incidentSite)}
                   <CaretDown />
                 </summary>
+                {incidentSite && (
+                  <JumpIncident
+                    node={incidentSite}
+                    open={() => {
+                      open(slowProject, false, incidentSite)
+                      switchTab(3)
+                    }}
+                  />
+                )}
                 {records(recent, { focus })}
               </details>
             )}
@@ -536,7 +621,12 @@ export function App() {
                 全部项目 ({projects.length}) <ArrowRight />
               </button>
             </div>
-            {projectsView(projects.slice(0, 5))}
+            {projectsView(
+              (slowProject
+                ? [slowProject, ...projects.filter((q) => q !== slowProject)]
+                : projects
+              ).slice(0, 5),
+            )}
           </>
         ) : page === '项目' ? (
           <>
@@ -567,15 +657,29 @@ export function App() {
                 ))}
             <Asset {...siteProps} n={selected} p={p} test={test} historic={historic} />
             <h2>事件记录</h2>
-            {records(
-              items.filter((e) => inScope(e, p, test, selected)),
-              { open: null, resource: null },
+            {same(selected, incidentSite) && !test && p === slowProject && (
+              <JumpIncident
+                node={incidentSite}
+                open={() => {
+                  open(p, false, selected)
+                  switchTab(3)
+                }}
+              />
             )}
+            {!same(selected, incidentSite) &&
+              records(
+                items.filter((e) => inScope(e, p, test, selected)),
+                { open: null, resource: null },
+              )}
           </>
         ) : page === '资源' ? (
           <>
             <h1>{category}</h1>
-            <input placeholder="搜索资源或项目" value={search} onChange={(e) => find(e.target.value)} />
+            <input
+              placeholder="搜索资源或项目"
+              value={search}
+              onChange={(e) => find(e.target.value)}
+            />
             {resourceGroups.map(([title, rows]) => (
               <section key={title}>
                 <h3>{title}</h3>
@@ -627,7 +731,7 @@ export function App() {
                   className={i === tab ? 'chosen' : ''}
                   onClick={() => {
                     focusEvent('')
-                    inspect(i)
+                    inspect(i, target || current)
                   }}
                 >
                   {t}
@@ -643,47 +747,68 @@ export function App() {
                 <ArrowRight />
               </button>
             )}
-            {tab === 0 ? (
-              <>
-                <div className="row">
-                  <h3>
-                    {paused(p).length
-                      ? '部分来源无法获取最新状态'
-                      : list.some((n) => n.checking)
-                        ? '正在检查新增资源'
-                        : fresh(p)
-                          ? '正在获取第一次检查结果'
-                          : active
-                            ? '首页可访问，数据库读写可能受影响'
-                            : test
-                              ? '测试环境独立检查'
-                              : '已检查的资源均正常'}
-                  </h3>
-                  {active && (
-                    <button
-                      className="plain"
-                      onClick={() => {
-                        focusEvent('pg')
-                        switchTab(3)
-                      }}
-                    >
-                      查看事件
-                      <ArrowRight />
-                    </button>
-                  )}
-                </div>
-                <Site key={p.name + test} {...siteProps} />
-              </>
-            ) : tab === 1 ? (
-              <Site key={'table' + p.name + test} {...siteProps} table />
-            ) : tab === 2 ? (
-              <Performance key={p.name + test} {...siteProps} p={p} test={test} />
-            ) : (
-              records(
-                items.filter((e) => inScope(e, p, test)),
-                { focus },
-              )
-            )}
+            <Journey
+              key={p.name + test}
+              {...siteProps}
+              p={p}
+              test={test}
+              tab={tab}
+              incident={test ? null : incidentSite && p === slowProject ? incidentSite : null}
+              events={(n) =>
+                records(
+                  items.filter((e) => inScope(e, p, test, n)),
+                  { focus },
+                )
+              }
+              hasEvents={(n) => items.some((e) => inScope(e, p, test, n))}
+            >
+              {tab === 0 ? (
+                <>
+                  <div className="row">
+                    <h3>
+                      {paused(p).length
+                        ? '部分来源无法获取最新状态'
+                        : list.some((n) => n.checking)
+                          ? '正在检查新增资源'
+                          : fresh(p)
+                            ? '正在获取第一次检查结果'
+                            : active
+                              ? '首页可访问，数据库读写可能受影响'
+                              : test
+                                ? '测试环境独立检查'
+                                : '已检查的资源均正常'}
+                    </h3>
+                    {active && (
+                      <button
+                        className="plain"
+                        onClick={() => {
+                          focusEvent('pg')
+                          switchTab(3)
+                        }}
+                      >
+                        查看事件
+                        <ArrowRight />
+                      </button>
+                    )}
+                  </div>
+                  <Site key={p.name + test} {...siteProps} />
+                </>
+              ) : tab === 1 ? (
+                <Site key={'table' + p.name + test} {...siteProps} table />
+              ) : tab === 2 ? (
+                <Performance
+                  key={p.name + test + current?.name + current?.type + target?.metricId}
+                  {...siteProps}
+                  p={p}
+                  test={test}
+                />
+              ) : (
+                records(
+                  items.filter((e) => inScope(e, p, test)),
+                  { focus },
+                )
+              )}
+            </Journey>
           </>
         )}
       </main>
@@ -723,6 +848,7 @@ export function App() {
               <p>仅在原型内演示。切换场景会重置本次模拟操作。</p>
               {[
                 ['new', '首次使用', '从空白工作空间开始'],
+                ['slow', '自用空间 · 入口偏慢', '比较三条入口，追溯已恢复的访问故障'],
                 ['issue', '自用空间 · 发生异常', '查看共享数据库的影响'],
                 ['ok', '自用空间 · 一切正常', '日常检查与项目切换'],
               ].map(([m, label, desc]) => (

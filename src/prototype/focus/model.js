@@ -24,7 +24,7 @@ const names = Object.values(
   import.meta.glob('./names.private.json', { eager: true, import: 'default' }),
 )[0] || [
   'AgencyScope',
-  '星桥商城',
+  'FuelScope',
   'Pascal Monitor',
   'ThreadWiser',
   '拾光周报',
@@ -241,6 +241,27 @@ export function nodes(p, test = false, issue = false) {
     if (check.primary || (check.type === '域名' && check.domain === domain)) continue
     if (check.type === '证书' && check.domain === domain && check.port === '443' && web && !p.http) continue
     add(check.type, check.name, check.domain === domain ? root : null, check.value, check.fields)
+  }
+  // 演示同一站点的三条公网路径，使用保留域名，不请求站点。
+  if (p.slow && !test && root && host) {
+    const web = items.find(n => n.type === '网站')
+    const cert = items.find(n => n.type === '证书')
+    for (const [name, ms, days, peak] of [
+      [domain, 1881, 48, 3580],
+      ['go.' + domain, 2884, 39, 7913],
+      ['www.' + domain, 1832, 47, 8981],
+    ]) {
+      const dns = name === domain ? root : add('域名', name, null, null, {...root.fields})
+      const tls = dns === root ? cert : add('证书', 'HTTPS', dns, null, {...cert?.fields})
+      if (tls) {
+        tls.name = name
+        tls.value = '剩余 ' + days + ' 天'
+        Object.assign(tls.fields, {覆盖域名:name, 剩余有效期:days+' 天'})
+      }
+      const entry = dns === root ? web : add('网站', name, dns, null, {...web.fields})
+      Object.assign(entry, {name, peak, value: ms+' ms', redirect: dns !== root ? domain : ''})
+      Object.assign(entry.fields, {检查地址:'https://'+name, 路径:entry.redirect ? '跳转至 '+domain+' · 最终返回 200' : '直接访问 · 返回 200'})
+    }
   }
   if (p.before) {
     const old = nodes(p.before,test,issue)

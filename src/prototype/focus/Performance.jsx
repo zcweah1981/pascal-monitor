@@ -93,9 +93,25 @@ export function metrics(n, waiting, failed) {
       const ranges = reverse
         ? ['> ' + a, b + ' < 值 ≤ ' + a, '≤ ' + b]
         : ['< ' + a, a + ' ≤ 值 < ' + b, '≥ ' + b]
-      return { id, label, unit, a, b, max, help, value, rank, ranges, reverse, n, failed, waiting }
+      return {
+        id,
+        label,
+        unit,
+        a,
+        b,
+        max: n.peak ? Math.ceil(n.peak / 1000) * 1000 : max,
+        help,
+        value,
+        rank,
+        ranges,
+        reverse,
+        n,
+        failed,
+        waiting,
+      }
     })
 }
+export const grade = (n) => ['正常', '轻微偏慢', '严重偏慢'][metrics(n)[0]?.rank] || '待检查'
 const colors = ['ok', 'risk', 'critical']
 const labels = ['正常', '轻微', '严重']
 export function Hint({ text }) {
@@ -119,7 +135,16 @@ export function Hint({ text }) {
         if (e.key === 'Escape') set(false)
       }}
     >
-      <button aria-label="指标说明" aria-describedby={id} aria-expanded={on} onClick={() => set(!on)}>
+      <button
+        aria-label="指标说明"
+        aria-describedby={id}
+        aria-expanded={on}
+        onClick={(e) => {
+          e.preventDefault()
+          position(e)
+          set(!on)
+        }}
+      >
         <Info />
       </button>
       <span id={id} role="tooltip" hidden={!on}>
@@ -131,7 +156,8 @@ export function Hint({ text }) {
 export function Scale({ m, compact = false, name = false }) {
   const { a, b, max, rank, reverse, value, unit, ranges, waiting, failed } = m
   const order = reverse ? [2, 1, 0] : [0, 1, 2]
-  const bounds = [0, Math.min(a, b), Math.max(a, b), max]
+  const ceiling = m.n.peak ? definitions.网站[4] : max
+  const bounds = [0, Math.min(a, b), Math.max(a, b), ceiling]
   return (
     <span className={'scale ' + (compact ? 'mini' : '')}>
       <span className="measure">
@@ -143,7 +169,12 @@ export function Scale({ m, compact = false, name = false }) {
               ? '等待首检'
               : rank === -1
                 ? '未知'
-                : value + ' ' + unit + (compact && rank === 0 ? '' : ' · ' + labels[rank])}
+                : value +
+                  ' ' +
+                  unit +
+                  (compact && (rank === 0 || !name)
+                    ? ''
+                    : ' · ' + (m.n.peak ? grade(m.n) : labels[rank]))}
         </b>
         <small>
           正常 {ranges[0]} {unit}
@@ -158,11 +189,11 @@ export function Scale({ m, compact = false, name = false }) {
           <span
             key={r}
             className={colors[r]}
-            style={{ width: ((bounds[i + 1] - bounds[i]) / max) * 100 + '%' }}
+            style={{ width: ((bounds[i + 1] - bounds[i]) / ceiling) * 100 + '%' }}
           />
         ))}
         {rank >= 0 && (
-          <CaretDown weight="fill" style={{ left: Math.min(100, (value / max) * 100) + '%' }} />
+          <CaretDown weight="fill" style={{ left: Math.min(100, (value / ceiling) * 100) + '%' }} />
         )}
       </span>
       {!compact && (
@@ -177,23 +208,25 @@ export function Scale({ m, compact = false, name = false }) {
     </span>
   )
 }
-export function Trend({ p, m }) {
-  const base = m?.value ?? p.ms
+export function Trend({ p, m, site = m?.n }) {
+  const base = m?.value ?? (site?.peak ? parseInt(site.value) : p.ms)
   const values = Array.from({ length: 49 }, (_, i) =>
-    i === 48
-      ? base
-      : m?.reverse
-        ? base + 1
-        : Math.min(
-            m?.max ?? Infinity,
-            Math.round(
-              base *
-                (1 +
-                  0.06 * Math.sin(i * 0.51 + p.i) +
-                  0.04 * Math.cos(i * 3.6 + p.i) +
-                  (i === (11 + p.i * 5) % 45 ? 0.24 : 0)),
+    site?.peak && i === 9
+      ? site.peak
+      : i === 48
+        ? base
+        : m?.reverse
+          ? base + 1
+          : Math.min(
+              m?.max ?? Infinity,
+              Math.round(
+                base *
+                  (1 +
+                    0.06 * Math.sin(i * 0.51 + p.i) +
+                    0.04 * Math.cos(i * 3.6 + p.i) +
+                    (i === (11 + p.i * 5) % 45 ? 0.24 : 0)),
+              ),
             ),
-          ),
   )
   const bands = m && (m.reverse ? [m.max, m.a, m.b, 0] : [0, m.a, m.b, m.max])
   const unit = m?.unit || 'ms'
@@ -210,7 +243,7 @@ export function Trend({ p, m }) {
           show: !!m,
           boundaryGap: false,
           data: values.map((_, i) => (i === 48 ? '现在' : (48 - i) / 2 + ' 小时前')),
-          axisLabel: { interval: 11, color: '#8594a8' },
+          axisLabel: { interval: innerWidth < 560 ? 23 : 11, color: '#8594a8' },
         },
         yAxis: {
           type: 'value',
@@ -226,7 +259,7 @@ export function Trend({ p, m }) {
             showSymbol: false,
             smooth: 0.2,
             lineStyle: { width: 2 },
-            color: m ? '#467aff' : '#17b58d',
+            color: m ? '#467aff' : site?.peak ? '#d64c56' : '#17b58d',
             areaStyle: { opacity: 0.08 },
             markArea: m
               ? {
@@ -243,13 +276,17 @@ export function Trend({ p, m }) {
     />
   )
 }
-function MetricRow({ m, p, enter, initial }) {
+function MetricRow({ m, p, enter, initial, inspect }) {
   const ref = React.useRef(null)
   const [expanded, setExpanded] = useState(initial)
   React.useLayoutEffect(() => {
     if (initial) {
       ref.current.querySelector('summary').focus({ preventScroll: true })
-      ref.current.scrollIntoView({ block: 'center' })
+      if (
+        ref.current.getBoundingClientRect().top > innerHeight * 0.62 ||
+        ref.current.getBoundingClientRect().top < 64
+      )
+        ref.current.scrollIntoView({ block: 'start' })
     }
   }, [])
   return (
@@ -257,11 +294,17 @@ function MetricRow({ m, p, enter, initial }) {
       className="metric"
       ref={ref}
       open={expanded}
-      onToggle={(e) => setExpanded(e.currentTarget.open)}
+      onToggle={(e) => {
+        setExpanded(e.currentTarget.open)
+        if (e.currentTarget.open && !expanded) inspect(2, { ...m.n, metricId: m.id })
+      }}
     >
       <summary>
         <span className="line">
-          <b>{m.label}</b>
+          <b>
+            {m.label}
+            {m.n.peak && <small>{m.n.name}</small>}
+          </b>
           <Hint text={m.help} />
         </span>
         <Scale m={m} />
@@ -276,7 +319,21 @@ function MetricRow({ m, p, enter, initial }) {
               <ArrowRight />
             </button>
           </div>
-          <p>{m.help}</p>
+          {m.n.peak && (
+            <div>
+              <b>最近 3 次均偏慢 · 24 小时峰值 {m.n.peak} ms</b>
+              <p>可访问，未启用耗时告警。连续两次访问失败才告警。</p>
+            </div>
+          )}
+          <div className="line">
+            <button className="plain" onClick={() => inspect(0, m.n)}>
+              定位拓扑
+            </button>
+            <button className="plain" onClick={() => inspect(3, m.n)}>
+              查看相关事件 <ArrowRight />
+            </button>
+          </div>
+          {!m.n.peak && <p>{m.help}</p>}
           {m.failed ? (
             <p className="critical">连接超时，未获得查询耗时。请先检查数据库连接。</p>
           ) : m.rank < 0 || p.added ? (
@@ -289,21 +346,45 @@ function MetricRow({ m, p, enter, initial }) {
     </details>
   )
 }
-export function Performance({ list, p, problem, waiting, enter, target }) {
+export function Performance({ list, p, problem, waiting, enter, target, inspect }) {
   const rows = list
     .flatMap((n) => metrics(n, waiting, problem(n)))
-    .sort((x, y) => (y.failed ? 3 : y.rank) - (x.failed ? 3 : x.rank))
-  const selected = rows.find((r) => r.n.type === target?.type && r.n.name === target.name)
+    .sort(
+      (x, y) =>
+        (y.failed ? 3 : y.rank) - (x.failed ? 3 : x.rank) ||
+        (x.id === y.id ? (x.reverse ? x.value - y.value : y.value - x.value) : 0),
+    )
+  const selected = rows.find(
+    (r) =>
+      r.n.type === target?.type &&
+      r.n.name === target.name &&
+      (!target.metricId || r.id === target.metricId),
+  )
   if (!rows.length) return <p>当前仅有部署或解析状态，尚无性能读数。</p>
+  const primary = rows.filter((m) => m.rank !== 0 || m === selected)
+  const render = (m) => (
+    <MetricRow key={m.id + m.n.name} {...{ m, p, enter, inspect }} initial={m === selected} />
+  )
   return (
     <section className="report">
       <div className="row">
         <h2>性能体检</h2>
         <small>示例参考范围 · 单次超限不等于持续故障</small>
       </div>
-      {rows.map((m) => (
-        <MetricRow key={m.id} m={m} p={p} enter={enter} initial={m === selected} />
-      ))}
+      {target && !selected && (
+        <p>{target.name} 仅提供状态检查，没有独立的性能读数。下方为项目其他指标。</p>
+      )}
+      {primary.length && rows.length > primary.length ? (
+        <>
+          {primary.map(render)}
+          <details className="otherMetrics">
+            <summary>其他正常指标 · {rows.length - primary.length}</summary>
+            {rows.filter((m) => !primary.includes(m)).map(render)}
+          </details>
+        </>
+      ) : (
+        rows.map(render)
+      )}
     </section>
   )
 }

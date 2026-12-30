@@ -1,6 +1,12 @@
-import { Scale, Hint, metrics } from './Performance'
+import { Scale, Hint, metrics, grade } from './Performance'
 import React from 'react'
-import { CaretDown, CheckCircle, WarningCircle, ArrowRight, TreeStructure } from '@phosphor-icons/react'
+import {
+  CaretDown,
+  CheckCircle,
+  WarningCircle,
+  ArrowRight,
+  TreeStructure,
+} from '@phosphor-icons/react'
 import { kinds } from './model'
 
 const terms = {
@@ -69,7 +75,10 @@ function MapLines() {
       const frame = tree.getBoundingClientRect()
       const edges = []
       for (const fork of tree.querySelectorAll('.fork')) {
-        const start = fork.previousElementSibling.getBoundingClientRect()
+        const source = fork.previousElementSibling
+        const start = source.getBoundingClientRect()
+        const selected = tree.querySelector('.mapNode[aria-pressed=true]')
+        const lane = selected?.closest('.mapLane')
         const x = start.right - frame.left,
           y = start.top - frame.top + start.height / 2
         for (const node of fork.querySelectorAll(':scope > div > .mapNode')) {
@@ -78,7 +87,7 @@ function MapLines() {
             v = end.top - frame.top + end.height / 2
           const bend = (u - x) * 0.55
           edges.push({
-            tone: node.dataset.tone,
+            tone: lane && !lane.contains(node) ? 'mutedLink' : node.dataset.tone,
             d: `M ${x} ${y} C ${x + bend} ${y}, ${u - bend} ${v}, ${u} ${v}`,
           })
         }
@@ -107,7 +116,18 @@ function MapLines() {
     </svg>
   )
 }
-export function Site({ list, preview, table, enter, owners, problem, waiting, inspect, target }) {
+export function Site({
+  list,
+  preview,
+  table,
+  enter,
+  owners,
+  problem,
+  waiting,
+  inspect,
+  target,
+  entry,
+}) {
   const [picked, pick] = React.useState(null)
   const panel = React.useRef(null)
   React.useLayoutEffect(() => {
@@ -120,14 +140,20 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
       selected.current.querySelector('summary').focus({ preventScroll: true })
       selected.current.scrollIntoView({ block: 'center' })
     }
-  }, [target])
-  const domain = list.find((n) => n.type === '域名')
-  const platforms = list.filter((n) => ['服务器', '云平台'].includes(n.type) || (!n.parent && n !== domain))
+  }, [target?.type, target?.name])
+  const domain = entry?.parent || list.find((n) => n.type === '域名')
+  const platforms = list.filter(
+    (n) => ['服务器', '云平台'].includes(n.type) || (!n.parent && n.type !== '域名'),
+  )
   function row(n) {
     const Icon = kinds[n.type][0]
     const label = n.type === '服务器' ? 'VPS' : n.type === '云平台' ? '托管' : n.type
     return (
       <details
+        onToggle={(e) => {
+          if (e.currentTarget.open && selected.current !== e.currentTarget) inspect(1, n)
+        }}
+        name="resource-details"
         ref={target?.type === n.type && target.name === n.name ? selected : null}
         className={'assetRow ' + (problem(n) ? 'alert' : '')}
         key={n.type + n.name}
@@ -164,27 +190,35 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
     )
   }
   if (table) return <div className="assetTable">{list.map(row)}</div>
-  const current = list.find((n) => n.type === picked?.type && n.name === picked.name)
+  const current = list.find(
+    (n) => n.type === (target || picked)?.type && n.name === (target || picked).name,
+  )
   const readings = current ? metrics(current, waiting, problem(current)) : []
   function node(n) {
     const Icon = kinds[n.type][0]
     const [m] = metrics(n, waiting, problem(n)).sort((a, b) => b.rank - a.rank)
     const rank = waiting || n.checking || n.unavailable ? -1 : problem(n) ? 2 : (m?.rank ?? 0)
     const tone = ['ok', 'risk', 'critical'][rank] || 'pending'
-    const status = preview
-      ? n.existing
-        ? '已纳入'
-        : '候选'
-      : waiting || n.checking
-        ? '待检查'
-        : ['正常', '需关注', '异常'][rank] || '未知'
+    const status =
+      n.peak && rank >= 0
+        ? grade(n)
+        : preview
+          ? n.existing
+            ? '已纳入'
+            : '候选'
+          : waiting || n.checking
+            ? '待检查'
+            : ['正常', '需关注', '异常'][rank] || '未知'
     return (
       <button
         key={n.type + n.name}
         className={'mapNode ' + tone}
         data-tone={tone}
-        aria-pressed={picked?.type === n.type && picked.name === n.name}
-        onClick={() => pick(n)}
+        aria-pressed={current === n}
+        onClick={() => {
+          pick(n)
+          if (!preview) inspect(0, n)
+        }}
       >
         <Icon weight="duotone" />
         <span>
@@ -192,7 +226,15 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
             {n.type === '服务器' ? 'VPS' : n.type === '云平台' ? '托管平台' : n.type}
             {n.shared ? ' · 共享' : ''}
           </small>
-          <b>{n.name}</b>
+          <b>
+            {n.peak
+              ? n.redirect
+                ? '跳转访问'
+                : '直接访问'
+              : entry?.peak && n.type === '证书'
+                ? 'HTTPS'
+                : n.name}
+          </b>
         </span>
         <strong>{status}</strong>
         <span className="mapTip" role="tooltip">
@@ -213,11 +255,20 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
           <TreeStructure />
           站点拓扑
         </h3>
-        <small>{preview ? '点击节点查看概况 · 确认后开始检查' : '悬停看读数 · 点击看下方概况'}</small>
+        <small>
+          {preview ? '点击节点查看概况 · 确认后开始检查' : '悬停看读数 · 点击看下方概况'}
+        </small>
       </div>
-      <div className="mapScroll">
+      {entry?.peak && <small>连线表示部署与关联，流动表示节点检查正常，不代表实际请求流量。</small>}
+      <div className="mapScroll" key={domain?.name}>
         <div className="mapTree">
-          <MapLines key={waiting ? 'pending' : list.some(problem) ? 'issue' : 'ready'} />
+          <MapLines
+            key={
+              (current?.type || '') +
+              current?.name +
+              (waiting ? 'pending' : list.some(problem) ? 'issue' : 'ready')
+            }
+          />
           <div className="mapEntry">
             {domain ? (
               list
@@ -263,6 +314,10 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
                   资源明细
                   <ArrowRight />
                 </button>
+                <button className="plain" onClick={() => inspect(3, current)}>
+                  事件记录
+                  <ArrowRight />
+                </button>
                 {readings.length > 0 && (
                   <button className="plain" onClick={() => inspect(2, current)}>
                     性能趋势
@@ -273,7 +328,9 @@ export function Site({ list, preview, table, enter, owners, problem, waiting, in
             )}
           </div>
           <p>
-            {kinds[current.type][1]}
+            {current.peak
+              ? '可访问 · ' + grade(current) + '。未启用耗时告警。'
+              : kinds[current.type][1]}
             {current.shared && '共同使用 · ' + owners.map((q) => q.name).join('、')}
           </p>
           {problem(current) && <b className="critical">连续三次连接超时，应用读写可能受影响。</b>}
@@ -318,7 +375,11 @@ export function Asset({ n, problem, waiting, owners, test, p, historic }) {
           fields={{
             ...n.fields,
             环境: test ? '测试' : '生产',
-            使用项目: p.standalone ? '暂未关联' : n.shared ? owners.map((q) => q.name).join('、') : p.name,
+            使用项目: p.standalone
+              ? '暂未关联'
+              : n.shared
+                ? owners.map((q) => q.name).join('、')
+                : p.name,
           }}
         />
       </section>
@@ -327,7 +388,9 @@ export function Asset({ n, problem, waiting, owners, test, p, historic }) {
         <Readings {...{ n, waiting, problem }} />
         <p>{kinds[n.type][1]}</p>
         {failed && (
-          <p className="risk">实例仍在线，但连续三次查询超时。先核对连接池和网络，再检查数据库服务。</p>
+          <p className="risk">
+            实例仍在线，但连续三次查询超时。先核对连接池和网络，再检查数据库服务。
+          </p>
         )}
         {n.unavailable ? (
           <p>请在「外部平台」中核对权限和连接状态。</p>
@@ -348,7 +411,11 @@ export function Asset({ n, problem, waiting, owners, test, p, historic }) {
                 <div className="row reading" key={time}>
                   <span>{time}</span>
                   <b className={timeout ? 'risk' : 'ok'}>
-                    {timeout ? '连接超时' : n.type === '证书' && i ? '剩余 ' + (43 + i) + ' 天' : check}
+                    {timeout
+                      ? '连接超时'
+                      : n.type === '证书' && i
+                        ? '剩余 ' + (43 + i) + ' 天'
+                        : check}
                   </b>
                 </div>
               )

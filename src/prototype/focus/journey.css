@@ -1,0 +1,258 @@
+.focus .slowHero {
+  --tone: var(--accent);
+  margin: 0;
+}
+.slowHero h2 {
+  margin-top: 6px;
+}
+.paths,
+.moments,
+.route {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.paths button,
+.moments button,
+.route div {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.paths button[aria-pressed='true'],
+.moments button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.paths small {
+  color: var(--critical);
+}
+.paths + .explanation {
+  margin-top: -6px;
+}
+.explanation h3,
+.explanation p {
+  margin-bottom: 4px;
+}
+.explanation p,
+.packet p,
+.scopeNote p {
+  font-size: 14px;
+  color: var(--sub);
+}
+.jumpEvent,
+.packet,
+.scopeNote,
+.otherMetrics {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.jumpEvent,
+.packet > summary,
+.scopeNote > summary,
+.otherMetrics > summary {
+  padding: 15px 20px;
+  font-weight: 600;
+}
+.jumpEvent > span,
+.packet > summary,
+.packet > summary span.ok,
+.replay h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.jumpEvent > span {
+  flex-wrap: wrap;
+}
+.packet > summary {
+  justify-content: space-between;
+  list-style: none;
+}
+.packet[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+.packet > section,
+.replay {
+  display: grid;
+  gap: 16px;
+  padding: 22px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.scopeNote p {
+  padding: 0 20px 16px;
+}
+.chronology {
+  padding: 0;
+  margin: 4px 0;
+  list-style: none;
+}
+.chronology li {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+}
+.chronology li > div {
+  border-left: 2px solid var(--line);
+  padding: 0 0 18px 20px;
+  position: relative;
+}
+.chronology li:last-child > div {
+  padding-bottom: 0;
+}
+.chronology li > div:before {
+  content: '';
+  position: absolute;
+  background: var(--warn);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  left: -6px;
+  top: 6px;
+}
+.chronology li:nth-child(n + 4) > div:before {
+  background: var(--good);
+}
+.chronology time {
+  font-size: 14px;
+  color: var(--sub);
+}
+.replay {
+  background: var(--soft);
+  border-radius: 12px;
+}
+.moments button,
+.route div {
+  background: var(--bg);
+}
+.route {
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+.route > span {
+  display: grid;
+  justify-items: center;
+  font-size: 13px;
+  color: var(--sub);
+}
+.route svg {
+  width: 32px;
+  height: 32px;
+}
+.metric summary b small,
+.packet summary small {
+  display: block;
+  font-weight: 400;
+}
+.otherMetrics .metric {
+  border-top: 1px solid var(--line);
+}
+.metric,
+.nodeInfo {
+  scroll-margin-top: calc(var(--top) + 8px);
+}
+@media (max-width: 760px) {
+  .route {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .packet > section,
+  .replay,
+  .jumpEvent,
+  .packet > summary,
+  .scopeNote > summary,
+  .otherMetrics > summary {
+    padding: 12px;
+  }
+  .packet > summary span.ok {
+    white-space: nowrap;
+  }
+  .moments {
+    gap: 5px;
+  }
+  .moments button {
+    padding: 8px 3px;
+    text-align: center;
+    font-size: 13px;
+  }
+  .moments small {
+    font-size: 11px;
+  }
+  .route > span {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  .route svg {
+    transform: rotate(90deg);
+  }
+  .chronology li {
+    grid-template-columns: 78px 1fr;
+  }
+  .chronology li > div {
+    padding-left: 12px;
+  }
+  .explanation .primary {
+    width: 100%;
+  }
+  .focus .slowHero {
+    padding: 18px;
+  }
+}
+.compactPath {
+  display: none;
+}
+@media (max-width: 760px) {
+  .paths {
+    display: none;
+  }
+  .compactPath {
+    display: block;
+    width: 100%;
+    font-weight: 600;
+  }
+  .focus main:has(.compactPath) {
+    gap: 14px;
+  }
+  .compactPath ~ .explanation p {
+    font-size: 13px;
+  }
+  .focus .slowHero h2 {
+    font-size: 17px;
+  }
+  .focus .slowHero > .primary {
+    width: 100%;
+  }
+}
+.mapLines .mutedLink {
+  color: var(--sub);
+  opacity: 0.35;
+}
+.mapNode[aria-pressed='true'] {
+  border-radius: 9px;
+}
+.focus .siteMap .mapNode strong {
+  white-space: nowrap;
+}
+.focus .metric .hint button {
+  min-height: 28px;
+  min-width: 28px;
+  justify-content: center;
+}
+.focus .report .metric > summary {
+  cursor: pointer;
+}
+.focus main:has(.slowHero) {
+  gap: 18px;
+}
+.focus main:has(.slowHero) > .plain {
+  justify-self: start;
+}
+.focus main:has(.slowHero) > .recent {
+  margin-top: 0;
+}
