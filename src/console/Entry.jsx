@@ -57,7 +57,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   if (desk && !home && !manualPage && !cloud)
     for (const n of deskRows(catalog,scans,sources,desk))
       if (n.host && pendingReview(n)) hostPending.set(n.host,(hostPending.get(n.host)||0)+1)
-  const tab = choice ?? active.find(d=>hostPending.has(d.Host))?.Host ?? active[0]?.Host ?? ''
+  const tab = choice ?? active.find(d=>hostPending.has(d.Host))?.Host ?? ''
   const device = active.find(d => d.Host === tab)
   useEffect(()=>{
     if (choice === null && desk && scans.length && tab) selectHost(tab)

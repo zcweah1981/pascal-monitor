@@ -846,7 +846,7 @@ function App() {
         id === 'projects' ? !target : id !== 'resources' || (focus ? target === focus : !target.startsWith('@group/')))
     return (
       <button key={id + focus} title={label} aria-label={label} aria-current={selected ? 'page' : undefined}
-        className={selected ? 'on' : ''} onClick={() => go(id, focus)}>
+        className={selected ? 'on' : ''} onClick={() => go(id, id==='discovery' && manage && !focus ? '@pending' : focus)}>
         <Icon /><span>{label}</span>
       </button>
     )

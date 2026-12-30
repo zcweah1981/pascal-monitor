@@ -152,6 +152,17 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     }
     groups[i].items.sort((a,b)=>(rank.get(a.key) ?? all.length)-(rank.get(b.key) ?? all.length))
   }
+  // Group visually only. Every check keeps its own identity, source and edges.
+  const entrances = new Map()
+  const entryGroup = groups.find(g=>g.title===sections[0])
+  for (const n of entryGroup?.items || []) {
+    const name=n.name.split('/')[0]
+    if (!entrances.has(name)) entrances.set(name,[])
+    entrances.get(name).push(n)
+  }
+  if (entryGroup) entryGroup.items=[...entrances.values()].flat()
+  const peers=nodes.filter(n=>n.key!==node.key && adjacent.has(n.key))
+  const healthy=peers.filter(n=>n.checks?.length && n.latest?.State==='ok' && !(n.kind==='site' && n.latest.MS>=siteSpeed[0]))
   const sequence = groups.flatMap(g=>g.items)
   React.useLayoutEffect(()=>{
     const viewport=board.current.parentElement
@@ -191,7 +202,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
         const active=a===node.key || b===node.key
         if(from.rect.left>to.rect.left) [from,to]=[to,from]
         const same=from.rect.left===to.rect.left
-        if(compact && !active) continue
+        if(!active && (compact || sequence.length>16)) continue
         if(!compact && same && !active && type==='承载') continue
         const x=from.rect.right-box.left,y=from.rect.top+from.rect.height/2-box.top
         const u=(same?to.rect.right:to.rect.left)-box.left,v=to.rect.top+to.rect.height/2-box.top
@@ -225,7 +236,11 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     board.current.parentElement.scrollTo(0,0)
   }
   return <>
-    <small>实线为依赖，虚线为配置或承载。选择节点查看关联与读数。</small>
+    <small>实线为依赖，虚线为配置或承载。{sequence.length>16?'全图仅突出所选节点的直接连线。':'选择节点查看关联与读数。'}</small>
+    {['bad','warn'].includes(node.latest?.State) && <div className="siteImpact" role="status">
+      <b>{node.name} · {describe(node,scan)}</b>
+      <span>{peers.length ? '图中直接关联 '+peers.length+' 项，其中 '+healthy.length+' 项检查正常。' : '暂无已确认的直接关联。'}尚不能据此判断故障原因。</span>
+    </div>}
     {!query && branches.length > 1 && <div className="siteChoices" role="group" aria-label="按站点查看">
       <select aria-label="选择站点入口" value={branch?.site.key || ''} onChange={e=>switchSite(e.target.value)}>
         <option value="">全部资源 · {all.length}</option>
@@ -246,12 +261,18 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
         const section=board.current.querySelectorAll('section')[i]
         board.current.parentElement.scrollTop=section.offsetTop-8
         section.querySelector('button').focus({preventScroll:true})
-      }}>{['入口','主机','应用','数据'][sections.indexOf(g.title)]} {g.items.length}</button>)}
+      }}>{['入口','主机','应用','数据'][sections.indexOf(g.title)]} {g===entryGroup?entrances.size:g.items.length}</button>)}
     </div>}
+    <button className="nodeShortcut" onClick={()=>board.current.closest('.siteGrid').querySelector('.scanDetail').scrollIntoView({block:'center'})}>
+      {node.name} · {describe(node,scan)}　查看详情 ↓
+    </button>
     <div className="siteScroll"><div className="siteMap" ref={board}>
       <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.ok} data-reverse={l.reverse}/>)}</svg>
-      {groups.map(g=><section key={g.title}><small>{g.title} · {g.items.length}</small>
-        {g.items.map(n=>card(n))}
+      {groups.map(g=><section key={g.title}><small>{g.title} · {g===entryGroup?entrances.size:g.items.length}</small>
+        {g===entryGroup ? [...entrances].map(([name,checks])=><div key={name} className="entryBundle" role="group" aria-label={name}>
+          <strong>{name}</strong>
+          {checks.map(n=>card(n,false,n.name===name && !checks.some(other=>other!==n && other.kind===n.kind)))}
+        </div>) : g.items.map(n=>card(n))}
       </section>)}
     </div></div>
     {adjacent.size>1 && <div className="row relatedNodes" aria-label="当前节点的直接关联">
@@ -301,7 +322,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
     .filter(Boolean)
   const bindings = proofs.filter(p => p.left.key === node.key || p.right.key === node.key)
   const Icon = icons[node.kind]
-  function card(n, cross = false) {
+  function card(n, cross = false, compact = false) {
     const Glyph = icons[n.kind]
     const short = name => name.replace(/^.+?[-_](?=(?:api|web|redis|postgres|(?:historical-|realtime-)?worker)[-_]?[0-9]*$)/i,'')
     const alias = siteMap && n.kind==='container' && n.name.length>20 && !model.nodes.some(m=>
@@ -312,6 +333,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
     return (
       <button
         key={n.key}
+        aria-label={compact ? kinds[n.kind]+' · '+n.name+' · '+describe(n,scan) : undefined}
         title={n.name + ' · ' + describe(n, scan)}
         className="scanNode"
         data-related={node.checks && connections.some(c => c.key === n.key)}
@@ -320,7 +342,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
       >
         <Glyph />
         <small>{siteMap && n.evidence==='proxy-routes'?'反向代理':cross || n.provider ? origin(n) : kinds[n.kind]}</small>
-        <b>{alias}</b>
+        {!compact && <b>{alias}{siteMap && ['site','domain','certificate'].includes(n.kind) && n.host && ' · '+n.host}</b>}
         <small className={slow ? 'signal-warn' : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {n.checks?.length && n.latest && !scan.trial
             ? status

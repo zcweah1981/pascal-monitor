@@ -9,6 +9,45 @@ import { Table, Topology } from './Discovery.jsx'
 
 const unique = (a) => [...new Set(a.filter(Boolean))]
 const parse = (s) => unique(s.split(/[,，、]/).map((x) => x.trim()))
+function OwnerChoice({items,projects,busy,choose,assigned,chosen}) {
+  const [mode,setMode]=useState('')
+  const hint=items[0].hint
+  const suggested=hint && items.every(n=>n.aliasGroup && n.aliasGroup===items[0].aliasGroup && n.hint===hint)
+    && projects.find(p=>p.title===hint)
+  function apply(title) {
+    choose(items,!!title,title)
+    setMode('')
+  }
+  return <div className="quickOwner">
+    {suggested && !chosen.length && <button className="border" disabled={busy} onClick={()=>apply(hint)}>采用建议 · {scopeLabel(suggested)}</button>}
+    <label>选择归属
+      <select value={assigned?.title || ''} disabled={busy} onChange={e=>apply(e.target.value)}>
+        <option value="">选择已有项目和环境</option>
+        {projects.map(p=><option key={p.id} value={p.title}>{scopeLabel(p)}</option>)}
+      </select>
+    </label>
+    {['独立命名',...(projects.length>1?['多项目共享']:[])].map(label=>
+      <button className="border" key={label} aria-expanded={mode===label} disabled={busy}
+        onClick={()=>setMode(mode===label?'':label)}>{label}</button>)}
+    <button disabled={busy} onClick={()=>apply('')}>暂不判断</button>
+    {mode && <form key={mode} className="row" onSubmit={e=>{
+      e.preventDefault()
+      const form=e.currentTarget
+      const values=new FormData(form).getAll('project').map(v=>v.trim())
+      const shared=mode==='多项目共享'
+      const input=form.querySelector('input')
+      input.setCustomValidity(shared ? values.length<2?'请至少选择两个项目':''
+        : !values[0] || /[,，、]/.test(values[0]) || projects.some(p=>p.title===values[0])?'请输入一个新的项目名称':'')
+      if(form.reportValidity()) apply(values.join('、'))
+    }} onChange={e=>e.currentTarget.querySelector('input').setCustomValidity('')}>
+      {mode==='独立命名' ? <input name="project" required maxLength={48} aria-label="新项目名称" placeholder="新项目名称"/> :
+        projects.map(p=><label key={p.id}><input type="checkbox" name="project" value={p.title}/>{scopeLabel(p)}</label>)}
+      <button disabled={busy} className="border">应用到本组</button>
+    </form>}
+    <small>{mode==='多项目共享'?'至少选择两个项目，共用一份检查，列表中首个选中项目为主归属。点击「应用到本组」生效。':mode?'点击「应用到本组」才会改变选择。':assigned?'已应用到本组，可直接预览。':'整组应用，确认前不会开启监控。暂不判断会保留待办。'}</small>
+  </div>
+}
+
 function CompareDeployments({ name, sets, assign, busy }) {
   const [separate, split] = useState(false)
   return <div className="taskSummary">
@@ -313,7 +352,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const groups = new Map()
   for (const n of categories.get(scope) || []) {
     const label = n.batch ? '疑似验证环境 ' + n.batch : n.kind === 'systemd' ? n.name :
-      n.evidence === 'route-unresolved:redirect' ? '跳转入口 ' + n.name : ''
+      n.aliasGroup || n.evidence === 'route-unresolved:redirect' ? '跳转入口 ' + n.name : ''
     const group = n.bucket === '长测资源' ? '长测资源 · ' + n.batch + ' · ' + n.host : n.bucket === '待核对' && n.problem && !n.memory
       ? '待确认归属 · ' + (label ? label + ' · ' : '') + (n.host || n.source)
       : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
@@ -339,8 +378,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
     const next = new Map(selected)
     for (const n of nodes) {
       if (!checked) next.delete(n.key)
-      else if (!n.stale && !next.has(n.key))
-        next.set(n.key, { Key: n.key, Host: n.host || '', Revision: n.revision || 0, Projects: owner ? [owner] : n.titles })
+      else if (!n.stale && (owner || !next.has(n.key)))
+        next.set(n.key, { Key: n.key, Host: n.host || '', Revision: n.revision || 0, Projects: owner ? parse(owner) : n.titles })
     }
     const values = [...next.values()]
     const keep = new Set(values.flatMap((p) => p.Projects))
@@ -349,6 +388,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
       Parents: Object.fromEntries(Object.entries(parents).filter(([t,p]) => keep.has(t) && (keep.has(p) || catalog.projects.some(x => x.title === p)))),
       Links: links.filter(
         (l) =>
+          (!owner || !nodes.some(n=>n.key===l.From || n.key===l.To) || parse(owner).includes(l.Project)) &&
           keep.has(l.Project) && [l.From, l.To].every((k) => next.has(k) || catalog.resources.some((n) => n.key === k)),
       ),
     })
@@ -516,7 +556,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
       {collected && !notice && !validTrial && <small role="status">{collected}</small>}
       {!validTrial && !!(!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
         <div className={perHost?'hostHints':'taskSummary'}>
-          {(!perHost || !!local) && <div className="between">
+          {!perHost && <div className="between">
             <b>{pending.length
               ? picks.length ? `已选 ${picks.length} 项 · ${titles.length} 个项目范围` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · ${suggested.Picks.length} 项可直接预览` : '发现了候选资源，请先确认项目归属'
               : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
@@ -622,7 +662,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
               <div className={'reviewFlow'+(perHost?' hostReview':'')}>
                 <div className="row">
                   {perHost && scope==='待处理' && !filter && !!pending.length && <b>{groups.size} 组待确认，共 {pending.length} 项</b>}
-                  <details><summary>筛选与发现记录 · {scope}{perHost && failedRuns.length>0 && <span className="warn"> · {failedRuns.length} 项任务失败</span>}</summary>
+                  <details><summary>筛选与发现记录 · {scope}{perHost && failedRuns.length>0 && <span className="warn"> · 发现时 {failedRuns.length} 项任务失败</span>}</summary>
                   {perHost && <div className="row">
                     {desk.Reviewed>0 && !!changes.length && <button onClick={()=>focus('新增或变更')}>查看 {changes.length} 项新增或变更</button>}
                     {!!failedRuns.length && <button onClick={()=>{focus('任务失败');search('')}}>查看失败任务</button>}
@@ -677,7 +717,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                       const title = host && name.endsWith(' · '+host) ? name.slice(0,-host.length-3) : name
                       const hint = items.find(n=>n.kind==='site' || n.kind==='domain')?.name || (!host && (items[0].host || items[0].source))
                       const problem = items.every(n=>n.problem===items[0].problem) && items[0].problem
-                      const quick = name.startsWith('待确认归属') &&
+                      const quick = name.startsWith('待确认归属') && items.every(n=>n.bucket==='待核对') &&
                         items.every(n=>!n.stale && !n.changed && !n.run && n.host && !n.memory &&
                           n.name===items[0].name && n.host===items[0].host && ['domain','site','systemd'].includes(n.kind))
                       const owner = chosen.length && selected.get(chosen[0].key).Projects.join('、')
@@ -707,18 +747,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                           </summary>
                           {perHost && problem && <small>{problem}</small>}
                           <div className="row">
-                            {quick && (!chosen.length || !!assigned) && catalog.projects.length>0 && <label className="quickOwner">
-                              选择归属
-                              <select value={assigned?owner:''} disabled={busy} onChange={e=>{
-                                if (!e.target.value) choose(items,false)
-                                else if (assigned) assign(items,e.target.value)
-                                else choose(items,true,e.target.value)
-                              }}>
-                                <option value="">选择已有项目和环境</option>
-                                {catalog.projects.map(p=><option key={p.id} value={p.title}>{p.title}{p.stage==='production'?' · 生产':p.stage==='testing'?' · 测试':''}</option>)}
-                              </select>
-                              <small>{assigned?'已应用到本组，可直接预览。':'选择后可预览拓扑。暂不选择会保留待确认状态。'}</small>
-                            </label>}
+                            {quick && <OwnerChoice {...{items,chosen,assigned,choose,busy}} projects={catalog.projects}/>}
+                            {quick && items[0].kind==='systemd' && <small>同机或名称相似不能证明专属关系。请核实服务用途，不确定可暂不判断。</small>}
                             {!perHost && chosen.length > 0 && items.length>1 && (
                               <form
                                 className="row"
@@ -938,9 +968,9 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   </details>
                 )}
                 <div className={perHost?'row decisionBar':'row'}>
-                  {perHost && <div><b>{useRecommended?'推荐 '+suggested.Picks.length:'已选 '+picks.length} 项</b>
-                    <small>{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
-                      {(useRecommended || picks.length>0) && ' · '}剩余 {remaining} 项待判断</small>
+                  {perHost && <div><b>{useRecommended?'推荐 '+suggested.Picks.length:'已选 '+picks.length} 项{picks.length>0 && ' · '+titles.length+' 个项目范围'}</b>
+                    <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
+                      {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
                   </div>}
                   <button className="border" disabled={busy || !local} onClick={() => run('save')}>
                     保存草稿
@@ -950,8 +980,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   </button>
                   <small>
                     {outside ? '请合并核对所有来源后再预览。' : invalid && picks.length
-                      ? '请为每项选择归属，独立网址每批最多 32 个。'
-                      : local
+                      ? '请为每项选择归属'+(picks.some(p=>p.Key.startsWith('https://'))?'，独立网址每批最多 32 个。':'。')
+                      : !picks.length && !useRecommended ? '尚未选择，未选资源保留待确认。' : local
                         ? '直接预览即可，稍后继续可保存草稿。'
                         : '确认前不会开启监控。'}
                   </small>

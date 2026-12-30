@@ -793,3 +793,21 @@
   .desk .decisionBar > small {font-size:12px}
   .hostReview {scroll-padding-bottom:124px}
 }
+.entryBundle {border:1px solid var(--line);border-radius:12px;min-width:0;background:var(--bg)}
+.entryBundle strong {display:block;padding:9px 10px;overflow-wrap:anywhere;font-size:13px}
+.siteMap .entryBundle .scanNode {width:100%;border:0;border-top:1px solid var(--line);border-radius:0;min-height:38px}
+.siteMap .entryBundle .scanNode:last-child {border-radius:0 0 12px 12px}
+.siteMap .entryBundle .scanNode[aria-pressed=true] {outline-offset:-2px}
+.siteMap .entryBundle .scanNode small:last-child {margin-left:auto}
+.siteImpact {display:flex;gap:10px;flex-wrap:wrap;overflow-wrap:anywhere}
+.siteImpact b {color:var(--warn)}
+.nodeShortcut {display:none}
+.desk .quickOwner label,.desk .quickOwner form {display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}
+.desk .quickOwner form,.desk .quickOwner small {flex-basis:100%}
+.desk .quickOwner input[type=checkbox] {width:auto}
+.metricLine .reference>small:last-child {color:var(--sub);font-size:inherit}
+@media(max-width:700px) {
+  .siteMap .entryBundle .scanNode {min-height:44px}
+  .siteGrid .nodeShortcut {display:block;text-align:left;overflow-wrap:anywhere;color:var(--accent);padding:8px;background:var(--soft)}
+  .desk .quickOwner label,.desk .quickOwner select {min-width:0}
+}

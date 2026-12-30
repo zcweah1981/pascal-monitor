@@ -112,13 +112,15 @@ function CoverageDetail({ node, info, go, review }) {
 
 export function CoverageBar({ health, count, locate }) {
   const [filter, set] = useState('')
+  const buckets={...health, first:health.waiting.filter(n=>n.firstPending), demand:health.waiting.filter(n=>!n.firstPending)}
   const groups = [
     ['issues', '异常与告警'],
     ['gaps', '暂无读数'],
     ['inventory', '仅登记'],
-    ...(health.waiting.length ? [['waiting','等待检查']] : []),
+    ...(buckets.first.length ? [['first','等待首检']] : []),
+    ...(buckets.demand.length ? [['demand','按需等待']] : []),
   ]
-  const list = health[filter] || []
+  const list = buckets[filter] || []
   return (
     <div className="scanGroups">
       <div className="row">
@@ -130,11 +132,11 @@ export function CoverageBar({ health, count, locate }) {
             key={id}
             className={filter === id ? 'border' : ''}
             aria-pressed={filter === id}
-            disabled={!health[id].length}
+            disabled={!buckets[id].length}
             onClick={() => set(filter === id ? '' : id)}
           >
             <span className={id === 'issues' && health.issues.length ? 'signal-bad' : ''}>
-              {title} · {health[id].length}
+              {title} · {buckets[id].length}
             </span>
           </button>
         ))}
@@ -142,12 +144,13 @@ export function CoverageBar({ health, count, locate }) {
       {!!list.length && (
         <div className="row">
           <small>
-            {filter === 'waiting' ? '等待首次检测或按需任务执行，暂不判断健康状态。' : filter === 'inventory'
+            {filter === 'demand' ? '暂无任务执行结果，不代表故障。' : filter === 'first' ? '已开启检查，等待首个结果。' : filter === 'inventory'
               ? '只保留关联，不检查状态。'
               : filter === 'gaps'
                 ? '采集不足，不能据此判断服务故障。'
                 : '按节点去重。活动告警与最新读数可能不同。'}
           </small>
+          {['first','demand'].includes(filter) && list.slice(0,3).map(n=><button key={n.key} onClick={()=>locate(n.key)}>{n.name}</button>)}
           <select aria-label="定位资源" value="" onChange={(e) => locate(e.target.value)}>
             <option disabled value="">
               选择要定位的节点
