@@ -101,3 +101,6 @@ export function coverageLabel(n) {
   }
   return v.At ? '有检测结果' : '等待首检'
 }
+
+// 网站速度参考线不改变检查状态或告警策略。
+export const siteSpeed = [500, 1000]

@@ -1,4 +1,5 @@
 import { checkAdvice, planScope } from './checkAdvice.js'
+import { coverageLabel, siteSpeed } from './briefing.js'
 import React, { useState, useEffect, useRef } from 'react'
 import {
   ArrowRight,
@@ -103,9 +104,9 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
 function SiteMap({ model, scan, node, proofs, query, card, set }) {
   const board = useRef(null)
   const [lines, draw] = React.useState([])
-  const sections = ['站点入口', '主机与托管', '应用与服务', '数据与任务']
+  const sections = ['站点入口', '主机、托管与代理', '应用与服务', '数据与任务']
   const column = n => ['domain','certificate','site'].includes(n.kind) ? 0
-    : ['host','platform'].includes(n.kind) ? 1 : ['database','job'].includes(n.kind) ? 3 : 2
+    : ['host','platform'].includes(n.kind) || n.evidence==='proxy-routes' ? 1 : ['database','job'].includes(n.kind) ? 3 : 2
   const all = [...new Map(model.nodes.map(n => [n.key, n])).values()]
   const branches = siteBranches(all,scan.graph.edges,proofs)
   const [focus, change] = useState()
@@ -191,7 +192,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
         if(from.rect.left>to.rect.left) [from,to]=[to,from]
         const same=from.rect.left===to.rect.left
         if(compact && !active) continue
-        if(!compact && same && !active && from.kind!=='domain' && type!=='跳转') continue
+        if(!compact && same && !active && type==='承载') continue
         const x=from.rect.right-box.left,y=from.rect.top+from.rect.height/2-box.top
         const u=(same?to.rect.right:to.rect.left)-box.left,v=to.rect.top+to.rect.height/2-box.top
         const ok=from.latest?.State==='ok' && to.latest?.State==='ok'
@@ -207,7 +208,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
           const mid=(x+u)/2
           d=`M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
         }
-        paths.push({d,active,ok,type})
+        paths.push({d,active,ok,type,reverse:from.key!==a})
       }
       draw(paths.sort((a,b)=>Number(a.active)-Number(b.active)))
     }
@@ -224,7 +225,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     board.current.parentElement.scrollTo(0,0)
   }
   return <>
-    <div className="between"><b>站点拓扑</b><small>实线为依赖，虚线为配置或承载 · 选中查看关联</small></div>
+    <small>实线为依赖，虚线为配置或承载。选择节点查看关联与读数。</small>
     {!query && branches.length > 1 && <div className="siteChoices" role="group" aria-label="按站点查看">
       <select aria-label="选择站点入口" value={branch?.site.key || ''} onChange={e=>switchSite(e.target.value)}>
         <option value="">全部资源 · {all.length}</option>
@@ -248,16 +249,16 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
       }}>{['入口','主机','应用','数据'][sections.indexOf(g.title)]} {g.items.length}</button>)}
     </div>}
     <div className="siteScroll"><div className="siteMap" ref={board}>
-      <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.ok}/>)}</svg>
+      <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.ok} data-reverse={l.reverse}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g.items.length}</small>
         {g.items.map(n=>card(n))}
       </section>)}
     </div></div>
-    {adjacent.size>1 && <div className="row"><b>{node.name}</b>
+    {adjacent.size>1 && <div className="row relatedNodes" aria-label="当前节点的直接关联">
       {[...edges.values()].filter(e=>e.a===node.key || e.b===node.key).map(({a,b,type})=>{
         const other=nodes.find(n=>n.key===(a===node.key ? b : a))
         return other && <button key={other.key} onClick={()=>set(other.key)}>
-          {a===node.key ? type+' → '+other.name : '← '+other.name+' · '+type}
+          {(type==='依赖' ? (a===node.key?'依赖':'依赖它的服务') : type==='承载' ? (a===node.key?'承载':'运行于') : type==='跳转' ? (a===node.key?'跳转至':'来自') : '配置关联')+' · '+(other.evidence==='proxy-routes'?'反向代理':kinds[other.kind])+' · '+other.name}
         </button>
       })}
     </div>}
@@ -275,7 +276,8 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   }, [node.key])
   function inspect(key) {
     set(key)
-    if (!siteMap && getComputedStyle(panel.current).position === 'static') panel.current.scrollIntoView({ block: 'nearest' })
+    if (siteMap) requestAnimationFrame(()=>panel.current?.scrollIntoView({block:'nearest'}))
+    else if (getComputedStyle(panel.current).position === 'static') panel.current.scrollIntoView({ block: 'nearest' })
   }
   const hasMatch = (p) => p.chain.some((n) => matches(n, query))
   const links = model.links.filter(hasMatch)
@@ -291,6 +293,9 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   const Icon = icons[node.kind]
   function card(n, cross = false) {
     const Glyph = icons[n.kind]
+    const slow = siteMap && n.kind==='site' && n.latest?.State==='ok' && n.latest.MS>=siteSpeed[0]
+    const status = slow ? '可访问，偏慢' : siteMap && n.latest?.State==='unknown' ? coverageLabel(n)
+      : ({ ok:'正常', bad:'异常', warn:'需关注', unknown:'未知' }[n.latest?.State] || '待验证')
     return (
       <button
         key={n.key}
@@ -301,11 +306,11 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         onClick={() => inspect(n.key)}
       >
         <Glyph />
-        <small>{cross || n.provider ? origin(n) : kinds[n.kind]}</small>
+        <small>{siteMap && n.evidence==='proxy-routes'?'反向代理':cross || n.provider ? origin(n) : kinds[n.kind]}</small>
         <b>{n.name}</b>
-        <small className={n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
+        <small className={slow ? 'signal-warn' : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {n.checks?.length && n.latest && !scan.trial
-            ? ({ ok: '正常', bad: '异常', warn: '需关注', unknown: '未知' }[n.latest.State] || '待验证')
+            ? status
             : describe(n, scan)}
         </small>
       </button>

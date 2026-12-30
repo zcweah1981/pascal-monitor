@@ -668,8 +668,6 @@
   .siteGrid .scanDetail > small:first-child {display:none}
 }
 
-.dailyMonitor .briefProject > .item {width:100%;gap:16px}
-.dailyMonitor .briefProject .reference {flex:none; min-width:170px}
 .siteMap .scanNode:has(.signal-ok) svg {color:var(--good)}
 .siteMap .scanNode:has(.signal-warn) svg {color:var(--warn)}
 .siteMap .scanNode:has(.signal-bad) svg {color:var(--bad)}
@@ -677,9 +675,6 @@
 .siteMap .scanNode small:last-child {font-size:11px}
 .siteMap .scanNode small:last-child::before {content:'● ';font-size:9px}
 @container content (max-width:700px) {
-  .dailyMonitor .briefProject > .item {flex-wrap:wrap;gap:6px}
-  .dailyMonitor .briefProject .projectSpark {display:none}
-  .dailyMonitor .briefProject .reference {order:3;width:100%}
   .metricBody,.metricRange,.incidentSteps {min-width:0;overflow-wrap:anywhere}
 }
 
@@ -726,3 +721,53 @@
 .reference .readingHelp {display:none}
 .reference:is(:focus,:hover) .readingHelp {display:block;position:absolute;z-index:4;background:var(--bg);border:1px solid currentColor;padding:10px;max-width:min(250px,65vw);transform:translateY(-100%);white-space:normal}
 .projectHeading {font-size:1.3rem;font-weight:700;max-width:100%}
+.dailyMonitor .briefing {background:linear-gradient(110deg,var(--tinted),var(--bg));padding:20px}
+.dailyMonitor .briefing h2,.dailyMonitor .briefing p {margin:0}
+.dailyMonitor .briefing p {margin-top:5px;color:var(--sub)}
+.briefIssues .incidentSteps {padding:0 10px}
+.briefIssues .incidentSteps[open] {padding-bottom:14px;background:var(--soft)}
+.briefTools {margin:8px 0}
+.briefLine,.issueLine,.metricList .metricLine {
+  display:grid;grid-template-columns:minmax(0,1.5fr) 1fr 1fr 1fr;align-items:center;
+  gap:16px;width:100%;text-align:left;padding:14px 10px;overflow-wrap:anywhere
+}
+.issueLine {grid-template-columns:1.5fr 1fr 1fr auto}
+.issueLine:last-child,.briefLine {border-bottom:1px solid var(--line)}
+.issueLine > span:last-child,.relatedNodes button {color:var(--accent)}
+.briefHead {color:var(--sub);font-size:13px;background:var(--soft);margin-top:12px}
+.briefLine small,.candidateCard small {display:block}
+.briefSpark {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.briefSpark .spark {width:82px;height:28px}
+.live button.briefLine:hover,.metricList .metricLine[aria-expanded=true],.metricBody {background:var(--soft)}
+.metricList .metricLine {grid-template-columns:1.35fr 1fr 1.15fr 1fr}
+.metricLine > *,.briefLine > *,.hostBar,.hostActions {min-width:0}
+.metricBody {padding:12px}
+.metricLine .reference {max-width:220px}
+.scanTabs.hostBar {position:relative;display:flex;overflow-x:auto;flex-wrap:nowrap;max-width:100%}
+.hostBar button {flex:none;white-space:nowrap}
+.hostBar b {padding:2px 6px;border-radius:12px;background:var(--tinted);color:var(--accent)}
+.hostReview {max-width:none}
+.hostHints {display:grid;gap:5px}
+.hostHints > .row:empty,.hostHints:empty {display:none}
+.hostActions {display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.candidateCard,.decisionBar {border:1px solid var(--line);border-radius:12px;padding:0 10px;margin-bottom:8px}
+.candidateCard > summary {display:flex;align-items:center;gap:12px;overflow-wrap:anywhere}
+.candidateCard > summary span:last-child {margin-left:auto}
+.candidateCard > summary::after {content:'▾';color:var(--sub)}
+.candidateCard[open] > summary::after {content:'▴'}
+.decisionBar {position:sticky;bottom:8px;background:var(--bg);z-index:2;padding:12px}
+.decisionBar .primary {margin-left:auto}
+.siteMap > svg > path[data-reverse=true] {animation-direction:reverse}
+.siteMap .scanNode {background:var(--bg);border-radius:12px;gap:4px 8px}
+.siteMap .scanNode[aria-pressed=true] {background:var(--tinted)}
+.relatedNodes {max-height:110px;overflow:auto}
+.relatedNodes button {background:var(--soft);padding:6px 10px;border-radius:8px;overflow-wrap:anywhere}
+@container content (max-width:760px) {
+  .briefLine,.issueLine,.metricList .metricLine {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;font-size:13px;padding:12px 4px}
+  .metricList .briefHead,.briefHead,.briefSpark .spark {display:none}
+  .dailyMonitor .briefLine > span:nth-child(even),.issueLine > span,.metricLine > span:nth-child(even) {text-align:right}
+  .metricLine .reference {min-width:0;font-size:11px}
+  .live .event.metricList {padding:8px}
+  .decisionBar {position:static}
+  .candidateCard > summary {gap:6px}
+}

@@ -28,8 +28,8 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   const cloud = initial === '@sources'
   const manualPage = initial === '@manual' || initial === '@website'
   const home = page === 'daily'
-  const [tab, selectHost] = useState(initial.startsWith('@agent/') ? initial.slice(7) : initial === '@results' ? '@results' : '')
-  const device = active.find(d => d.Host === tab)
+  const [choice, selectHost] = useState(initial === '@pending' ? null : initial.startsWith('@agent/') ? initial.slice(7) : initial === '@results' ? '@results' : '')
+  const hostBar = React.useRef(null)
   const jobs = {
     '主机与端口': ['health_tcp', 'health_http'],
     '数据库与缓存': ['postgres', 'redis', 'queue', 'pg_queue'],
@@ -57,6 +57,14 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   if (desk && !home && !manualPage && !cloud)
     for (const n of deskRows(catalog,scans,sources,desk))
       if (n.host && pendingReview(n)) hostPending.set(n.host,(hostPending.get(n.host)||0)+1)
+  const tab = choice ?? active.find(d=>hostPending.has(d.Host))?.Host ?? active[0]?.Host ?? ''
+  const device = active.find(d => d.Host === tab)
+  useEffect(()=>{
+    if (choice === null && desk && scans.length && tab) selectHost(tab)
+    const bar = hostBar.current
+    const current = bar?.querySelector('[aria-pressed=true]')
+    if (current) bar.scrollLeft = current.offsetLeft - (bar.clientWidth-current.offsetWidth)/2
+  },[tab,choice,desk,scans.length])
   const hasSources = sources.length > 0 || active.length > 0
   const pending = sources.filter((s) => !s.stale)
   const fresh = additions(catalog, pending)
@@ -212,12 +220,17 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             </details>
           )}
         </> : <>
-          <div className="scanTabs" aria-label="选择服务器">
+          <div className="scanTabs hostBar" ref={hostBar} aria-label="选择服务器">
             <button aria-pressed={!tab} onClick={() => selectHost('')}>＋ 安装 Agent</button>
-            {active.map(d => <button key={d.Host} aria-pressed={d.Host === tab} onClick={() => selectHost(d.Host)}>
-              {d.Host} · {d.State === 'online' ? '在线' : d.State === 'pending' ? '待配对' : d.State === 'paired' ? '等待心跳' : '离线'}
-              {hostPending.has(d.Host) && <b className="warn"> · 待确认 {hostPending.get(d.Host)}</b>}
-            </button>)}
+            {active.map(d => {
+              const status=d.State==='online'?'在线':d.State==='pending'?'待配对':d.State==='paired'?'等待心跳':'离线'
+              const count=hostPending.get(d.Host)
+              return <button key={d.Host} aria-label={d.Host+' · '+status+(count?' · 待确认 '+count:'')} aria-pressed={d.Host===tab} onClick={()=>selectHost(d.Host)}>
+                <span className={d.State==='online'?'good':'warn'}>●</span> {d.Host}
+                {d.State!=='online' && ' · '+status}
+                {count && <b>{count}</b>}
+              </button>
+            })}
           </div>
           {!tab && <>
             <p>选择安装方式。在自己的 Linux 服务器上执行，无需提交 SSH 私钥或 root 密码。</p>
@@ -228,13 +241,12 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
                 <button className="border" onClick={() => add('pair', '', true)}>获取安装说明</button></section>
             </div>
           </>}
-          {device && <section className="taskSummary">
-            <div className="between"><h2>{device.Host}</h2>
+          {device && <section className="hostActions">
+            <div className="between row"><small>{device.State==='online'?'在线':'未连接'} · {device.Received ? '最近发现 '+new Date(device.Received*1000).toLocaleString() : '等待首次发现'}</small>
               <button className="border" disabled={device.State !== 'online' || device.Rescan === 'pending'} onClick={() => rescan([device.Host])}>
                 {device.Rescan === 'pending' ? '正在发现…' : '重新发现'}
               </button>
             </div>
-            <small>{device.Received ? '最近发现 ' + new Date(device.Received * 1000).toLocaleString() : '等待首次发现'}{device.Resources > 0 && ' · 已监控 ' + device.Monitored + ' / ' + device.Resources + ' 项'}</small>
             <div className="row"><b>Agent 管理</b>
               {device.State !== 'pending' && <button onClick={() => add('maintenance', device.Host)}>运行与维护</button>}
               <button onClick={() => add('rotate', device.Host)}>重新配对</button>

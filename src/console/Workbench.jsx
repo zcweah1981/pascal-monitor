@@ -2,12 +2,12 @@ import React, { useState, useEffect } from 'react'
 import { ArrowRight } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import { Topology } from './Discovery.jsx'
-import { describe, kinds, routes } from './discovery.js'
-import { IncidentBody, Reference, referenceGrade, Trend, summary, when } from './Monitor.jsx'
+import { kinds, routes } from './discovery.js'
+import { IncidentBody, MetricCells, referenceGrade, Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
-const tabs = { 拓扑图: '拓扑图', 明细表: '资源明细', 性能: '性能趋势', 事件记录: '事件记录' }
+const tabs = { 拓扑图: '站点拓扑', 明细表: '资源明细', 性能: '性能趋势', 事件记录: '事件记录' }
 const rules = { authorization: '平台授权', offline: '设备离线', expiry: '注册到期', 'tls-expiry': '证书到期', check: '监控检查' }
 function ResourcePicker({ nodes, value, choose, compare }) {
   return (
@@ -467,6 +467,10 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
   const resource = monitored.find(n => n.key === (metric || focus)) || services[0] || monitored[0]
   const peer = monitored.find(n => n.key === against && n.key !== resource?.key)
   const valid = board != null
+  const selectedRow = React.useRef(null)
+  useEffect(()=>{
+    if (valid && view==='性能' && metric) selectedRow.current?.scrollIntoView({block:'nearest'})
+  },[valid,view,metric])
   return (
     <>
       <div className="scanTabs">
@@ -502,7 +506,7 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
         <>
           {view === '拓扑图' && <div className="between scanGroups">
             <div>
-              {!!services.length && <strong>公网入口 · {summary(services)} </strong>}
+              {!!services.length && <strong>公网入口 · {summary(services)==='访问偏慢'?'可访问，响应偏慢':summary(services)} </strong>}
               {!!inside.length && <strong>内部服务 · {summary(inside)}</strong>}
               {!services.length && !inside.length && <strong>{recent.length} / {monitored.length} 项检查有读数</strong>}
               {!!waiting.length && <p role="status">已接入，等待首次网站检测 · {waiting.map(n => n.name).join('、')}。解析、证书和访问结果分别更新。</p>}
@@ -549,13 +553,19 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
           )}
           {view === '性能' &&
             (resource ? (
-              <section className="event">
+              <section className="event metricList">
+                <small>参考范围帮助判断变化，告警按实际策略触发。展开一行可查看趋势并对照其他资源。</small>
+                <div className="metricLine briefHead"><span>指标与资源</span><span>最新读数</span><span>参考范围</span><span>当前判断</span></div>
                 {[...monitored].sort((a,b)=>priority(b)-priority(a)).map(n => <React.Fragment key={n.key}>
-                <button className="item between" aria-expanded={n === resource && metric !== null}
+                <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}
                   onClick={() => {pick(n === resource && metric !== null ? null : n.key); compare('')}}>
-                  <b>{n.name}</b> <Reference node={n}/> <span>{kinds[n.kind]} · {referenceGrade(n) ? summary([n]) : describe(n)} {n === resource && metric !== null ? '▴' : '▾'}</span>
+                  <MetricCells node={n} alert={incidents.some(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
                 </button>
                 {n === resource && metric !== null && <div className="metricBody">
+                <div className="row">
+                  <button onClick={()=>openView('拓扑图',resource)}>定位拓扑</button>
+                  <button onClick={()=>openView('明细表',resource)}>资源明细</button>
+                </div>
                 {monitored.length > 1 && <div className="row">
                   <label>对照资源 <ResourcePicker compare nodes={monitored.filter(n=>n.key !== resource.key)}
                     value={peer?.key || ''} choose={compare} /></label>

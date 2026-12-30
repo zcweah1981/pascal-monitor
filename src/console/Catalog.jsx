@@ -378,7 +378,7 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
 
 function Library({ workbench, rescan, startReview, catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
   const { resources, projects, edges, generation, inactive = [] } = catalog
-  const link = page === 'projects' && /^@impact\/([^/]+)\/(.+)$/.exec(initial)
+  const link = page === 'projects' && /^@(?:impact|metric)\/([^/]+)\/(.+)$/.exec(initial)
   const linkedProject = link && projects.find(p => p.id === link[1])
   const focus = link
     ? resources.find(r => r.key === link[2] && linkedProject && r.projects.includes(linkedProject.title))
@@ -401,7 +401,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
   const id = start?.id || ''
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
   const [key, select] = useState(focus?.key || '')
-  const [view, switchView] = useState(page === 'projects' ? (!focus && id && workbench.view || '拓扑图') : '明细表')
+  const [view, switchView] = useState(page === 'projects' ? (focus && initial.startsWith('@metric/') ? '性能' : !focus && id && workbench.view || '拓扑图') : '明细表')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
   const [coverage, setCoverage] = useState(initial === '@coverage/gaps' ? '监控盲区' : '')
@@ -767,6 +767,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
                   查看性能
                 </button>
               )}
+              {health?.active.has(node.key) && <button onClick={()=>go('events',health.active.get(node.key).ID)}>查看事件</button>}
               {node.checks.length > 0 && (
                 <small>最近检查 · {node.latest?.At ? new Date(node.latest.At*1000).toLocaleString() : '等待采样'}</small>
               )}

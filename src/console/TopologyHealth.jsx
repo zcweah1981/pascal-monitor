@@ -59,8 +59,8 @@ export function ProjectEffects({ node, catalog, event, go, collapsed=false }) {
     {effects.map(({title,status,key,chain,count}) => {
       const project = catalog.projects.find(p => p.title === title)
       return project && <button key={project.id} onClick={() => go('projects',key ? '@impact/'+project.id+'/'+key : project.id)}>
-        <span>{scopeLabel(project)} · <span className={priority(status)<2?'warn':''}>{status}</span>{count>1 && '（共 '+count+' 个入口）'} →
-          {chain && <small> · {chain}</small>}
+        <span>{scopeLabel(project)} · <span className={priority(status)<2?'warn':''}>{status}</span>{count>1 && '（共 '+count+' 个入口）'}
+          {count>0 && chain && <small> · {chain}</small>}
         </span>
       </button>
     })}

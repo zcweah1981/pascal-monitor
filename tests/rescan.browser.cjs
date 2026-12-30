@@ -162,7 +162,7 @@ async function flow(browser) {
     assert.deepEqual(await page.getByLabel('时间范围',{exact:true}).evaluateAll(xs=>xs.map(x=>x.value)),['24','24'])
     await click('事件记录')
     await page.getByText('故障时间线',{exact:true}).waitFor()
-    await click('拓扑图')
+    await click('站点拓扑')
     await click('历史回放')
     await click('回到当前')
     await nav(page,'今日简报')
@@ -509,7 +509,7 @@ async function flow(browser) {
     await page.getByRole('button',{name:/east · 待配对/}).click()
     await page.getByText(/草稿包含其他来源/).waitFor()
     assert.equal(await page.getByText('取消失效选择').count(),0)
-    assert(await button(page,'预览已选项目').isDisabled())
+    assert(await button(page,'预览并确认').isDisabled())
     await page.getByRole('button',{name:/west · 在线/}).click()
     assert(await check.isChecked())
     await check.uncheck()
@@ -759,7 +759,7 @@ async function flow(browser) {
         await button(incident,'确认告警').waitFor({state:'hidden'})
         return
       }
-      await click('查看影响路径')
+      await page.locator('.briefIssues .issueLine').first().click()
       await page.locator('.incidentSteps .impactPanel').waitFor()
       await click('处理与投递记录')
       const panel = page.locator('.impactPanel')
@@ -904,7 +904,7 @@ async function flow(browser) {
       await page.locator('summary').filter({hasText:'就绪探针'}).first().click()
       await page.getByText(/累计补传 1 项/).first().waitFor()
       await page.getByText(/HTTP 200 · 7 ms/).first().waitFor()
-      await click('拓扑图')
+      await click('站点拓扑')
       await click('历史回放')
       await page.getByLabel('回放时间').fill(String((await catalog()).events[0].Opened))
       await page.getByText(/HTTP 503 · 7 ms/).first().waitFor()
@@ -945,7 +945,7 @@ async function flow(browser) {
       await page.getByText('部署、任务与平台授权').click()
       await page.locator('summary').filter({hasText:'报表队列'}).first().click()
       await page.getByText('当前待处理 2 项').first().waitFor()
-      await click('拓扑图')
+      await click('站点拓扑')
       await click('历史回放')
       await page.getByLabel('回放时间').fill(String(incident.Opened))
       await page.getByText('当前待处理 7 项').first().waitFor()
@@ -1094,6 +1094,7 @@ async function flow(browser) {
     await send('failure',run)
     await page.reload()
     stage = 'monitor coverage'
+    await page.locator('summary').filter({hasText:'监控覆盖与通知'}).click()
     await page.getByText(/已设监控 · 1\/1 个项目/).waitFor()
     await page.getByText(/未启用可用渠道/).waitFor()
     await layout(page)
@@ -1102,13 +1103,13 @@ async function flow(browser) {
       const id = (await catalog()).events[0].ID
       assert.equal((await ctx.request.post(url+'/test/overflow')).status(),204)
       await page.reload()
-      await page.getByText('待处理 · 1002 组').waitFor()
+      await page.getByText(/1002 组活动告警/).waitFor()
       await click('下一页')
       await page.getByText('2 / 101 · 共 1002 项').waitFor()
       await page.setViewportSize({width:390,height:844})
       await layout(page)
       await click('上一页')
-      await click('查看影响路径')
+      await page.locator('.briefIssues .issueLine').first().click()
       await page.locator('.incidentSteps .impactPanel').waitFor()
       await click('处理与投递记录')
       await page.locator('.impactPanel').waitFor()
@@ -1119,8 +1120,15 @@ async function flow(browser) {
       await ctx.close()
       return
     }
+    stage = '简报定位资源并返回'
+    await page.locator('.briefIssues .issueLine').first().click()
+    await button(page,'查看性能').first().click()
+    await page.locator('.metricLine[aria-expanded=true]').waitFor()
+    await button(page,'定位拓扑').first().click()
+    await page.locator('.siteMap .scanNode[aria-pressed=true]').waitFor()
+    await nav(page,'今日简报')
     stage = 'event drilldown'
-    await click('查看影响路径')
+    await page.locator('.briefIssues .issueLine').first().click()
     await page.locator('.incidentSteps .impactPanel').waitFor()
     await click('处理与投递记录')
     await page.locator('.impactPanel').waitFor()
@@ -1174,6 +1182,9 @@ async function flow(browser) {
     await page.locator('.impactPanel').waitFor()
     assert((await catalog()).events[0].Ended>0)
     await nav(page,'今日简报')
+    await page.getByRole('button',{name:/24 小时恢复 1 次/}).click()
+    await page.locator('.dailyMonitor summary').filter({hasText:/生成周报.*恢复/}).first().waitFor()
+    await page.locator('summary').filter({hasText:'监控覆盖与通知'}).click()
     await page.getByText(/近 24 小时新增 1 条 · 恢复 1 条/).waitFor()
     await layout(page)
     stage = 'member permissions'
@@ -1208,7 +1219,7 @@ async function flow(browser) {
       const preview = await post('web-preview',{name:current.projects[0].id,
         generation:current.generation,target:'https://service.example/ready'})
       await post('web-confirm',{previewId:preview.Plan.id})
-      for (let i = 1; i <= 11; i++) {
+      for (let i = 1; i <= 21; i++) {
         await post('project-create',{title:'Case '+i,generation:(await catalog()).generation})
       }
       await nav(page,'项目')
@@ -1221,18 +1232,18 @@ async function flow(browser) {
       await page.getByLabel('筛选网站入口').selectOption({label:'无网站入口'})
       await click('按项目名称排序')
       const rows = page.locator('.records tbody tr')
-      assert.equal(await rows.count(),10)
+      assert.equal(await rows.count(),20)
       await button(rows.first(),'Case 1').waitFor()
       await click('下一页')
-      await button(rows.first(),'Case 11').waitFor()
+      await button(rows.first(),'Case 21').waitFor()
       assert.equal(await rows.count(),1)
       await click('按项目名称排序')
-      assert.equal(await rows.count(),10)
-      await button(rows.first(),'Case 11').waitFor()
+      assert.equal(await rows.count(),20)
+      await button(rows.first(),'Case 21').waitFor()
       await query.fill('no-project-found')
       await page.getByText('没有匹配的记录').waitFor()
       await query.fill('')
-      await page.getByText('12 条记录').waitFor()
+      await page.getByText('22 条记录').waitFor()
       await layout(page)
       stage = 'catalog loading and retry'
       const endpoint = url + '/api/console/v1/catalog'

@@ -691,7 +691,7 @@ function App() {
   function go(p, focus = '', record = true, notice = '') {
     if (record && page==='projects' && target && data?.Space)
       history.replaceState({workbench:{...workbench.current}},'')
-    if (p!=='projects' || !focus || focus.startsWith('@impact/') || workbench.current.space!==data?.Space)
+    if (p!=='projects' || !focus || /^@(impact|metric)\//.test(focus) || workbench.current.space!==data?.Space)
       workbench.current={space:data?.Space}
     if (!record && p==='projects' && history.state?.workbench?.space===data?.Space && data?.Space)
       workbench.current={...history.state.workbench}
