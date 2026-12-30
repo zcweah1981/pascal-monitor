@@ -1,6 +1,33 @@
+import { projectNodes, projectReadings, referenceGrade, summary } from '../src/console/projectHealth.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { briefing, consoleLink, coverageLabel } from '../src/console/briefing.js'
+
+test('项目和简报使用同一台承载主机，不影响其他环境，也不改变归属', () => {
+  const item = (kind, host, projects, latest) => ({kind, host, projects, checks:[{}], latest})
+  const site = item('site','one',['生产'],{State:'ok',MS:1500})
+  const host = item('host','one',[],{State:'ok',CPU:82})
+  const testHost = item('host','two',['测试'],{State:'bad'})
+  const resources = [site,host,testHost]
+  const prod = projectReadings(projectNodes(resources,{title:'生产'}))
+  assert.equal(prod.internal,'超出参考范围')
+  assert.equal(prod.status,'访问偏慢')
+  assert.equal(prod.target,host)
+  assert.equal(projectReadings(projectNodes(resources,{title:'测试'})).internal,'异常')
+  assert.deepEqual(host.projects,[])
+  assert.equal(summary([item('job','one',[],{State:'unknown',Text:'按需任务'})]),'按需等待')
+  assert.equal(summary([item('host','one',[],null)]),'待验证')
+})
+
+test('参考线只解释有效读数，网站与证书方向相反，外部失败优先', () => {
+  const site={kind:'site',checks:[{}],latest:{State:'ok',MS:1000}}
+  assert.equal(referenceGrade(site).grade,2)
+  assert.equal(referenceGrade({...site,latest:{State:'ok',MS:500}}).grade,1)
+  assert.equal(summary([{...site,vantages:[{State:'online',Latest:{State:'bad'}}]}]),'外部异常')
+  assert.equal(referenceGrade({kind:'certificate',latest:{Days:7}}).grade,2)
+  assert.equal(referenceGrade({kind:'certificate',latest:{Days:31}}).grade,0)
+  assert.equal(referenceGrade({kind:'container',latest:{State:'unknown',CPU:99}}),null)
+})
 
 test('用户可见故障优先，同组按项目去重，恢复不占待办', () => {
   const resources = [

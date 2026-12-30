@@ -253,12 +253,12 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
                 {device.Rescan === 'pending' ? '正在发现…' : '重新发现'}
               </button>
             </div>
-            <details key={device.Host}><summary>Agent 管理</summary><div className="row">
+            <div key={device.Host} className="row"><b>Agent 管理</b>
               {device.State !== 'pending' && <button onClick={() => add('maintenance', device.Host)}>运行与维护</button>}
               <button onClick={() => add('rotate', device.Host)}>重新配对</button>
               {!!device.Expires && <button onClick={() => add('cancel-pair', device.Host)}>取消配对</button>}
               {!!device.Revision && <button onClick={() => go('discovery', device.Host)}>发现快照</button>}
-            </div></details>
+            </div>
           </section>}
           {tab && !device && tab !== '@results' && <p>该设备已不可用，请选择其他服务器。</p>}
         </>}

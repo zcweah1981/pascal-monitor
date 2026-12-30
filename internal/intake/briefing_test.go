@@ -50,7 +50,7 @@ func TestDailyBrief(t *testing.T) {
 	if len(b.Recurring) != 1 || b.Recurring[0].Count != 1002 || len(read("admin", "b", "daily", "").Brief.Recurring) != 0 {
 		t.Fatal("recurring scope or window", b.Recurring)
 	}
-	if len(c.Events) != 1000 || b == nil || b.Opened != 1003 || b.Recovered != 1001 || b.Active != 2 || b.Ongoing != 1 || b.Groups != 1 || b.Expiry != 1 {
+	if len(c.Events) != 1000 || b == nil || b.Opened != 1003 || b.RecoveryGroups != 1 || b.Recovered != 1001 || b.Active != 2 || b.Ongoing != 1 || b.Groups != 1 || b.Expiry != 1 {
 		t.Fatalf("counts %+v", b)
 	}
 	if n := b.Notifications; n == nil || n.Enabled != 1 || n.Unavailable != 1 || n.Failed != 0 || n.Uncertain != 1 {

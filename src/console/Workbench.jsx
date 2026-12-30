@@ -3,7 +3,8 @@ import { ArrowRight } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import { Topology } from './Discovery.jsx'
 import { kinds, routes } from './discovery.js'
-import { IncidentBody, MetricCells, referenceGrade, Trend, summary, when } from './Monitor.jsx'
+import { projectReadings, referenceGrade } from './projectHealth.js'
+import { IncidentBody, MetricCells, Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
@@ -453,17 +454,21 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
   }, [space, project.id, hours, gen, refresh])
   const monitored = list.filter((n) => n.checks.length)
   const recent = monitored.filter((n) => n.latest?.At)
-  const services = monitored.filter((n) => n.kind === 'site')
-  const inside = monitored.filter((n) => ['container', 'systemd', 'database', 'host'].includes(n.kind))
+  const {sites:services,inside,internal,status} = projectReadings(list)
   const waiting = services.filter(n => !n.latest?.At)
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
   const outside = incidents.filter(e=>!board?.Timeline?.some(t=>t.ID===e.ID))
   function priority(n) {
-    if (incidents.some(e=>e.Key===n.key) || n.latest?.State==='bad') return 6
+    if (incidents.some(e=>e.Key===n.key) || ['异常','外部异常'].includes(summary([n]))) return 6
     if (n.latest?.State==='warn') return 5
+    if (['待验证','按需等待','状态未知'].includes(summary([n]))) return -1
     return (referenceGrade(n)?.grade || 0)*2 || (n.kind==='site' ? 1 : 0)
   }
+  const sorted = view==='性能' ? [...monitored].sort((a,b)=>priority(b)-priority(a)) : []
+  const attention = sorted.filter(n=>priority(n)>1)
+  const delayed = sorted.filter(n=>priority(n)<0)
+  const slowCount = services.filter(n=>summary([n])==='访问偏慢').length
   const resource = monitored.find(n => n.key === (metric || focus)) || services[0] || monitored[0]
   const linked = new Set()
   for (const {from,to} of catalog.edges || []) {
@@ -514,8 +519,8 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
         <>
           {view === '拓扑图' && <div className="between scanGroups">
             <div>
-              {!!services.length && <strong>公网入口 · {summary(services)==='访问偏慢'?'可访问，响应偏慢':summary(services)} </strong>}
-              {!!inside.length && <strong>内部服务 · {summary(inside)}</strong>}
+              {!!services.length && <strong>公网入口 · {status==='访问偏慢'?'可访问，响应偏慢':status} </strong>}
+              {!!inside.length && <strong>内部服务 · {internal}</strong>}
               {!services.length && !inside.length && <strong>{recent.length} / {monitored.length} 项检查有读数</strong>}
               {!!waiting.length && <p role="status">已接入，等待首次网站检测 · {waiting.map(n => n.name).join('、')}。解析、证书和访问结果分别更新。</p>}
             </div>
@@ -562,9 +567,11 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
           {view === '性能' &&
             (resource ? (
               <section className="event metricList">
-                <small>参考范围帮助判断变化，告警按实际策略触发。展开一行可查看趋势并对照其他资源。</small>
+                <h3>性能体检 · {attention.length ? attention.length+' 项需关注' : delayed.length===sorted.length?'等待有效读数':'已读指标未见异常'}{!!delayed.length && ' · '+delayed.length+' 项等待或缺少读数'}</h3>
+                {!!attention.length && <p>先看 {attention[0].name} · {incidents.some(e=>e.Key===attention[0].key)?'有活动告警':summary([attention[0]])}。{!!slowCount && slowCount+' 个入口可访问但偏慢。'}</p>}
+                <small>颜色表示健康参考范围。告警按实际策略触发，展开查看条件和历史趋势。</small>
                 <div className="metricLine briefHead"><span>指标与资源</span><span>最新读数</span><span>参考范围</span><span>当前判断</span></div>
-                {[...monitored].sort((a,b)=>priority(b)-priority(a)).map(n => <React.Fragment key={n.key}>
+                {sorted.map(n => <React.Fragment key={n.key}>
                 <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}
                   onClick={() => {pick(n === resource && metric !== null ? null : n.key); compare('')}}>
                   <MetricCells node={n} policy={board.Effective?.[n.key]} alert={incidents.some(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
@@ -574,11 +581,11 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
                   <button onClick={()=>openView('拓扑图',resource)}>定位拓扑</button>
                   <button onClick={()=>openView('明细表',resource)}>资源明细</button>
                 </div>
-                {monitored.length > 1 && <div className="row">
+                {monitored.length > 1 && <details key={resource.key}><summary>对照其他资源</summary><div className="row">
                   <label>对照资源 <ResourcePicker compare nodes={monitored.filter(n=>n.key !== resource.key).sort((a,b)=>similarity(b)-similarity(a))}
                     value={peer?.key || ''} choose={compare} /></label>
                   <small>同一时段对照各自的单位与峰值。同步波动只是排查线索。</small>
-                </div>}
+                </div></details>}
                 <Trend key={resource.key} policy={board.Effective?.[resource.key]} {...{ resource, space, request }} expanded
                   shared={{period, changePeriod,resolution,precision}} />
                 {peer && <>

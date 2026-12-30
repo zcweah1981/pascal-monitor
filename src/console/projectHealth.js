@@ -1,0 +1,44 @@
+import { coverageLabel, siteSpeed } from './briefing.js'
+
+export function projectNodes(resources,project) {
+  const owned = resources.filter(n=>n.projects.includes(project.title))
+  const hosts = new Set(owned.map(n=>n.host).filter(Boolean))
+  return [...owned,...resources.filter(n=>n.kind==='host' && hosts.has(n.host || n.name) && !owned.includes(n))]
+}
+
+// 仅供阅读趋势，告警始终以服务端策略为准。
+const bands = {CPU:[75,90], Memory:[80,90], Disk:[80,95], MS:siteSpeed, Days:[30,7]}
+export function referenceGrade(node,metric,last) {
+  const key = metric || (node.kind === 'site' ? 'MS' : node.kind === 'certificate' ? 'Days' : ['host','container'].includes(node.kind) ? 'CPU' : '')
+  const x = last ?? node?.latest?.[key]
+  if (!bands[key] || !Number.isFinite(x) || (!metric && node.latest.State === 'unknown')) return null
+  const [a,b] = bands[key], days = key === 'Days'
+  const grade = days ? x <= b ? 2 : x <= a ? 1 : 0 : x >= b ? 2 : x >= a ? 1 : 0
+  return {key,x,a,b,days,grade}
+}
+export function projectReadings(nodes) {
+  const sites = nodes.filter(n=>n.kind==='site' && n.checks.length)
+  const inside = nodes.filter(n=>n.checks.length && !['site','domain','certificate'].includes(n.kind))
+  const internal=inside.length ? summary(inside) : '无内部检查'
+  const status=sites.length ? summary(sites) : '无入口检查'
+  const slowest=sites.filter(n=>n.latest?.State==='ok' && Number.isFinite(n.latest.MS)).sort((a,b)=>b.latest.MS-a.latest.MS)[0]
+  const risks=['异常','外部异常','有风险','超出参考范围']
+  const target=risks.includes(status) ? sites.find(n=>summary([n])===status)
+    : risks.includes(internal) ? inside.find(n=>summary([n])===internal)
+    : status==='访问偏慢' ? slowest : null
+  return {sites,inside,internal,status,slowest,target}
+}
+
+export function summary(nodes) {
+  const active = nodes.filter((n) => n.checks.length)
+  if (!active.length) return '仅登记'
+  if (active.some((n) => n.latest?.State === 'bad')) return '异常'
+  if (active.some((n) => n.vantages?.some((v) => v.State === 'online' && v.Latest?.State === 'bad'))) return '外部异常'
+  if (active.some((n) => n.latest?.State === 'warn')) return '有风险'
+  if (active.some((n) => n.latest?.State === 'unknown' && coverageLabel(n) !== '按需等待')) return '状态未知'
+  if (active.every(n => coverageLabel(n) === '按需等待')) return '按需等待'
+  if (!active.every(n=>n.latest)) return '待验证'
+  if (active.some(n=>n.kind==='site' && referenceGrade(n)?.grade)) return '访问偏慢'
+  if (active.some(n=>referenceGrade(n)?.grade)) return '超出参考范围'
+  return '正常'
+}

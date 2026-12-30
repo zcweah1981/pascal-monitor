@@ -18,6 +18,7 @@ import { Links } from './Links.jsx'
 import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
 import React, { useEffect, useState } from 'react'
+import { projectNodes } from './projectHealth.js'
 import { Discovery, Table, Topology } from './Discovery.jsx'
 import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
 import { resourceGroups, groupOf, profileColumns } from './resourceGroups.js'
@@ -449,9 +450,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
   }
   const project = projects.find((p) => p.id === id)
   const members = (p) => resources.filter((n) => n.projects.includes(p.title))
-  const owned = project ? members(project) : groups[stage]
-  const deployments = new Set(owned.map(n=>n.host).filter(Boolean))
-  const list = project ? [...owned,...resources.filter(n=>n.kind==='host' && deployments.has(n.host || n.name) && !owned.includes(n))] : owned
+  const list = project ? projectNodes(resources,project) : groups[stage]
   const hosts = [...new Set(list.map((n) => n.host).filter(Boolean))]
   const unbound = hosts.length > 0 && list.some((n) => !n.host)
   const deviceFilter = hosts.length > 1 || unbound
@@ -468,7 +467,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
     !edges.some(e => e.to === n.key && e.evidence.startsWith('manual:') &&
       list.some(source => source.key === e.from))) : []
   const health = project && graph ? projectHealth(model.nodes, catalog.events) : null
-  const node = model.nodes.find((n) => n.key === key) || health?.issues[0] || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
+  const node = model.nodes.find((n) => n.key === key) || health?.issues[0] || model.nodes.find(n=>n.checks?.length && summary([n])==='外部异常') || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
   function choose(p) {
     go('projects', p?.id || '')
   }

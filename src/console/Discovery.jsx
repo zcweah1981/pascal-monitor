@@ -1,4 +1,5 @@
 import { checkAdvice, planScope } from './checkAdvice.js'
+import { summary } from './projectHealth.js'
 import { coverageLabel, siteSpeed } from './briefing.js'
 import React, { useState, useEffect, useRef } from 'react'
 import {
@@ -100,9 +101,18 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
   )
 }
 
+function signal(n) {
+  if (!n.checks?.length) return 'unknown'
+  const state=summary([n])
+  if (['异常','外部异常'].includes(state)) return 'bad'
+  if (['有风险','访问偏慢','超出参考范围'].includes(state)) return 'warn'
+  return state==='正常' ? 'ok' : 'unknown'
+}
+
 // Only draw relationships supplied by the catalog. Layout order is not evidence of a call.
 function SiteMap({ model, scan, node, proofs, query, card, set }) {
   const board = useRef(null)
+  const arrow = React.useId().replace(/:/g,'')
   const [lines, draw] = React.useState([])
   const sections = ['站点入口', '主机、托管与代理', '应用与服务', '数据与任务']
   const column = n => ['domain','certificate','site'].includes(n.kind) ? 0
@@ -133,6 +143,16 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     if (a===node.key) adjacent.add(b)
     if (b===node.key) adjacent.add(a)
   }
+  // Follow each direction separately. A shared host or sibling is not a call path.
+  const path = new Set()
+  for (const [from,to] of [['a','b'],['b','a']]) {
+    const seen = new Set([node.key])
+    for (const key of seen) for (const edge of edges.values()) {
+      if (edge[from]!==key || !['依赖','跳转'].includes(edge.type) || (branch && !branch.keys.has(edge[to]))) continue
+      path.add(edge)
+      seen.add(edge[to])
+    }
+  }
   const shown = nodes.filter(n=>!query || matches(n,query) || adjacent.has(n.key))
   const groups = sections.map((title,i)=>({title,items:shown.filter(n=>column(n)===i)})).filter(g=>g.items.length)
   const order = ['domain','certificate','site']
@@ -152,6 +172,18 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     }
     groups[i].items.sort((a,b)=>(rank.get(a.key) ?? all.length)-(rank.get(b.key) ?? all.length))
   }
+  // Preserve upstream order within each host. Headers and cards share the SVG layout order.
+  for (const g of groups) {
+    if (g.title===sections[0] || g.title===sections[1]) continue
+    const byHost = new Map()
+    for (const n of g.items) {
+      const host=hosts.has(n.host) ? n.host : ''
+      if (!byHost.has(host)) byHost.set(host,[])
+      byHost.get(host).push(n)
+    }
+    g.byHost=byHost
+    g.items=[...byHost.values()].flat()
+  }
   // Group visually only. Every check keeps its own identity, source and edges.
   const entrances = new Map()
   const entryGroup = groups.find(g=>g.title===sections[0])
@@ -162,7 +194,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
   }
   if (entryGroup) entryGroup.items=[...entrances.values()].flat()
   const peers=nodes.filter(n=>n.key!==node.key && adjacent.has(n.key))
-  const healthy=peers.filter(n=>n.checks?.length && n.latest?.State==='ok' && !(n.kind==='site' && n.latest.MS>=siteSpeed[0]))
+  const healthy=peers.filter(n=>signal(n)==='ok')
   const sequence = groups.flatMap(g=>g.items)
   React.useLayoutEffect(()=>{
     const viewport=board.current.parentElement
@@ -176,7 +208,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     if (b.top<a.top || b.bottom>a.bottom) viewport.scrollTop+=b.top-a.top-36
     if (b.left<a.left || b.right>a.right) viewport.scrollLeft+=b.left-a.left-12
   },[node.key,branch?.site.key])
-  const geometry = JSON.stringify([sequence.map(n=>[n.key,n.name,n.latest?.State]),[...edges.values()],node.key])
+  const geometry = JSON.stringify([sequence.map(n=>[n.key,n.name,signal(n)]),[...edges.values()],node.key])
   React.useLayoutEffect(()=>{
     const root=board.current
     function layout(){
@@ -196,17 +228,19 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
         return 8+4*index
       }
       const selected = e=>Number(e.a===node.key || e.b===node.key)
-      for(const {a,b,type} of [...edges.values()].sort((a,b)=>selected(b)-selected(a))){
+      for(const edge of [...edges.values()].sort((a,b)=>selected(b)-selected(a))){
+        const {a,b,type}=edge
         let from=positions.get(a),to=positions.get(b)
         if (!from || !to) continue
-        const active=a===node.key || b===node.key
+        const active=!!selected(edge) || path.has(edge)
         if(from.rect.left>to.rect.left) [from,to]=[to,from]
         const same=from.rect.left===to.rect.left
-        if(!active && (compact || sequence.length>16)) continue
-        if(!compact && same && !active && type==='承载') continue
+        if (!active && (compact || type==='承载' || (sequence.length>16 && type==='配置'))) continue
+        if (type==='承载' && node.kind==='host' && peers.length>4) continue
         const x=from.rect.right-box.left,y=from.rect.top+from.rect.height/2-box.top
         const u=(same?to.rect.right:to.rect.left)-box.left,v=to.rect.top+to.rect.height/2-box.top
-        const ok=from.latest?.State==='ok' && to.latest?.State==='ok'
+        const states=[signal(from),signal(to)]
+        const status=['bad','warn','unknown'].find(s=>states.includes(s)) || 'ok'
         let d
         if (same) {
           const side=x+lane(x,y,v,4)
@@ -219,7 +253,7 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
           const mid=(x+u)/2
           d=`M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
         }
-        paths.push({d,active,ok,type,reverse:from.key!==a})
+        paths.push({d,active,status,type,reverse:from.key!==a})
       }
       draw(paths.sort((a,b)=>Number(a.active)-Number(b.active)))
     }
@@ -236,21 +270,25 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     board.current.parentElement.scrollTo(0,0)
   }
   return <>
-    <small>实线为依赖，虚线为配置或承载。{sequence.length>16?'全图仅突出所选节点的直接连线。':'选择节点查看关联与读数。'}</small>
-    {['bad','warn'].includes(node.latest?.State) && <div className="siteImpact" role="status">
-      <b>{node.name} · {describe(node,scan)}</b>
+    <details className="mapLegend"><summary>如何读图</summary>实线为依赖，虚线为配置、跳转或承载。选中后突出已知上下游，主机同驻不代表互相调用。</details>
+    {signal(node)==='warn' && node.kind==='site' && node.latest?.State==='ok' && <div className="siteImpact">
+      <b>网站可访问，响应{node.latest.MS>=siteSpeed[1]?'明显':''}偏慢 · {node.latest.MS} ms</b>
+      <span>正常参考低于 {siteSpeed[0]} ms。{branch?.redirects.length ? '入口配置了跳转。':''}先看性能趋势，单次总耗时无法定位慢在哪一段。</span>
+    </div>}
+    {(signal(node)==='bad' || node.latest?.State==='warn') && <div className="siteImpact" role="status">
+      <b>{node.name} · {summary([node])} · {describe(node,scan)}</b>
       <span>{peers.length ? '图中直接关联 '+peers.length+' 项，其中 '+healthy.length+' 项检查正常。' : '暂无已确认的直接关联。'}尚不能据此判断故障原因。</span>
     </div>}
     {!query && branches.length > 1 && <div className="siteChoices" role="group" aria-label="按站点查看">
       <select aria-label="选择站点入口" value={branch?.site.key || ''} onChange={e=>switchSite(e.target.value)}>
         <option value="">全部资源 · {all.length}</option>
-        {branches.map(b=><option key={b.site.key} value={b.site.key}>{label(b)}</option>)}
+        {branches.map(b=><option key={b.site.key} value={b.site.key}>{label(b)} · {summary([b.site])}</option>)}
       </select>
       <button aria-pressed={!branch} onClick={()=>switchSite('')}>全部资源 · {all.length}</button>
       {branches.map(b=><button key={b.site.key} aria-pressed={b===branch}
         onClick={()=>switchSite(b.site.key)}>
-        <span className={'signal-'+(b.site.latest?.State || 'unknown')} aria-hidden="true">● </span>
-        {label(b)}
+        <span className={'signal-'+signal(b.site)} aria-hidden="true">● </span>
+        {label(b)}{signal(b.site)!=='ok' && ' · '+summary([b.site])}
       </button>)}
     </div>}
     {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示</small>}
@@ -264,15 +302,21 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
       }}>{['入口','主机','应用','数据'][sections.indexOf(g.title)]} {g===entryGroup?entrances.size:g.items.length}</button>)}
     </div>}
     <button className="nodeShortcut" onClick={()=>board.current.closest('.siteGrid').querySelector('.scanDetail').scrollIntoView({block:'center'})}>
-      {node.name} · {describe(node,scan)}　查看详情 ↓
+      {node.name} · {node.checks?.length ? summary([node]) : '仅登记'}　查看详情 ↓
     </button>
     <div className="siteScroll"><div className="siteMap" ref={board}>
-      <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.ok} data-reverse={l.reverse}/>)}</svg>
+      <svg aria-hidden="true">
+        <defs><marker id={arrow} orient="auto-start-reverse" markerWidth="5" markerHeight="5" refX="5" refY="2.5"><polygon points="0,0 5,2.5 0,5" fill="context-stroke"/></marker></defs>
+        {lines.map((l,i)=><path key={i} d={l.d}
+        {...(l.active && ['依赖','跳转'].includes(l.type) ? {[l.reverse?'markerStart':'markerEnd']:'url(#'+arrow+')'} : {})} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.status==='ok'} data-status={l.status} data-reverse={l.reverse}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g===entryGroup?entrances.size:g.items.length}</small>
         {g===entryGroup ? [...entrances].map(([name,checks])=><div key={name} className="entryBundle" role="group" aria-label={name}>
           <strong>{name}</strong>
           {checks.map(n=>card(n,false,n.name===name && !checks.some(other=>other!==n && other.kind===n.kind)))}
-        </div>) : g.items.map(n=>card(n))}
+        </div>) : g.byHost ? [...g.byHost].map(([host,items])=><React.Fragment key={host}>
+          {host && <small className="hostCaption">运行于 {host}</small>}
+          {items.map(n=>card(n))}
+        </React.Fragment>) : g.items.map(n=>card(n))}
       </section>)}
     </div></div>
     {adjacent.size>1 && <div className="row relatedNodes" aria-label="当前节点的直接关联">
@@ -327,8 +371,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
     const short = name => name.replace(/^.+?[-_](?=(?:api|web|redis|postgres|(?:historical-|realtime-)?worker)[-_]?[0-9]*$)/i,'')
     const alias = siteMap && n.kind==='container' && n.name.length>20 && !model.nodes.some(m=>
       m.key!==n.key && m.kind==='container' && short(m.name)===short(n.name)) ? short(n.name) : n.name
-    const slow = siteMap && n.kind==='site' && n.latest?.State==='ok' && n.latest.MS>=siteSpeed[0]
-    const status = slow ? '可访问，偏慢' : siteMap && n.latest?.State==='unknown' ? coverageLabel(n)
+    const status = siteMap && n.checks?.length ? (n.latest?.State==='unknown' && signal(n)!=='bad' ? coverageLabel(n) : summary([n]))
       : ({ ok:'正常', bad:'异常', warn:'需关注', unknown:'未知' }[n.latest?.State] || '待验证')
     return (
       <button
@@ -343,7 +386,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         <Glyph />
         <small>{siteMap && n.evidence==='proxy-routes'?'反向代理':cross || n.provider ? origin(n) : kinds[n.kind]}</small>
         {!compact && <b>{alias}{siteMap && ['site','domain','certificate'].includes(n.kind) && n.host && ' · '+n.host}</b>}
-        <small className={slow ? 'signal-warn' : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
+        <small className={siteMap ? 'signal-'+signal(n) : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {n.checks?.length && n.latest && !scan.trial
             ? status
             : coverage?.get(n.key)?.group==='可复用检查'?'复用公网':describe(n, scan)}
@@ -405,7 +448,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
           <Icon />
           {node.name}
         </h3>
-        <strong className={siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0]?'signal-warn':node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
+        <strong className={siteMap ? 'signal-'+signal(node):node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
           {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && '访问偏慢 · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
         </strong>
         {siteMap && children}

@@ -9,18 +9,21 @@ import { Table, Topology } from './Discovery.jsx'
 
 const unique = (a) => [...new Set(a.filter(Boolean))]
 const parse = (s) => unique(s.split(/[,，、]/).map((x) => x.trim()))
+function redirectOwner(items,projects) {
+  const hint=items[0].hint
+  return hint && items.every(n=>n.aliasGroup && n.aliasGroup===items[0].aliasGroup && n.hint===hint)
+    && projects.find(p=>p.title===hint)
+}
 function OwnerChoice({items,projects,busy,choose,assigned,chosen}) {
   const [mode,setMode]=useState('')
-  const hint=items[0].hint
-  const suggested=hint && items.every(n=>n.aliasGroup && n.aliasGroup===items[0].aliasGroup && n.hint===hint)
-    && projects.find(p=>p.title===hint)
+  const suggested=redirectOwner(items,projects)
   function apply(title) {
     choose(items,!!title,title)
     setMode('')
   }
   return <div className="quickOwner">
-    {suggested && !chosen.length && <button className="border" disabled={busy} onClick={()=>apply(hint)}>采用建议 · {scopeLabel(suggested)}</button>}
-    <label>选择归属
+    {suggested && !chosen.length && <button className="border" disabled={busy} onClick={()=>apply(suggested.title)}>采用建议 · {scopeLabel(suggested)}</button>}
+    <label>{assigned?'修改归属':'选择归属'}
       <select value={assigned?.title || ''} disabled={busy} onChange={e=>apply(e.target.value)}>
         <option value="">选择已有项目和环境</option>
         {projects.map(p=><option key={p.id} value={p.title}>{scopeLabel(p)}</option>)}
@@ -29,7 +32,7 @@ function OwnerChoice({items,projects,busy,choose,assigned,chosen}) {
     {['独立命名',...(projects.length>1?['多项目共享']:[])].map(label=>
       <button className="border" key={label} aria-expanded={mode===label} disabled={busy}
         onClick={()=>setMode(mode===label?'':label)}>{label}</button>)}
-    <button disabled={busy} onClick={()=>apply('')}>暂不判断</button>
+    <button disabled={busy} onClick={()=>apply('')}>暂不处理</button>
     {mode && <form key={mode} className="row" onSubmit={e=>{
       e.preventDefault()
       const form=e.currentTarget
@@ -44,7 +47,7 @@ function OwnerChoice({items,projects,busy,choose,assigned,chosen}) {
         projects.map(p=><label key={p.id}><input type="checkbox" name="project" value={p.title}/>{scopeLabel(p)}</label>)}
       <button disabled={busy} className="border">应用到本组</button>
     </form>}
-    <small>{mode==='多项目共享'?'至少选择两个项目，共用一份检查，列表中首个选中项目为主归属。点击「应用到本组」生效。':mode?'点击「应用到本组」才会改变选择。':assigned?'已应用到本组，可直接预览。':'整组应用，确认前不会开启监控。暂不判断会保留待办。'}</small>
+    <small>{mode==='多项目共享'?'至少选择两个项目，共用一份检查，列表中首个选中项目为主归属。点击「应用到本组」生效。':mode?'点击「应用到本组」才会改变选择。':assigned?'已应用到本组，可直接预览。':'选择后可预览。暂不处理会保留待办，不影响已有监控。'}</small>
   </div>
 }
 
@@ -490,6 +493,11 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const validTrial =
     !lost.length && trial && desk.PreviewID && trial.previewID === desk.PreviewID && desk.Generation === catalog.generation && desk.Expires > Date.now() / 1000
   const perHost = scoped && sourceHost !== '@sources' && !all && !validTrial
+  function tier(items) {
+    if (!perHost || scope!=='待处理') return 0
+    if (items.every(n=>!n.stale && !n.problem && n.titles.length && !n.changed)) return 0
+    return redirectOwner(items,catalog.projects) ? 1 : 2
+  }
   const [expandedGroup, expandGroup] = useState('')
   const useRecommended = !expandedGroup && perHost && !local && !outside && !picks.length && !tooMany && !!suggested.Picks.length && scope==='待处理' && !filter
   const recommendedKeys = new Set(suggested.Picks.map(p=>p.Key))
@@ -708,10 +716,11 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   {[...groups]
                     .sort(
                       ([a, left], [b, right]) =>
-                        Number(!!left[0].batch) - Number(!!right[0].batch) ||
+                        tier(left)-tier(right) || Number(!!left[0].batch) - Number(!!right[0].batch) ||
                         Number(a.startsWith('待确认归属')) - Number(b.startsWith('待确认归属')) || a.localeCompare(b),
                     )
-                    .map(([name, items]) => {
+                    .map(([name, items],i,ordered) => {
+                      const heading = perHost && scope==='待处理' && (!i || tier(items)!==tier(ordered[i-1][1]))
                       const chosen = items.filter((n) => selected.has(n.key))
                       const host = perHost && items.every(n=>n.host===sourceHost) ? sourceHost : ''
                       const title = host && name.endsWith(' · '+host) ? name.slice(0,-host.length-3) : name
@@ -726,7 +735,9 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                         (n) => !n.stale && (n.run || !['单次任务', '暂不推荐', '临时容器', '长测资源'].includes(n.bucket)),
                       )
                       return (
-                        <details key={scope + name} name="candidate-project" className={perHost?'candidateCard':''}
+                        <React.Fragment key={scope + name}>
+                        {heading && <h4>{['已有归属','有跳转依据，建议确认','需要你判断'][tier(items)]}</h4>}
+                        <details name="candidate-project" className={perHost?'candidateCard':''}
                           onToggle={e=>{ const open=e.currentTarget.open; expandGroup(old=>open?name:old===name?'':old) }}>
                           <summary>
                             {!name.startsWith('待确认归属') && !!eligible.length && <input type="checkbox" aria-label={'选择 ' + name} disabled={busy}
@@ -745,10 +756,10 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                               {problem && <small>{problem}</small>}
                             </>}
                           </summary>
-                          {perHost && problem && <small>{problem}</small>}
+                          {perHost && problem && <small>Agent 发现 · {items[0].host} · {problem}</small>}
                           <div className="row">
                             {quick && <OwnerChoice {...{items,chosen,assigned,choose,busy}} projects={catalog.projects}/>}
-                            {quick && items[0].kind==='systemd' && <small>同机或名称相似不能证明专属关系。请核实服务用途，不确定可暂不判断。</small>}
+                            {quick && items[0].kind==='systemd' && <small>{items[0].hint ? '这个服务是否属于 '+items[0].hint+'？同机或同名无法证明归属。' : '哪个项目在使用此服务？不确定可暂不处理。'}</small>}
                             {!perHost && chosen.length > 0 && items.length>1 && (
                               <form
                                 className="row"
@@ -818,7 +829,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                                       </button>
                                     )}
                                     <button disabled={busy} onClick={() => run('review', {source:n.key, operation:'defer', node:n})}>
-                                      暂缓此项
+                                      移入已暂缓
                                     </button>
                                   </>
                                 )}
@@ -837,6 +848,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                             </div>
                           })}
                         </details>
+                        </React.Fragment>
                       )
                     })}
                 </div>
@@ -972,7 +984,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                     <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
                       {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
                   </div>}
-                  <button className="border" disabled={busy || !local} onClick={() => run('save')}>
+                  <button hidden={perHost && !local} disabled={busy || !local} onClick={() => run('save')}>
                     保存草稿
                   </button>
                   <button className="primary" disabled={busy || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>

@@ -6,12 +6,12 @@ import (
 )
 
 type dailyBrief struct {
-	GapRevision                                        int64
-	Unread                                             []string                `json:",omitempty"`
-	Trends                                             map[string][]sparkPoint `json:",omitempty"`
-	Opened, Recovered, Ongoing, Expiry, Active, Groups int
-	Recurring                                          []recurrence     `json:",omitempty"`
-	Notifications                                      *channelCoverage `json:",omitempty"`
+	GapRevision                                                        int64
+	Unread                                                             []string                `json:",omitempty"`
+	Trends                                                             map[string][]sparkPoint `json:",omitempty"`
+	Opened, Recovered, RecoveryGroups, Ongoing, Expiry, Active, Groups int
+	Recurring                                                          []recurrence     `json:",omitempty"`
+	Notifications                                                      *channelCoverage `json:",omitempty"`
 }
 
 type recurrence struct {
@@ -30,13 +30,17 @@ func (db *Store) readBrief(tx *sql.Tx, o *overview, now int64) error {
 	err := tx.QueryRow(`SELECT
  count(*) FILTER (WHERE opened>=?),
  count(*) FILTER (WHERE phase='resolved' AND ended>=?),
+ (SELECT count(*) FROM (SELECT resource,rule,message FROM incidents
+   WHERE space=? AND phase='resolved' AND ended>=?
+   AND resource IN (SELECT key FROM active_resources WHERE space=?)
+   GROUP BY resource,rule,message) AS recoveries),
  count(*) FILTER (WHERE ended=0 AND opened<?),
  count(*) FILTER (WHERE ended=0 AND rule IN ('expiry','tls-expiry')),
  count(*) FILTER (WHERE ended=0),
  count(DISTINCT coalesce(nullif(cluster,''),id)) FILTER (WHERE ended=0)
  FROM incidents WHERE space=? AND (ended=0 OR opened>=? OR ended>=?)
- AND resource IN (SELECT key FROM active_resources WHERE space=?)`, since, since, since, o.Space, since, since, o.Space).
-		Scan(&b.Opened, &b.Recovered, &b.Ongoing, &b.Expiry, &b.Active, &b.Groups)
+ AND resource IN (SELECT key FROM active_resources WHERE space=?)`, since, since, o.Space, since, o.Space, since, o.Space, since, since, o.Space).
+		Scan(&b.Opened, &b.Recovered, &b.RecoveryGroups, &b.Ongoing, &b.Expiry, &b.Active, &b.Groups)
 	if err != nil {
 		return err
 	}
