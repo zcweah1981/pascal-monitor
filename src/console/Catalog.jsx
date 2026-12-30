@@ -13,7 +13,7 @@ import { Asset, AssetSummary, WebsiteRule } from './Asset.jsx'
 import { Probes } from './Probes.jsx'
 import { Workbench } from './Workbench.jsx'
 import { groupEvidence, observedRoutes } from './requests.js'
-import { deskRows, savedSources, pendingReview, previewCoverage } from './desk.js'
+import { deskRows, savedSources, pendingCounts, previewCoverage } from './desk.js'
 import { Links } from './Links.jsx'
 import { compareChecks } from './vantage.js'
 import { Policy } from './Center.jsx'
@@ -335,8 +335,8 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
           try {
             const {Desk}=await request('desk-load',{space:data.Space})
             if (!active) return
-            const rows=deskRows(catalog,scans,savedSources(Desk),Desk).filter(pendingReview)
-            countOnly({space:data.Space,agent:rows.filter(n=>n.host).length,cloud:rows.filter(n=>!n.host).length})
+            const rows=deskRows(catalog,scans,savedSources(Desk),Desk)
+            countOnly(pendingCounts(data.Space,rows))
           } catch { if(active) countOnly(null) }
           return
         }
@@ -892,6 +892,14 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
   )
 }
 
+export function projectMenu(catalog) {
+  const alerts=new Set((catalog.events || []).filter(e=>!e.Ended).map(e=>e.Key))
+  return catalog.projects.filter(p=>!p.parent).map(p=>{
+    const nodes=projectNodes(catalog.resources,p)
+    return {id:p.id,title:p.title,state:nodes.some(n=>alerts.has(n.key))?'有风险':summary(nodes)}
+  })
+}
+
 export function CatalogPage(props) {
   const { data, request, page } = props
   const [catalog, set] = useState(null)
@@ -911,7 +919,7 @@ export function CatalogPage(props) {
     request('catalog', { space: data.Space, ...scope })
       .then((r) => {
         if (!canceled) {
-          if (page === 'projects') props.setShortcuts(r.Catalog.projects.filter(p => !p.parent))
+          if (page === 'projects') props.setShortcuts(projectMenu(r.Catalog))
           if (scope.operation === 'detail' && r.Asset) {
             const node = r.Catalog.resources.find(n => n.key === scope.target)
             if (node) node.detail = { Asset: r.Asset, History: r.History || [] }

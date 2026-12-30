@@ -4,6 +4,14 @@ import { inventoryHint } from './topologyHealth.js'
 import { additions, matchEndpoints } from './findings.js'
 import { infrastructureName, linkedPublic } from './discovery.js'
 
+export function pendingCounts(space, rows) {
+  const pending=rows.filter(pendingReview)
+  const projects=new Set(pending.flatMap(n=>n.titles)).size
+  const unassigned=pending.filter(n=>!n.titles.length).length
+  const agent=pending.filter(n=>n.host).length
+  return {space,agent,cloud:pending.length-agent,projects,unassigned}
+}
+
 export function savedSources(desk, now = Date.now()) {
   return (desk?.Sources || []).map((s) => ({
     ...s,

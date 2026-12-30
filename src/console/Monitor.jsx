@@ -753,7 +753,8 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
     <div className="dailyMonitor">
       {edit && pendingCounts && !!(pendingCounts.agent || pendingCounts.cloud) &&
         <button className="between discoverLink" onClick={()=>go('discovery',pendingCounts.agent?'@pending':'@sources')}>
-          发现 {pendingCounts.agent+pendingCounts.cloud} 项待确认资源 <ArrowRight/></button>}
+          <span>{pendingCounts.projects ? '发现 '+pendingCounts.projects+' 个项目有待确认的资源' : '发现 '+pendingCounts.unassigned+' 项待确认资源'}
+            {!!pendingCounts.projects && !!pendingCounts.unassigned && '，另有 '+pendingCounts.unassigned+' 项待确认归属'}</span><ArrowRight/></button>}
       {edit && hasAgent && !pendingCounts && <button className="between discoverLink" onClick={()=>go('discovery','@pending')}>查看新发现 <ArrowRight/></button>}
       {!pending.length && <section className="briefing">
         <HealthBadge state={summary(scoped)} iconOnly/>

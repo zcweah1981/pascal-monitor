@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deskRows, savedSources, signature, stamp, recommendedDraft, previewCoverage, reviseDraft, deploymentGroups } from '../src/console/desk.js'
+import { pendingCounts, deskRows, savedSources, signature, stamp, recommendedDraft, previewCoverage, reviseDraft, deploymentGroups } from '../src/console/desk.js'
 
 const catalog = { projects: [], resources: [], ignored: [] }
 const fixture = (id, name, env, domains, provider = 'vercel') => ({
@@ -296,4 +296,14 @@ test('完整长测批次仅折叠显示，序号缺失、跨机和用户决策�
   assert.equal(corrected.filter(n=>n.bucket==='待核对').length,19)
   candidates[1].name=candidates[0].name
   assert.equal(discover([], [scan]).filter(n=>n.bucket==='长测资源').length,20)
+})
+
+test('简报按项目去重，来源角标按资源计，未知归属单列', () => {
+  const rows = [
+    { host: 'a', bucket: '项目建议', titles: ['A'] },
+    { bucket: '共享资源', titles: ['A','B'] },
+    { host: 'a', bucket: '待核对', titles: [] },
+    { host: 'b', bucket: '长测资源', titles: ['C'] },
+  ]
+  assert.deepEqual(pendingCounts('s',rows), {space:'s',agent:2,cloud:1,projects:2,unassigned:1})
 })

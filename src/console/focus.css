@@ -174,3 +174,26 @@
 .live .hostReview .candidateCard {border:0;border-top:1px solid var(--line);margin:0;border-radius:0;padding-inline:18px}
 .live .hostReview .candidateCard>summary {min-height:76px}
 .live .entry section:has(>.entryOptions)>h2 {display:block;margin:20px 0;font-size:18px}
+
+.live .navLeaves button span[title] {margin-left:auto;display:flex}
+.live .navLeaves button span[title] svg {width:16px;height:16px}
+.live .installGuide {max-width:700px;margin:0 auto;width:100%;display:grid;gap:20px}
+.live .installGuide .box,.live .assetDetail .resourceBlock {display:grid;gap:18px;padding:22px;border:1px solid var(--line);border-radius:14px;background:var(--bg);min-width:0}
+.live .installGuide .box>.between {background:var(--soft);padding:14px;border:1px solid var(--line);border-radius:10px;gap:12px}
+.live .installGuide .box>.between span {flex:1;min-width:160px}
+.live .installGuide .box>.between:last-child {background:transparent;border:0;border-top:1px solid var(--line);border-radius:0;padding:18px 0 0}
+.live .installGuide small {display:block;margin-top:6px}
+.live .installGuide svg {vertical-align:middle}
+.live .installGuide .row svg {color:var(--good)}
+.live .installGuide>.row button {color:var(--accent)}
+.live .adminPage[data-view=resources]:has(.assetDetail)>.heading {display:none}
+.live .assetDetail h2 {display:flex;align-items:center;gap:14px;overflow-wrap:anywhere;min-width:0}
+.live .assetDetail .tile {flex:none}
+.live .resourceBlock .item {border:0;border-top:1px solid var(--line);border-radius:0;padding:12px 0}
+.live .resourceEvents {display:grid;gap:12px;min-width:0}
+.live .fields .item small {display:block}
+@media(max-width:760px){
+  .live .installGuide .box,.live .assetDetail .resourceBlock {padding:14px}
+  .live .installGuide .box>.between {flex-wrap:wrap}
+  .live .assetDetail h2 {font-size:21px}
+}

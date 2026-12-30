@@ -1,7 +1,7 @@
 import { JobEvidence, ReceiptHealth } from '../Jobs'
 import React, { useEffect, useRef, useState } from 'react'
 import { origin, describe, evidence, impactPaths, kinds } from './discovery.js'
-import { Table } from './Discovery.jsx'
+import { Table, icons } from './Discovery.jsx'
 import { IncidentBody, Reference, Trend, when } from './Monitor.jsx'
 import { compareChecks, localCheck } from './vantage.js'
 
@@ -184,17 +184,18 @@ function History({ events, go, data, request, catalog, resource, reload }) {
   const [query, search] = useState('')
   const values = (e) => [e.Message, phases[e.Phase], when(e.Opened), when(e.Ended), e.Actor || '—']
   return (
-    <details>
-      <summary>资源事件 · {events.length}</summary>
+    <section className="resourceEvents">
+      <h3>事件记录</h3>
+      {!events.length && <p>暂无相关事件</p>}
       <small>活动告警及近 30 天结束的事件，最多 100 条，受工作空间保留期限制。</small>
       {events.length > 0 && (
         <>
-          <input
+          {events.length>5 && <input
             aria-label="搜索资源事件"
             placeholder="搜索事件或确认人"
             value={query}
             onChange={(e) => search(e.target.value)}
-          />
+          />}
           <Table
             key={query}
             items={events.filter((e) =>
@@ -207,7 +208,7 @@ function History({ events, go, data, request, catalog, resource, reload }) {
           />
         </>
       )}
-    </details>
+    </section>
   )
 }
 
@@ -377,28 +378,12 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
   const service = info?.Revision === n.revision && info.Service
   const monitored = n.checks.length > 0
   const policy = info?.Policy
+  const Icon = icons[n.kind]
   return (
     <section className="event assetDetail" aria-label="资源详情" ref={ref}>
       <div className="between">
-        <div>
-          <small>
-            {kinds[n.kind]} · {origin(n)} {device?.Group && ' · ' + device.Group} {device?.Tags.join(' · ')}
-          </small>
-          <h2>{n.name}</h2>
-        </div>
-        <div className="row">
-          <span className={'tag signal-' + (n.latest?.State || 'unknown')}>{describe(n)}</span>
-          <button className="border" onClick={close}>
-            收起详情
-          </button>
-        </div>
-      </div>
-      <div className="row">
-        <small>项目归属</small>
-        {n.projects.length ? <span>{n.projects.join('、')}</span>
-          : !n.lifecycle && <span>{n.kind === 'host' ? '独立主机' : '尚未关联项目'}</span>}
-        {locate && !n.lifecycle && !!n.projects.length && <button onClick={locate}>定位拓扑</button>}
-        {n.lifecycle && !n.projects.length && <span>已解除归属</span>}
+        <h2>{Icon && <span className="tile"><Icon/></span>} {n.name}</h2>
+        <span className={'signal-' + (n.latest?.State || 'unknown')}>{describe(n)}</span>
       </div>
       {!n.lifecycle && (n.kind==='job'||n.evidence==='public-url') && !n.projects.length && data.Role!=='viewer' && !!catalog.projects.length &&
         <form className="row" onSubmit={attach}>
@@ -413,10 +398,12 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
         </p>
       )}
       {!failed && !info && <small>读取资源详情…</small>}
-      <section className="taskSummary"><h3>{kinds[n.kind]}信息</h3>
+      <section className="resourceBlock"><h3>{kinds[n.kind]}信息</h3>
         <div className="assetFacts">
           {n.kind==='domain' && <span><small>注册商</small>未提供</span>}
           {readings(n,device).filter(([,v])=>typeof v==='string'||typeof v==='number').map(([k,v])=><span key={k}><small>{k}</small>{v}</span>)}
+          <span><small>使用项目</small>{n.projects.join('、') || (n.lifecycle?'已解除归属':n.kind==='host'?'独立主机':'尚未关联项目')}</span>
+          <span><small>来源</small>{origin(n)} {device?.Group} {device?.Tags?.join(' · ')}</span>
         </div>
       </section>
       <details><summary>发现依据</summary>
@@ -471,16 +458,15 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
       )}
       {monitored ? (
         <>
-          <div className="between">
-            <h3>{n.kind === 'job' ? '任务回执' : ['host', 'database', 'container', 'systemd'].includes(n.kind) ? 'Agent 采样' : '控制台探测'}</h3>
-            <small>
-              {schedule} · 最近采样 {when(n.latest?.At)}
-            </small>
-          </div>
+          <section className="resourceBlock">
           <h3>健康检查</h3>
+          <small>{n.kind === 'job' ? '任务回执' : ['host', 'database', 'container', 'systemd'].includes(n.kind) ? 'Agent 采样' : '控制台探测'} · {schedule} · 最近采样 {when(n.latest?.At)}</small>
+          {recent && !recent.length && <p>暂无检查记录</p>}
           {recent?.slice().sort((a,b)=>b.At-a.At).slice(0,3).map(point=>
             <div key={point.At} className="between item"><span>{when(point.At)}</span>
               <b className={'signal-'+point.State}>{point.Text || ({ok:'正常',bad:'异常',warn:'需关注'})[point.State] || '未知'}</b></div>)}
+          </section>
+          {info && <History {...{go,data,request,catalog,reload}} resource={n} events={info.Events || []} />}
           {n.kind === 'site' && !failed && info?.Quality && <WebsiteQuality report={info.Quality} />}
           {n.kind === 'domain' && (
             <small className={n.registration?.Conflict ? 'warn' : ''}>
@@ -511,7 +497,11 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
       )}
       {children}
       {!n.lifecycle && <Related n={n} catalog={catalog} go={go} />}
-      {info && <History {...{go,data,request,catalog,reload}} resource={n} events={info.Events || []} />}
+      {!monitored && info && <History {...{go,data,request,catalog,reload}} resource={n} events={info.Events || []} />}
+      <div className="row">
+        <button className="border" onClick={close}>收起详情</button>
+        {locate && !n.lifecycle && !!n.projects.length && <button onClick={locate}>定位拓扑</button>}
+      </div>
     </section>
   )
 }

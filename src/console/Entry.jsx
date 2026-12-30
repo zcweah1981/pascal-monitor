@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { TreeStructure, Planet, Code, Globe, LockKey, Plugs, Database, Clock, Robot } from '@phosphor-icons/react'
+import { TreeStructure, Planet, Code, Globe, LockKey, Plugs, Database, Clock, Robot, CheckCircle, TerminalWindow } from '@phosphor-icons/react'
 import { JobEntry } from '../Jobs'
 import { Hosted } from '../Hosted'
 import { infrastructureName } from './discovery.js'
@@ -7,7 +7,7 @@ import { additions } from './findings.js'
 import { Review } from './Review.jsx'
 
 import { Desk } from './Desk.jsx'
-import { savedSources, deskRows, pendingReview } from './desk.js'
+import { savedSources, deskRows, pendingReview, pendingCounts } from './desk.js'
 
 export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children, Modal }) {
   const [mode, show] = useState(initial==='@website' ? '网站' : '')
@@ -59,8 +59,8 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
       if (n.host && pendingReview(n)) hostPending.set(n.host,(hostPending.get(n.host)||0)+1)
   useEffect(()=>{
     if(!desk || !setPending || home || manualPage) return
-    const candidates=deskRows(catalog,scans,sources,desk).filter(pendingReview)
-    setPending({space:data.Space,agent:candidates.filter(n=>n.host).length,cloud:candidates.filter(n=>!n.host).length})
+    const candidates=deskRows(catalog,scans,sources,desk)
+    setPending(pendingCounts(data.Space,candidates))
   },[desk,scans,catalog,data.Space,home,manualPage,setPending])
   const tab = choice ?? active.find(d=>hostPending.has(d.Host))?.Host ?? ''
   const device = active.find(d => d.Host === tab)
@@ -244,15 +244,20 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
               </button>
             })}
           </div>
-          {!tab && <>
-            <p>选择安装方式。在自己的 Linux 服务器上执行，无需提交 SSH 私钥或 root 密码。</p>
-            <div className="entryOptions">
-              <section className="taskSummary"><h2>手动命令</h2><small>复制安装命令，在服务器终端按提示输入一次性配对码。</small>
-                <button className="primary" onClick={() => add()}>获取安装命令</button></section>
-              <section className="taskSummary"><h2>智能体安装</h2><small>把不含配对码的说明交给你的智能体，配对时由你输入。</small>
-                <button className="border" onClick={() => add('pair', '', true)}>获取安装说明</button></section>
-            </div>
-          </>}
+          {!tab && <div className="installGuide">
+            <p>在 Linux 服务器上任选一种方式安装，连接后自动发现网站、容器和服务。</p>
+            <section className="box">
+              <div><h3>手动命令</h3><small>在目标服务器的终端用 sudo 执行，安装后 Agent 以低权限运行。</small></div>
+              <div className="between"><span>填写主机标识后生成安装命令。</span>
+                <button className="border" onClick={()=>add()}>获取安装命令</button></div>
+              <div><h3>智能体安装</h3><small>复制说明，交给已有服务器访问权限的智能体。</small></div>
+              <div className="between"><span>安装说明不含配对码，配对时由你在终端输入。</span>
+                <button className="border" onClick={()=>add('pair','',true)}>获取安装说明</button></div>
+              <div className="row"><span><CheckCircle/> 无需提交 SSH 私钥或 root 密码</span><span><CheckCircle/> 只读发现，不修改业务配置</span></div>
+              <div className="between"><div><b><TerminalWindow/> 等待服务器连接</b><small>配对码仅供一次使用。连接后在对应主机标签中确认发现结果。</small></div></div>
+            </section>
+            <div className="row">没有服务器？<button onClick={()=>go('discovery','@sources')}>接入外部平台</button><button onClick={()=>go('discovery','@manual')}>手动接入</button></div>
+          </div>}
           {device && <section className="hostActions">
             <div className="between row"><div><h2>{device.Host}</h2><small>{device.State==='online'?'在线':'未连接'} · {device.Received ? '最近发现 '+new Date(device.Received*1000).toLocaleString() : '等待首次发现'}</small></div>
               <button className="border" disabled={device.State !== 'online' || device.Rescan === 'pending'} onClick={() => rescan([device.Host])}>

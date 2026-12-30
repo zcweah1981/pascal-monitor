@@ -30,6 +30,7 @@ import {
   Pulse,
   Newspaper,
   Bell,
+  WarningCircle,
   Gear,
   Globe,
 } from '@phosphor-icons/react'
@@ -39,7 +40,7 @@ import '../prototype/monitor.css'
 import '../prototype/shell.css'
 import './console.css'
 import './focus.css'
-import { CatalogPage } from './Catalog.jsx'
+import { CatalogPage, projectMenu } from './Catalog.jsx'
 import { kinds, scanStatus } from './discovery.js'
 import { remoteOrigin } from './install.js'
 import { Install } from './Install.jsx'
@@ -660,14 +661,30 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
 import { resourceGroups } from './resourceGroups.js'
 import { consoleLink } from './briefing.js'
 
-function QuickFind({space,request,open}) {
+function QuickFind({space,request,open,notifications,manage}) {
   const [q,set]=useState('')
   const [result,load]=useState()
   useEffect(()=>{
     let current=true
-    request('catalog',{space,operation:'daily'}).then(r=>{if(current)load(r.Catalog)}).catch(()=>{if(current)load(null)})
+    request('catalog',{space,operation:notifications?'':'daily'}).then(r=>{if(current)load(r.Catalog)}).catch(()=>{if(current)load(null)})
     return ()=>{current=false}
-  },[space,request])
+  },[space,request,notifications])
+  if (notifications) {
+    const events=(result?.events || []).slice().sort((a,b)=>(b.Ended||b.Opened)-(a.Ended||a.Opened))
+    const platforms=manage ? (result?.hosted || []).filter(a=>a.Issue) : []
+    const notices=events.filter(e=>!e.Ended).concat(events.filter(e=>e.Ended).slice(0,5))
+    return <div className="fields"><h2>通知</h2>
+      {!result ? <p>{result===null?'通知读取失败':'正在读取通知…'}</p> : !notices.length && !platforms.length && <p>暂无通知</p>}
+      {platforms.map(a=><button key={a.ID} className="between item" onClick={()=>open('discovery','@sources')}>
+        <b>{a.Snapshot.Alias || a.Snapshot.Name}</b><span className="warn">授权需核对 <CaretRight/></span>
+      </button>)}
+      {notices.map(e=><button key={e.ID} className="between item" onClick={()=>open('events',e.ID)}>
+        <span><b>{e.Message}</b><small>{result.resources.find(n=>n.key===e.Key)?.name} · {new Date((e.Ended || e.Opened)*1000).toLocaleString()}</small></span>
+        <span>{e.Phase==='resolved'?'已恢复':e.Phase==='disabled'?'已停用':e.Phase==='ack'?'已确认':'处理中'} <CaretRight/></span>
+      </button>)}
+      <button onClick={()=>open('events','')}>查看全部事件</button>
+    </div>
+  }
   const term=q.toLowerCase().trim()
   const projects=result?.projects.filter(p=>p.title.toLowerCase().includes(term)) || []
   const assets=result?.resources.filter(n=>[n.name,n.host,...n.projects].join(' ').toLowerCase().includes(term)) || []
@@ -707,8 +724,8 @@ function App() {
   useEffect(() => {
     if (branch !== 'projects' || page === 'projects' || !data?.Space) return
     let active = true
-    request('catalog', { space: data.Space, operation: 'baseline' })
-      .then(({ Catalog }) => { if (active) setShortcuts(Catalog.projects.filter(p => !p.parent)) })
+    request('catalog', { space: data.Space, operation: 'daily' })
+      .then(({ Catalog }) => { if (active) setShortcuts(projectMenu(Catalog)) })
       .catch(() => { if (active) setShortcuts([]) })
     return () => { active = false }
   }, [branch, page, data?.Space])
@@ -909,6 +926,7 @@ function App() {
           {id === 'projects' && shortcuts.map(p => (
             <button key={p.id} className={page === 'projects' && target === p.id ? 'on' : ''} title={p.title} aria-label={'打开项目 ' + p.title} onClick={() => go('projects', p.id)}>
               <Cube /><span>{p.title}</span>
+              {p.state!=='正常' && <span className={['异常','外部异常'].includes(p.state)?'red':'warn'} title={p.state}><WarningCircle/></span>}
             </button>
           ))}
         </div>}
@@ -957,7 +975,7 @@ function App() {
                 ))}
               </select>
             </div>
-            {finding && <Modal close={()=>find(false)}><QuickFind key={data.Space} space={data.Space} request={request} open={(page,key)=>{find(false);go(page,key)}}/></Modal>}
+            {finding && <Modal close={()=>find(false)}><QuickFind manage={manage} notifications={finding==='notifications'} key={data.Space} space={data.Space} request={request} open={(page,key)=>{find(false);go(page,key)}}/></Modal>}
             <label className="globalSearch">
               <MagnifyingGlass />
               <input
@@ -973,7 +991,7 @@ function App() {
         <div className="barLinks">
           {data ? (
             <>
-              {ready && <button aria-label="事件通知" onClick={()=>go('events')}><Bell/></button>}
+              {ready && <button aria-label="事件通知" onClick={()=>find('notifications')}><Bell/></button>}
               <button className="profile" aria-label="账户与工作空间" popoverTarget="account-panel">
                 <UserCircle />
                 <span>{data.User}</span>
