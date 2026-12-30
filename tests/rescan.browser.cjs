@@ -724,6 +724,15 @@ async function flow(browser) {
     }
     async function acknowledge() {
       await nav(page, '今日简报')
+      if (metricFlow) {
+        const incident = page.locator('.incidentSteps').first()
+        await incident.locator('summary').first().click()
+        await incident.getByText('事发时的性能变化').click()
+        await incident.getByText('当前依赖与可能影响').click()
+        await button(incident,'确认告警').click()
+        await button(incident,'确认告警').waitFor({state:'hidden'})
+        return
+      }
       await click('查看影响路径')
       const panel = page.locator('.impactPanel')
       await panel.waitFor()

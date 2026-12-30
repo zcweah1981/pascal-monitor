@@ -144,6 +144,12 @@ function associate(catalog, stacks, sources) {
   return { byStack, byCloud, byDomain, claims }
 }
 
+function testBatch(n) {
+  if (n.kind !== 'container' || n.evidence !== 'no-compose-labels' || n.recommended !== false ||
+      n.projects?.length || n.titles.length || n.memory || n.changed || n.stale) return
+  return /^(pm(?:f\d+[a-f0-9]+rc\d+|st[a-f0-9]+same))-\d+$/i.exec(n.name)?.[1]
+}
+
 export function deskRows(catalog, scans, sources, desk = {}) {
   const held = new Set(
     [...catalog.resources, ...(catalog.inactive || [])].map((n) => n.key).concat(catalog.ignored || []),
@@ -238,6 +244,13 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     n.memory = n.evidence === 'systemd-oneshot' ? 'task' : match ? pref.Mode : ''
     n.changed = !!pref && !match
     const unit = n.kind === 'systemd' && (task || n.evidence === 'systemd-local')
+    const batch = testBatch(n)
+    if (batch && rows.some(r => r.host === n.host && r.name !== n.name && testBatch(r) === batch)) {
+      n.batch = batch
+      n.problem = '名称相似且无项目标签，可能用于验证。仅在需要长期监控时选择。'
+    }
+    if (n.evidence === 'route-unresolved:redirect' && !n.memory && !n.titles.length)
+      n.problem = '只发现跳转入口，目标未知。请核对域名归属。'
     const temp = n.kind === 'container' && /^pm-(?:discovery-)?lab-[a-f0-9]{4}(?:-|$)/.test(n.name)
     const helper =
       (unit && /^(?:pascal-[a-f0-9]{16}|tat_agent)\.service$/.test(n.name)) ||
@@ -261,6 +274,8 @@ export function deskRows(catalog, scans, sources, desk = {}) {
       })
       if (hints.length === 1) n.hint = hints[0]
     }
+    if (unit && !helper && !task && !n.memory)
+      n.problem = n.hint ? '名称与 ' + n.hint + ' 相近，请确认项目和环境' : '系统服务未标明所属项目，请核对用途'
     if (helper || temp || unit) n.titles = []
     if (n.memory === 'assign') n.titles = owners
     n.test =

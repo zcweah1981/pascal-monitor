@@ -575,7 +575,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const activeEvent = selected && catalog.events?.find(e=>e.Key===selected.key && !e.Ended)
   const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '按需等待', '仅登记']
   const asset = selected && (
-    <Asset key={selected.key} node={selected} {...{ data, catalog, go, request }} close={() => select('')}
+    <Asset key={selected.key} node={selected} {...{ data, catalog, go, request, reload }} close={() => select('')}
       locate={project ? () => openView('拓扑图', selected) : null} schedule={schedule(selected.checks)}>
       {project && <button className="border" onClick={() => go('resources', selected.key)}>进入资源详情</button>}
       {!selected.lifecycle && <CapacityDetail node={selected} {...{catalog,go}} />}
@@ -733,6 +733,36 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
       {project && view === '明细表' && <Hosted {...{ catalog, data, project, go }} />}
       {(graph || view === '明细表') && (
         <>
+          {graph && node && (
+            <Topology
+              scan={scan}
+              model={model}
+              query={query}
+              node={node}
+              set={select}
+              siteMap={!!project}
+              proofs={proofs}
+              detail={() => { select(node.key); openView('明细表', node) }}
+            >
+              {health && <details><summary>检查覆盖与影响</summary><NodeImpact info={coverageByKey.get(node.key)} review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
+                detail={() => { select(node.key); openView('明细表') }}
+                locate={k => {
+                  if (list.some(n => n.key === k)) { filter(''); select(k) }
+                  else go('resources', k)
+                }} /></details>}
+              {!!node.vantages?.length && node.checks.length > 0 && (
+                <button className="border" onClick={() => openView('明细表', node)}>{compareChecks(node)}</button>
+              )}
+              {node.checks.length > 0 && (
+                <button className="border" onClick={() => openView('性能', node)}>
+                  查看性能
+                </button>
+              )}
+              {node.checks.length > 0 && (
+                <small>最近检查 · {node.latest?.At ? new Date(node.latest.At*1000).toLocaleString() : '等待采样'}</small>
+              )}
+            </Topology>
+          )}
           {(deviceFilter || (graph && project && data.Role !== 'viewer')) && (
             <div className="between scanGroups">
             {deviceFilter && <select aria-label="筛选设备" value={current} onChange={(e) => { filter(e.target.value); select('') }}>
@@ -776,36 +806,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               <button onClick={()=>{filter('');select(n.key)}}>{n.name} · {missing.get(n.key)} →</button>
             </div>)}
           </details>}
-          {graph && node ? (
-            <Topology
-              scan={scan}
-              model={model}
-              query={query}
-              node={node}
-              set={select}
-              siteMap={!!project}
-              proofs={proofs}
-              detail={() => { select(node.key); openView('明细表', node) }}
-            >
-              {health && <details><summary>检查覆盖与影响</summary><NodeImpact info={coverageByKey.get(node.key)} review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
-                detail={() => { select(node.key); openView('明细表') }}
-                locate={k => {
-                  if (list.some(n => n.key === k)) { filter(''); select(k) }
-                  else go('resources', k)
-                }} /></details>}
-              {!!node.vantages?.length && node.checks.length > 0 && (
-                <button className="border" onClick={() => openView('明细表', node)}>{compareChecks(node)}</button>
-              )}
-              {node.checks.length > 0 && (
-                <button className="border" onClick={() => openView('性能', node)}>
-                  查看性能
-                </button>
-              )}
-              {node.checks.length > 0 && (
-                <small>最近检查 · {node.latest?.At ? new Date(node.latest.At*1000).toLocaleString() : '等待采样'}</small>
-              )}
-            </Topology>
-          ) : (
+          {!(graph && node) && (
             <>
               {!project && asset}
               {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项{!showProbes && grouped.size>0 ? ' · 另有 '+grouped.size+' 项正常探针汇入容器' : ''} · 下方覆盖统计按整个范围计算</small>}

@@ -191,7 +191,7 @@ function Strategy({ board, project, list, data, request, reload }) {
   )
 }
 
-function Timeline({ board, list, query, jump, catalog, go, request, space, edit }) {
+function Timeline({ board, list, query, jump, catalog, go, request, space, edit, reload }) {
   const nodes = new Map(list.map(n => [n.key, n]))
   const incidents = new Map()
   for (const step of board.Timeline || []) {
@@ -224,7 +224,7 @@ function Timeline({ board, list, query, jump, catalog, go, request, space, edit 
       return <details className="incidentSteps" key={last.ID} name="incident"
         onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
         <summary>{last.Name || node?.name || '历史资源'} · {first.Message || rules[last.Rule] || '外部探针'} · {last.Action} · {when(last.At)}</summary>
-      {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit}}>{tree}</IncidentBody> : tree}
+      {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit,reload}}>{tree}</IncidentBody> : tree}
       </details>
       }
       const last=batch[0][0]
@@ -392,7 +392,7 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
       ) : (
         active && (
           <Topology
-            scan={{ graph }}
+            siteMap scan={{ graph }}
             model={model}
             query={query}
             node={active}
@@ -530,7 +530,7 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                 </button>)}
               </section>}
               <Timeline
-                {...{ board, list, query, catalog, request, space, go }} edit={data.Role!=='viewer'}
+                {...{ board, list, query, catalog, request, space, go, reload }} edit={data.Role!=='viewer'}
                 jump={(t) => {
                   jump(t)
                   openView('回放')

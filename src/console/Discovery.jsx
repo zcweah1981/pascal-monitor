@@ -155,7 +155,11 @@ function SiteMap({ model, scan, node, proofs, query, card }) {
         const u=(same?to.rect.right:to.rect.left)-box.left,v=to.rect.top+to.rect.height/2-box.top
         const mid=same?x+19:(x+u)/2
         const ok=from.latest?.State==='ok' && to.latest?.State==='ok'
-        paths.push({d:'M'+x+' '+y+' C'+mid+' '+y+' '+mid+' '+v+' '+u+' '+v,active,ok,type})
+        // Route long links above intervening columns, never through a card.
+        const d = u-x > from.rect.width
+          ? `M${x} ${y} h12 V8 H${u-12} V${v} H${u}`
+          : `M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
+        paths.push({d,active,ok,type})
       }
       draw(paths.sort((a,b)=>Number(a.active)-Number(b.active)))
     }
@@ -165,7 +169,7 @@ function SiteMap({ model, scan, node, proofs, query, card }) {
     return ()=>observer.disconnect()
   },[geometry])
   return <>
-    <div className="between"><b>站点拓扑</b><small>实线为依赖，虚线为承载或平台配置 · 选择节点查看关联</small></div>
+    <div className="between"><b>站点拓扑</b><small>实线表示依赖，虚线表示承载或配置 · 点击节点在下方查看</small></div>
     <div className="siteScroll"><div className="siteMap" ref={board}>
       <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-link={l.type==='依赖'} data-ok={l.ok}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g.items.length}</small>

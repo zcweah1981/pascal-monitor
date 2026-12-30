@@ -311,8 +311,10 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   })
   const groups = new Map()
   for (const n of categories.get(scope) || []) {
+    const label = n.batch ? '疑似验证环境 ' + n.batch : n.kind === 'systemd' ? n.name :
+      n.evidence === 'route-unresolved:redirect' ? '跳转入口 ' + n.name : ''
     const group = n.bucket === '待核对' && n.problem && !n.memory
-      ? '待确认归属 · ' + (n.host || n.source)
+      ? '待确认归属 · ' + (label ? label + ' · ' : '') + (n.host || n.source)
       : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
         ? n.bucket + ' · ' + (n.host || n.source)
         : n.titles.length > 1 ? '共享资源' : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
@@ -462,7 +464,6 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   </section>
   return (
     <section className="desk">
-      {hostTabs}
       {sourceHost === '@sources' && !!sources.length && !validTrial && (
           <section className="taskSummary">
             <h2>来源与增量更新</h2>
@@ -498,9 +499,9 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
           </section>
       )}
       <div className="between">
-        <h2 ref={heading}>
+        {perHost ? hostTabs : <h2 ref={heading}>
           <TreeStructure /> {pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
-        </h2>
+        </h2>}
         {scoped && !validTrial && <button className="border" onClick={() => { showAll(!all); focus('待处理'); search('') }}>
           {all ? '仅看当前来源' : '合并核对所有来源'}
         </button>}
@@ -508,7 +509,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
       {!validTrial && outside &&
         <p role="status">草稿包含其他来源的资源。请合并核对所有来源后再预览。</p>}
       {collected && !notice && !validTrial && <small role="status">{collected}</small>}
-      {!validTrial && (
+      {!validTrial && (!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
         <div className="taskSummary">
           <div className="between">
             <b>{pending.length
@@ -636,6 +637,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   {scope === '仅解析记录' ? '解析记录可能指向内部服务。仅勾选允许公开检查的网址，再选择所属项目。'
                     : scope === '任务失败' || scope === '单次任务'
                     ? '这里显示发现时的执行结果。勾选任务并确认项目后，才会持续检查失败和恢复。漏跑判断需另外配置预期周期。'
+                    : scope === '待处理' && pending.length && uncertain.length === pending.length
+                    ? '展开核对归属。未选择的资源保留在这里，不会开启监控。'
                     : '展开项目核对资源，勾选后可一起预览拓扑。'}
                 </small>
                 <input
@@ -653,7 +656,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   {!groups.size && <p>暂无匹配的新增资源。可检查来源状态，或继续接入。</p>}
                   {[...groups]
                     .sort(
-                      ([a], [b]) =>
+                      ([a, left], [b, right]) =>
+                        Number(!!left[0].batch) - Number(!!right[0].batch) ||
                         Number(a.startsWith('待确认归属')) - Number(b.startsWith('待确认归属')) || a.localeCompare(b),
                     )
                     .map(([name, items]) => {
@@ -667,10 +671,12 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                             <input type="checkbox" aria-label={'选择 ' + name} disabled={name.startsWith('待确认归属') || !eligible.length || busy}
                               checked={eligible.length > 0 && eligible.every(n => selected.has(n.key))}
                               onClick={e => e.stopPropagation()} onChange={e => choose(eligible,e.target.checked)} />
-                            <b>{name}</b> · {items.find(n => n.kind === 'site' || n.kind === 'domain')?.name || items[0].host || items[0].source}
+                            <b>{perHost && name.startsWith('待确认归属 · ') && name.endsWith(' · '+sourceHost)
+                              ? name.slice(0,-sourceHost.length-3).replace(/^待确认归属 · /,'') : name}</b>
+                            {!name.startsWith('待确认归属') && ' · ' + (items.find(n => n.kind === 'site' || n.kind === 'domain')?.name || items[0].host || items[0].source)}
                             {' · '}{items.length} 项资源{chosen.length > 0 && ' · 已选 ' + chosen.length}
                             {items.every((n) => n.test) ? ' · 测试线索' : ''}
-                            {items[0].problem && items.every(n => n.problem === items[0].problem) && ' · ' + items[0].problem}
+                            {items[0].problem && items.every(n => n.problem === items[0].problem) && <small>{items[0].problem}</small>}
                           </summary>
                           <div className="row">
                             {chosen.length > 0 && (

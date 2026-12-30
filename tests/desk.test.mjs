@@ -264,3 +264,18 @@ test('生产推荐保留跨环境共享节点，只剪掉测试归属',()=>{
   assert.equal(all.Picks.length, 11)
   assert.equal(all.Picks.find(p => p.Key === 'host').Projects.length, 3)
 })
+
+test('同机验证批次只分组，跳转和系统服务保留待核对，不凭名称创建监控', () => {
+  const scan = (host, names) => ({items:[],scan:{revision:1,graph:{host,candidates:names.map(name=>({
+    key:host+'/'+name, name, projects:[], recommended:false, kind:name.endsWith('.service')?'systemd':name.includes('.')?'site':'container',
+    evidence:name.endsWith('.service')?'systemd-local':name.includes('.')?'route-unresolved:redirect':'no-compose-labels'
+  }))}}})
+  const rows = discover([], [scan('one',['pmst1234same-0','pmst1234same-1','example.org','reader.service']),
+    scan('two',['pmst1234same-2'])])
+  assert.equal(rows.length,5)
+  assert.equal(rows.filter(n=>n.batch==='pmst1234same').length,2)
+  assert.ok(rows.every(n=>n.bucket==='待核对' && !n.titles.length))
+  assert.match(rows.find(n=>n.kind==='site').problem,/跳转/)
+  assert.match(rows.find(n=>n.kind==='systemd').problem,/系统服务/)
+  assert.deepEqual(recommendedDraft(rows,catalog).Picks,[])
+})

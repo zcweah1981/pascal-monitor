@@ -178,7 +178,7 @@ export function AssetSummary({node, data, go, locate}) {
   </div>
 }
 
-function History({ events, go, data, request, catalog, resource }) {
+function History({ events, go, data, request, catalog, resource, reload }) {
   const [id,select]=useState('')
   const event=events.find(e=>e.ID===id)
   const [query, search] = useState('')
@@ -203,7 +203,7 @@ function History({ events, go, data, request, catalog, resource }) {
             columns={['事件', '处理状态', '触发时间', '结束时间', '确认人']}
             values={values}
             inline expanded={event} select={e=>select(e===event?'':e.ID)}
-            detail={event && <IncidentBody key={event.ID} {...{event,resource,request,catalog,go}} edit={data.Role!=='viewer'} space={data.Space}/>}
+            detail={event && <IncidentBody key={event.ID} {...{event,resource,request,catalog,go,reload}} edit={data.Role!=='viewer'} space={data.Space}/>}
           />
         </>
       )}
@@ -330,7 +330,7 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
   )
 }
 
-export function Asset({ node: n, data, catalog, go, request, close, locate, schedule, children }) {
+export function Asset({ node: n, data, catalog, go, request, reload, close, locate, schedule, children }) {
   const [info, set] = useState(n.detail?.Asset || null)
   const [recent, setRecent] = useState(n.detail?.History || null)
   const [history, expand] = useState(false)
@@ -489,7 +489,7 @@ export function Asset({ node: n, data, catalog, go, request, close, locate, sche
         ) : <p>此资源仅登记，未启用监控。</p>
       )}
       {!n.lifecycle && <Related n={n} catalog={catalog} go={go} />}
-      {info && <History {...{go,data,request,catalog}} resource={n} events={info.Events || []} />}
+      {info && <History {...{go,data,request,catalog,reload}} resource={n} events={info.Events || []} />}
     </section>
   )
 }

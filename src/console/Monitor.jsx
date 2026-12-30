@@ -204,7 +204,8 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
   }, [period, resolution, resource.key, space, cursor, snapshot])
   const latest = !cursor && resource.latest
   const available = Object.keys(fields).filter((k) => k === 'State' || rows?.some((p) => value(p, k) != null || p.Signals?.Peaks?.[k]))
-  const selected = available.includes(metric) ? metric : available[0]
+  const preferred = resource.kind === 'certificate' ? 'Days' : resource.kind === 'host' ? 'CPU' : 'MS'
+  const selected = available.includes(metric) ? metric : available.includes(preferred) ? preferred : available[0]
   const series = plotPoints(rows || [], selected).filter(p => value(p, selected) != null)
   const peaks = rows?.map(p => p.Signals?.Peaks?.[selected]).filter(Boolean) || []
   const high = peaks.reduce((a,b) => !a || b.Value > a.Value ? b : a, null)
@@ -389,7 +390,45 @@ function GapNotice({ data, gaps, go, request, brief, reload }) {
   </div>
 }
 
-export function IncidentBody({event, resource, space, request, catalog, go, edit, children}) {
+function IncidentActions({event,request,reload,space}) {
+  const time = Date.now()/1000
+  const [error, warn] = useState(''),
+    [busy, wait] = useState(false)
+  async function ack(op = 'ack', revision = 0) {
+    wait(true)
+    try {
+      await request(op, { space, target: event.ID, revision })
+      reload()
+      warn('')
+    } catch (e) {
+      warn(e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  return <>
+    {error && <span role="alert">{error}</span>}
+    {!event.Ended && (
+      <button
+        className="border"
+        disabled={busy}
+        onClick={() => ack('mute', event.Muted > time ? 0 : 60)}
+      >
+        {event.Muted > time ? '取消静默' : '静默 1 小时'}
+      </button>
+    )}
+    {event.Phase === 'open' && (
+      <button className="primary" disabled={busy} onClick={() => ack()}>
+        确认告警
+      </button>
+    )}
+  </>
+}
+
+export function IncidentBody({event, resource, space, request, catalog, go, edit, reload, children}) {
+  const [expanded, expand] = useState(false)
+  event = catalog.events?.find(e=>e.ID===event.ID) || event
+  const seconds = Math.max(0, Math.floor((event.Ended || Date.now()/1000)-event.Opened))
   const [log,setLog] = useState(null)
   useEffect(()=>{
     if (!edit) return
@@ -400,7 +439,11 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
     return ()=>{current=false}
   },[space,event.ID,event.Phase,edit])
   return <>
-    <p>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : '仍在持续'} · 持续约 {Math.max(1,Math.ceil(((event.Ended || Date.now()/1000)-event.Opened)/60))} 分钟</p>
+    <p>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : '仍在持续'} · 持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</p>
+    {!event.Ended && <div className="row">
+      <small>{event.Phase==='ack' ? '已确认，等待检查恢复。' : '确认表示已看到告警，检查恢复后才会解除。'}</small>
+      {edit && reload && <IncidentActions key={event.ID} {...{event,space,request,reload}}/>}
+    </div>}
     {children || <ol><li>{when(event.Opened)} · {event.Message}</li>
       {event.Actor && <li>{event.Actor} 已确认</li>}
       {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}</ol>}
@@ -408,9 +451,13 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       <small>渠道接受不代表最终收件。以下为同组通知。</small>
       {log && log.map(r=><p key={r.ID}>{when(r.Created)} · {channels[r.Channel]} · {r.Receipt?'接收端已回执':delivery[r.Status]}</p>)}
     </details>}
-    {resource && <Trend resource={resource} space={space} request={request} cursor={event.Opened}/>}
-    <small>下方按当前依赖分析可能影响。事发关系以项目事件时间树中的历史回放为准。</small>
-    <Impact {...{event,catalog,go}}/>
+    {resource && <details onToggle={e=>expand(e.currentTarget.open)}><summary>事发时的性能变化</summary>
+      {expanded && <Trend resource={resource} space={space} request={request} cursor={event.Opened}/>}
+    </details>}
+    <details><summary>当前依赖与可能影响</summary>
+      <small>事发时的依赖以项目事件时间树中的历史回放为准。</small>
+      <Impact {...{event,catalog,go}}/>
+    </details>
     <button className="border" onClick={()=>go('events',event.ID)}>处理与投递记录</button>
   </>
 }
@@ -440,9 +487,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
     events = catalog.events || []
   const index = new Map(resources.map((n) => [n.key, n]))
   const [focused, inspect] = useState('')
-  const chosen = initial,
-    [error, warn] = useState(''),
-    [busy, wait] = useState(false)
+  const chosen = initial
   const time = Date.now() / 1000
   const scopes = new Map()
   const affected = e => {
@@ -470,18 +515,6 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const event = chosen ? list.find((e) => e.ID === chosen) : list[0]
   const item = index.get(event?.Key)
   const edit = data.Role !== 'viewer'
-  async function ack(op = 'ack', revision = 0) {
-    wait(true)
-    try {
-      await request(op, { space: data.Space, target: event.ID, revision })
-      reload()
-      warn('')
-    } catch (e) {
-      warn(e.message)
-    } finally {
-      wait(false)
-    }
-  }
   const daily = page === 'daily' ? briefing(catalog, time) : null
   const [showRecent,recent] = useState(false)
   const [active,selectIncident] = useState('')
@@ -503,24 +536,10 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
                 {[...affected(event)].join('、') || '未关联项目'} · {item?.host} {event.Actor && ' · 已由 ' + event.Actor + ' 确认'}
               </p>
               {event.Muted > time && !event.Ended && <small>同组通知静默至 {when(event.Muted)}</small>}
-              {error && <span role="alert">{error}</span>}
             </div>
             <div className="row">
               {edit && <button className="border" onClick={() => go('notifications', event.ID)}>本组投递记录</button>}
-              {edit && !event.Ended && (
-                <button
-                  className="border"
-                  disabled={busy}
-                  onClick={() => ack('mute', event.Muted > time ? 0 : 60)}
-                >
-                  {event.Muted > time ? '取消静默' : '静默 1 小时'}
-                </button>
-              )}
-              {edit && event.Phase === 'open' && (
-                <button className="primary" disabled={busy} onClick={() => ack()}>
-                  确认告警
-                </button>
-              )}
+              {edit && <IncidentActions key={event.ID} {...{event,request,reload}} space={data.Space}/>}
               <button className="border" onClick={() => go('resources', event.Key)}>
                 查看资源
               </button>
@@ -613,7 +632,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       {showRecent && !!recovered && <section><small>最近恢复的 5 条</small><Recoveries {...{data,request,catalog,go,edit}}/></section>}
       {lead && <details className="incidentSteps" name="brief-events" onToggle={e=>{if(e.currentTarget.open)selectIncident(lead.ID);else selectIncident(old=>old===lead.ID?'':old)}}>
         <summary>展开本次告警 · 时间树与影响</summary>
-        {active===lead.ID && <IncidentBody event={lead} resource={target} space={data.Space} {...{request,catalog,go,edit}}/>}
+        {active===lead.ID && <IncidentBody event={lead} resource={target} space={data.Space} {...{request,catalog,go,edit,reload}}/>}
       </details>}
       {pending.length>1 && <section><b>其他待处理 · {pending.length-1} 组</b>
           {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
@@ -627,7 +646,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
               </span>
               <span className={e.Actor ? 'warn' : 'red'}>{phase[e.Phase]}</span>
             </summary>
-              {active===e.ID && <IncidentBody event={e} resource={index.get(e.Key)} space={data.Space} {...{request,catalog,go,edit}}/>}
+              {active===e.ID && <IncidentBody event={e} resource={index.get(e.Key)} space={data.Space} {...{request,catalog,go,edit,reload}}/>}
             </details>
           ))}
           {groupsPage.pager}
