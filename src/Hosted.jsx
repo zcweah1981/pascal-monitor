@@ -16,6 +16,13 @@ const platforms = {
   digitalocean: ['DigitalOcean DNS', '区域域名', '填写托管区域的根域名，使用仅有 domain:read 权限的令牌。读取前 200 条记录。', 'https://cloud.digitalocean.com/account/api/tokens'],
   dns: ['Cloudflare DNS', 'Zone ID', '限定站点，选择 Zone · Read 和 DNS · Read。读取前 100 条记录，仅使用 A、AAAA 和 CNAME 主机名。', cf],
 }
+export function expiry(app) {
+  const end = app.Snapshot.TokenExpires
+  if (!end || app.Issue === 'denied') return ''
+  const left = end * 1000 - Date.now()
+  if (left <= 0) return '已到授权期限，请核对'
+  return left <= 7 * 86400000 ? '授权将在 '+Math.ceil(left / 86400000)+' 天内到期' : ''
+}
 const issues = {
   denied: '授权失效或权限不足，请核对令牌范围',
   limited: '请求受限，请稍后再试',
@@ -288,9 +295,10 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       }}>
         <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || platforms[app.Provider][0]+' · 连接 #'+id.slice(-8)}</b>
           <small>{platforms[app.Provider][0]} · {app.Snapshot.Label}</small></span><span>{app.Snapshot.Name}</span>
-          <strong className={app.Issue?'warn':'good'}>{app.Issue?'授权需核对':'已连接'}</strong></summary>
+          <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)||'已连接'}</strong></summary>
         <small>连接 #{id.slice(-8)} · {platforms[app.Provider][0]}</small>
-        <small>已关联 · {app.Snapshot.Name} · {app.Snapshot.Label}</small>
+        <small>已接入范围 · {app.Snapshot.ScopeLabel && app.Snapshot.ScopeLabel+' · '}{app.Snapshot.Name} · {app.Snapshot.Label}</small>
+        {app.Provider!=='database' && <small>授权期限 · {app.Snapshot.TokenExpires ? date(app.Snapshot.TokenExpires*1000) : '平台未提供可核实的到期时间'}</small>}
         <div className="hostedBody">
           <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
@@ -307,7 +315,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       </details>
       })
       return items.length===1 ? rows : <details key={id}>
-        <summary>{platforms[first.Provider][0]} · {first.Snapshot.Alias || '连接'} #{id.slice(-8)} · {items.length} 项服务 · {items.filter(a=>a.Issue).length} 项需核对</summary>{rows}
+        <summary>{platforms[first.Provider][0]} · {first.Snapshot.Alias || '连接'} #{id.slice(-8)} · {items.length} 项服务 · {items.filter(a=>a.Issue||expiry(a)).length} 项需核对</summary>{rows}
       </details>
     })}
   </section>

@@ -12,6 +12,7 @@ import (
 
 // Configuration belongs to the confirmed logical resource, never the scan.
 type storedNode struct {
+	Public *publicDetails `json:"public,omitempty"`
 	discovery.Candidate
 	Ports []agent.Endpoint `json:"ports,omitempty"`
 }

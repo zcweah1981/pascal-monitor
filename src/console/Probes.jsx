@@ -19,7 +19,7 @@ function Register({ catalog, submit, busy, error, close }) {
   const [query, search] = useState('')
   const [selected, pick] = useState([])
   const options = catalog.resources.filter(
-    (n) => n.checks.some((c) => ['http', 'tls', 'dns'].includes(c.kind)) && probeScope(scope(n)),
+    (n) => !n.public?.options?.port && n.public?.options?.method!=='HEAD' && n.checks.some((c) => ['http', 'tls', 'dns'].includes(c.kind)) && probeScope(scope(n)),
   )
   const values = (n) => [
     scope(n),

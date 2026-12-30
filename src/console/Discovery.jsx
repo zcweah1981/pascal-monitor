@@ -447,7 +447,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
           {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && siteReading(node)+' · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
         </strong>
         {siteMap && <p>{node.kind==='domain' ? '将域名解析到站点入口。' : node.kind==='site' ? '从公网检查访问结果和响应时间。' : resourceGroups[resourceCategory(node)]?.[3]}</p>}
-        {siteMap && node.kind==='domain' && <small>注册商、DNS 服务商未提供 · {node.dns?.Text || '解析待验证'}</small>}
+        {siteMap && node.kind==='domain' && <small>{node.dns?.Text || '解析待验证'} · 注册商 {node.public?.registrar || '未提供'}{node.dnsHosts?.length ? ' · DNS 授权来源 '+node.dnsHosts.map(p=>p==='dns'?'Cloudflare':'DigitalOcean').join('、') : ''}</small>}
         {siteMap && children}
         <details open={!siteMap}><summary>{siteMap ? '关联资源与识别依据' : '识别依据'}</summary>
         {node.checks && !!connections.length && <small>直接相连的 {connections.length} 个节点</small>}

@@ -21,6 +21,7 @@ import (
 )
 
 type Store struct {
+	readyReader   *sql.DB
 	hostingClient hosting.Client
 	*sql.DB
 	dir                    string
@@ -91,7 +92,19 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, now: time.Now, dir: dir}, nil
+	// Monitoring and retention share the sole writer. Readiness must still read
+	// committed data while a background transaction owns that connection.
+	u.RawQuery = "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(800)"
+	reader := sql.OpenDB(&sqliteConnector{dsn: u.String()})
+	reader.SetMaxOpenConns(1)
+	return &Store{DB: db, readyReader: reader, now: time.Now, dir: dir}, nil
+}
+
+func (db *Store) Close() error {
+	if db.readyReader != nil {
+		return errors.Join(db.readyReader.Close(), db.DB.Close())
+	}
+	return db.DB.Close()
 }
 
 // Open limits SQLite to one connection. Change FK mode outside the

@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zcweah1981/pascal-monitor/internal/discovery"
 	"github.com/zcweah1981/pascal-monitor/internal/webprobe"
 )
 
@@ -36,6 +35,16 @@ func saveAssertion(tx *sql.Tx, o *overview, in input, now int64) error {
 	if n, _ := r.RowsAffected(); n != 1 {
 		return conflict
 	}
+	if a.Contains != "" {
+		var raw []byte
+		var node storedNode
+		if tx.QueryRow("SELECT node FROM resources WHERE space=? AND key=?", o.Space, in.Target).Scan(&raw) != nil {
+			return conflict
+		}
+		if json.Unmarshal(raw, &node) != nil || node.Public != nil && node.Public.Options.Method == "HEAD" {
+			return badBody
+		}
+	}
 	if *a == (httpAssertion{}) {
 		_, e = tx.Exec("DELETE FROM http_assertions WHERE space=? AND resource=?", o.Space, in.Target)
 	} else {
@@ -48,6 +57,7 @@ func saveAssertion(tx *sql.Tx, o *overview, in input, now int64) error {
 }
 
 type probe struct {
+	options                          webprobe.Options
 	rule                             httpAssertion
 	space, key, kind, scheme, domain string
 	since                            int64
@@ -55,7 +65,7 @@ type probe struct {
 
 func webPoint(q webprobe.Target, r webprobe.Result, at int64) point {
 	state, text := r.Describe(q)
-	return point{ResponseVia: r.ResponseVia, At: at, State: state, Text: text, Code: r.Code, MS: r.MS, Days: r.Days, TLSExpires: r.TLSExpires}
+	return point{RecordMismatch: r.Outcome == "mismatch" || r.Outcome == "absent", Answers: r.Answers, Extra: r.Extra, Certificate: r.Certificate, ResponseVia: r.ResponseVia, At: at, State: state, Text: text, Code: r.Code, MS: r.MS, Days: r.Days, TLSExpires: r.TLSExpires}
 }
 
 // Keep the correlated lookup on (space, resource, at). SQLite otherwise
@@ -144,7 +154,7 @@ func (db *Store) runProbes(ctx context.Context) error {
 	for rows.Next() {
 		var q probe
 		var raw []byte
-		var n discovery.Candidate
+		var n storedNode
 		if e = rows.Scan(&q.space, &q.key, &q.kind, &q.scheme, &raw, &q.since, &q.rule.Status, &q.rule.Contains); e != nil {
 			return e
 		}
@@ -152,6 +162,12 @@ func (db *Store) runProbes(ctx context.Context) error {
 			return e
 		}
 		q.domain = n.Name
+		if n.Public != nil {
+			q.options = n.Public.Options
+		}
+		if q.kind == "tls" && q.options.Port != 0 {
+			q.domain, _, _ = strings.Cut(q.domain, ":")
+		}
 		jobs = append(jobs, q)
 	}
 	if e = rows.Err(); e != nil {
@@ -172,7 +188,7 @@ func (db *Store) runProbes(ctx context.Context) error {
 			domain, path, _ := strings.Cut(q.domain, "/")
 			target := webprobe.Target{Kind: q.kind, Scheme: q.scheme, Domain: domain}
 			at := db.now().Unix()
-			result := webprobe.MeasureWith(ctx, target, "/"+path, q.rule)
+			result := webprobe.MeasureOptions(ctx, target, "/"+path, q.rule, q.options)
 			p := webPoint(target, result, at)
 			if ctx.Err() != nil {
 				return

@@ -16,7 +16,11 @@ func (db *Store) Handler() http.Handler {
 	ready := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		var version int64
-		if err := db.QueryRowContext(r.Context(), "SELECT generation FROM spaces LIMIT 1").Scan(&version); (err != nil && err != sql.ErrNoRows) || db.staleMonitor() {
+		reader := db.DB
+		if db.readyReader != nil {
+			reader = db.readyReader
+		}
+		if err := reader.QueryRowContext(r.Context(), "SELECT generation FROM spaces LIMIT 1").Scan(&version); (err != nil && err != sql.ErrNoRows) || db.staleMonitor() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

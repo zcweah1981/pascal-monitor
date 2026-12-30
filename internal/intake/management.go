@@ -272,6 +272,9 @@ func (db *Store) manage(op, session string, in input) (overview, error) {
 		}
 		if err == nil {
 			err = readHosted(tx, o.Space, o.Catalog, now)
+			if err == nil && o.Role != "viewer" && in.Operation != "daily" {
+				err = o.dnsSources(tx, now)
+			}
 		}
 		if err == nil && o.Role == "viewer" {
 			for _, r := range o.Catalog.Inactive {

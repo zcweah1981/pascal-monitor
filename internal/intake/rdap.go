@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -63,17 +64,45 @@ func rdapGet(ctx context.Context, c *http.Client, endpoint string, dst any) erro
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(dst)
 }
-func lookupExpiry(ctx context.Context, c *http.Client, base, domain string) int64 {
+func lookupExpiry(ctx context.Context, c *http.Client, base, domain string, meta ...*publicDetails) int64 {
 	u, e := url.Parse(base)
 	if domain == "" || e != nil || u.Scheme != "https" || u.Hostname() == "" || u.Port() != "" || u.User != nil || u.RawQuery != "" {
 		return 0
 	}
 	var out struct {
-		LDHName string
-		Events  []struct{ EventAction, EventDate string }
+		LDHName  string
+		Entities []struct {
+			Roles      []string
+			VCardArray []json.RawMessage
+		}
+		Events []struct{ EventAction, EventDate string }
 	}
 	if rdapGet(ctx, c, strings.TrimRight(base, "/")+"/domain/"+domain, &out) != nil || !strings.EqualFold(out.LDHName, domain) {
 		return 0
+	}
+	if len(meta) > 0 {
+		for _, ent := range out.Entities {
+			if !slices.Contains(ent.Roles, "registrar") || len(ent.VCardArray) != 2 {
+				continue
+			}
+			var props [][]json.RawMessage
+			if json.Unmarshal(ent.VCardArray[1], &props) != nil {
+				continue
+			}
+			for _, item := range props {
+				var label string
+				if len(item) == 4 && string(item[0]) == `"fn"` && json.Unmarshal(item[3], &label) == nil && len(label) <= 160 && !strings.ContainsAny(label, "@\n\r") {
+					meta[0].Registrar = strings.TrimSpace(label)
+				}
+			}
+		}
+		for _, event := range out.Events {
+			if event.EventAction == "registration" {
+				if t, e := time.Parse(time.RFC3339, event.EventDate); e == nil {
+					meta[0].Registered = t.Unix()
+				}
+			}
+		}
 	}
 	for _, ev := range out.Events {
 		if ev.EventAction == "expiration" {
@@ -227,6 +256,7 @@ func (db *Store) registerDomains(ctx context.Context) {
 	defer cancel()
 	c := publicClient()
 	name := registeredName(host)
+	var meta publicDetails
 	reg := registration{Domain: name, Checked: now}
 	if name != "" {
 		if db.rdapRefresh <= now {
@@ -249,7 +279,7 @@ func (db *Store) registerDomains(ctx context.Context) {
 		if base == "" && tld == "com" {
 			base = "https://rdap.verisign.com/com/v1/"
 		}
-		reg.Expires = lookupExpiry(ctx, c, base, name)
+		reg.Expires = lookupExpiry(ctx, c, base, name, &meta)
 	}
 	tx, e := db.Begin()
 	if e != nil {
@@ -262,6 +292,11 @@ func (db *Store) registerDomains(ctx context.Context) {
 	}
 	if _, e = tx.Exec("INSERT INTO registrations VALUES(?,?,?,?,?) ON CONFLICT(space,resource) DO UPDATE SET domain=excluded.domain,checked=excluded.checked,expires=excluded.expires", space, key, name, now, reg.Expires); e != nil {
 		return
+	}
+	if reg.Expires > 0 || meta.Registered != 0 || meta.Registrar != "" {
+		if err := updatePublic(tx, space, key, func(m *publicDetails) { m.Registrar = meta.Registrar; m.Registered = meta.Registered }); err != nil {
+			return
+		}
 	}
 	p, e := effective(tx, space, key)
 	if e != nil {

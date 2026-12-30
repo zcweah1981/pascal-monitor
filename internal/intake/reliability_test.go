@@ -84,6 +84,97 @@ func TestUnconfirmedWebhook(t *testing.T) {
 		t.Fatal("ambiguous delivery should not retry")
 	}
 }
+
+// Run only on a developer machine with space for a production-sized
+// synthetic database and its daily backup. Never open a configured workspace.
+func TestReadyHistoryScale(t *testing.T) {
+	if os.Getenv("PASCAL_SCALE_READY") != "1" {
+		t.Skip("large synthetic history")
+	}
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	db, e := Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if _, e = db.Exec(`INSERT INTO spaces VALUES('a','isolated',0);
+ WITH RECURSIVE keys(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM keys WHERE n<99)
+ INSERT INTO resources SELECT 'a','@web/site/'||n,'',NULL,CAST(json_object('name','isolated.example','key','@web/site/'||n,'kind','site') AS BLOB) FROM keys;
+ INSERT INTO checks SELECT space,key,'http',300,unixepoch()+600 FROM resources;`); e != nil {
+		t.Fatal(e)
+	}
+	for j := 0; j < 36; j++ {
+		_, e = db.Exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+ INSERT INTO samples SELECT 'a','@web/site/'||(n%99+1),?+n,?+n,CAST(json_object('At',?+n,'State','ok','Text',printf('%02500d',n)) AS BLOB) FROM seq`, j*10000, j*10000, j*10000)
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	db.Close()
+	st, e := os.Stat(dir + "/intake.sqlite")
+	if e != nil || st.Size() < 1500000000 {
+		t.Fatal(st, e)
+	}
+	t.Log("bytes", st.Size())
+	for range 2 {
+		start := time.Now()
+		db, e = Open(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer db.Close()
+		stop, e := db.StartMonitoring(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		h := db.Handler()
+		var peak time.Duration
+		for j := 0; j < 24; j++ {
+			now := time.Now()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/ready", nil))
+			cancel()
+			peak = max(peak, time.Since(now))
+			if w.Code != 200 {
+				stop()
+				t.Fatal(j, w.Code)
+			}
+			if j == 0 {
+				t.Log("first ready", time.Since(start))
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Log("peak", peak)
+		stop()
+		db.Close()
+	}
+}
+func TestReadyDuringHistoryTransaction(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	w := httptest.NewRecorder()
+	start := time.Now()
+	db.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/ready", nil))
+	t.Log(time.Since(start))
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+}
+
 func TestStaleMonitorReadiness(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)

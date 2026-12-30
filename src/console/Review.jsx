@@ -75,6 +75,7 @@ export function Review({
   collect,
   url,
   operation,
+  webCheck,
   hosted,
   binding,
   label,
@@ -136,7 +137,7 @@ export function Review({
           ...target,
           target: targetURL,
         }))
-        const plan = sites.length ? (await request('web-preview', { space, generation, sites, operation, standalone })).Plan : null
+        const plan = sites.length ? (await request('web-preview', { space, generation, sites, operation, standalone, webCheck })).Plan : null
         preview({ plan, generation, target, name: standalone ? '独立监控' : prior?.title || title.trim() })
       } else {
         const previewId = review.plan?.id
@@ -159,7 +160,7 @@ export function Review({
     } catch (e) {
       if (e.status === 409) preview(null)
       warn(
-        e.status === 409
+        webCheck?.record && e.status===400 ? '请核对记录类型及预期目标，A 和 AAAA 需填写对应的公网地址，CNAME 需填写域名。' : webCheck?.method && e.status===409 ? '已有检查的规则不同或目录已更新，请在资源详情核对。' : e.status === 409
           ? '目录、授权范围或域名已变化，也可能已有相同关联。请重新读取后核对。'
           : e.status === 400
             ? '请核对项目名称、域名和公开路径。网址不能带端口、凭据、参数或片段。'
@@ -175,6 +176,7 @@ export function Review({
         <h3>{review ? '拓扑预览 · ' + review.name : '确认项目归属'}</h3>
         <small>{label}</small>
       </div>
+      {webCheck && <small>{webCheck.record ? ['检查 '+webCheck.record,webCheck.expected||'只要求记录存在',review?.plan?.rows.some(r=>r.reused)?'确认后更新此域名所有关联项目的检查条件':''].filter(Boolean).join(' · ') : webCheck.port ? 'TLS 端口 '+ webCheck.port : webCheck.method+' · 预期 HTTP '+webCheck.status}</small>}
       {review ? (
         <>
           <small>

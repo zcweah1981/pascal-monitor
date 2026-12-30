@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { TreeStructure } from '@phosphor-icons/react'
+import { expiry } from '../Hosted.jsx'
 import { Requests } from './Requests.jsx'
 import { checkAdvice } from './checkAdvice.js'
 import { bindingProofs, scopeLabel } from './business.js'
@@ -526,6 +527,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                 <span>
                   {s.Snapshot.Alias || '连接'} #{(s.Snapshot.Connection || s.ID).slice(-8)} · {s.label} · {s.domains.length} 个域名 · {new Date(s.Checked * 1000).toLocaleString()}{' '}
                   {s.Issue ? '读取失败' : s.stale ? '需要更新' : ''}
+                  {s.Snapshot.TokenExpires>0 && <small className={expiry(s)?'warn':''}>{expiry(s) || '授权到期'} · {new Date(s.Snapshot.TokenExpires*1000).toLocaleDateString()}</small>}
                 </span>
                 <div className="row">
                   <button disabled={busy} onClick={() => run('follow', {source: s.ID, operation: s.Follow ? 'stop' : 'start'})}>

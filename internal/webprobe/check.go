@@ -72,6 +72,10 @@ func (q Target) Valid() bool {
 
 // A reporter cannot supply a URL, an event text, a status verdict or a timestamp.
 type Result struct {
+	Answers        []string     `json:"-"`
+	Extra          int          `json:"-"`
+	Reason         string       `json:"-"`
+	Certificate    *Certificate `json:"-"`
 	Outcome        string
 	Code           int
 	MS, Days       *int
@@ -129,6 +133,10 @@ func (r Result) Describe(q Target) (string, string) {
 	switch r.Outcome {
 	case "dns":
 		return "bad", "DNS 解析失败"
+	case "absent":
+		return "bad", "未找到指定类型的 DNS 记录"
+	case "mismatch":
+		return "bad", "DNS 解析结果与预期不符"
 	case "dns-ok":
 		return "ok", "DNS 正常"
 	case "blocked":
@@ -139,6 +147,9 @@ func (r Result) Describe(q Target) (string, string) {
 	case "connect":
 		return "bad", "连接失败"
 	case "tls":
+		if r.Reason != "" {
+			return "bad", r.Reason
+		}
 		return "bad", "TLS 证书校验失败"
 	case "timeout":
 		return "bad", "请求超时"
@@ -201,7 +212,10 @@ func MeasurePath(ctx context.Context, q Target, path string) Result {
 	return MeasureWith(ctx, q, path, Assertion{})
 }
 func MeasureWith(ctx context.Context, q Target, path string, a Assertion) Result {
-	if !q.Valid() || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\") {
+	return MeasureOptions(ctx, q, path, a, Options{})
+}
+func MeasureOptions(ctx context.Context, q Target, path string, a Assertion, o Options) Result {
+	if !o.Valid(map[string]string{"http": "site", "dns": "domain", "tls": "certificate"}[q.Kind]) || !q.Valid() || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\") {
 		return Result{Outcome: "unsupported"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
@@ -220,7 +234,17 @@ func MeasureWith(ctx context.Context, q Target, path string, a Assertion) Result
 		}
 	}
 	if q.Kind == "dns" {
-		return Result{Outcome: "dns-ok"}
+		alias := ""
+		if o.Record == "CNAME" {
+			alias, err = lookupAlias(ctx, q.Domain)
+			if err != nil {
+				return Result{Outcome: "dns"}
+			}
+		}
+		return dnsResult(o, ips, alias)
+	}
+	if q.Kind == "tls" && o.Port != 0 {
+		return tlsOnly(ctx, q.Domain, ip, o.Port)
 	}
 	// Pin the checked address. No proxy, redirects, custom ports or second lookup.
 	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 32 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: q.Domain},
@@ -232,14 +256,17 @@ func MeasureWith(ctx context.Context, q Target, path string, a Assertion) Result
 			return (&net.Dialer{}).DialContext(c, "tcp", net.JoinHostPort(ip.String(), port))
 		}}
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return checkResponse(ctx, q, client, path, a)
+	return checkMethod(ctx, q, client, path, a, o.Method)
 }
 func webCheck(ctx context.Context, q Target, client *http.Client, path string) Result {
 	return checkResponse(ctx, q, client, path, Assertion{})
 }
 func checkResponse(ctx context.Context, q Target, client *http.Client, path string, a Assertion) Result {
+	return checkMethod(ctx, q, client, path, a, "GET")
+}
+func checkMethod(ctx context.Context, q Target, client *http.Client, path string, a Assertion, method string) Result {
 	p := Result{Outcome: "connect"}
-	req, e := http.NewRequestWithContext(ctx, "GET", q.Scheme+"://"+q.Domain+path, nil)
+	req, e := http.NewRequestWithContext(ctx, method, q.Scheme+"://"+q.Domain+path, nil)
 	if e != nil {
 		return p
 	}
@@ -255,7 +282,7 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 	if e != nil {
 		var cert *tls.CertificateVerificationError
 		if errors.As(e, &cert) {
-			p.Outcome = "tls"
+			p = tlsFailure(cert)
 		} else if errors.Is(e, context.DeadlineExceeded) {
 			p.Outcome = "timeout"
 		}
@@ -269,6 +296,9 @@ func checkResponse(ctx context.Context, q Target, client *http.Client, path stri
 		days := int(time.Until(expiry).Hours() / 24)
 		p.Days = &days
 		p.TLSExpires = expiry.Unix()
+		if q.Kind == "tls" {
+			p.Certificate = certificate(resp.TLS)
+		}
 	}
 	if q.Kind == "http" && q.Scheme == "https" && resp.TLS != nil {
 		p.ResponseVia = responseVia(resp.Header)

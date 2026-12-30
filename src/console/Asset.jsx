@@ -12,6 +12,11 @@ const unit = (n, suffix) => (n == null ? '暂无读数' : n + suffix)
 const phases = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
 
 function readings(n, device) {
+  const scope={health_udp:'本地 UDP 绑定不代表远端可达',health_http:'仅指定 HTTP 路径',health_tcp:'仅 TCP 连接，不代表应用或数据库查询正常',postgres:'只读查询响应'}[n.job?.Source]
+  const cert=n.latest?.Certificate
+  const options=n.public?.options
+  const dns=n.dns
+  const providers=n.dnsHosts?.map(p=>p==='dns'?'Cloudflare':'DigitalOcean') || []
   const v = n.latest || {}
   switch (n.kind) {
     case 'systemd':
@@ -37,6 +42,7 @@ function readings(n, device) {
     case 'job':
       if (['health_http', 'health_tcp', 'health_udp', 'postgres', 'redis', 'queue', 'worker_stats', 'pg_worker', 'pg_queue', 'pg_sync'].includes(n.job?.Source)) return [
         ['检查结果', v.Text || '待验证'],
+        ...(scope ? [['判断依据',scope]] : []),
         ...(n.job.Transfer ? [['采集来源', n.job.Transfer.Active ? '常驻 Agent · 沿用原探针历史和告警策略' : '独立观察器 · Agent 并行核对中']] : []),
         ...(n.job.Buffer ? [['采样连续性', <ReceiptHealth job={n.job} />]] : []),
         ['最近正常', n.job.LastSuccess ? when(n.job.LastSuccess) : '暂无记录'],
@@ -55,7 +61,8 @@ function readings(n, device) {
         ['CPU', percent(v.CPU)],
         ['内存', percent(v.Memory)],
         ['根分区', percent(v.Disk)],
-        ['云服务商 / 地域', '未提供'],
+        ...(v.MemoryTotal ? [['内存总量',memory(v.MemoryTotal)]] : []),
+        ...(n.capacity?.Root?.totalBytes ? [['根分区容量',memory(n.capacity.Root.totalBytes)]] : []),
         ...(device?.Group ? [['主机分组',device.Group]] : []),
         ...(device?.Tags?.length ? [['标签',device.Tags.join('、')]] : []),
         ['累计接收', memory(v.RX)],
@@ -75,6 +82,7 @@ function readings(n, device) {
       ]
     case 'site':
       return [
+        ['检查来源', '控制台 · 公网 '+(options?.method || 'GET')],
         ['检查地址', n.protocol ? n.protocol + '://' + n.name + (n.name.includes('/') ? '' : '/') : '未启用'],
         ['检测结果', v.Text || '待验证'],
         ['HTTP 状态码', v.Code || '暂无响应'],
@@ -83,16 +91,27 @@ function readings(n, device) {
       ]
     case 'certificate':
       return [
-        ['验证域名', n.name],
+        ['验证域名', n.name.split(':')[0]],
+        ['TLS 端口',options?.port || 443],
+        ['域名匹配',cert?'匹配':v.Text || '待验证'],
         ['证书剩余', unit(v.Days, ' 天')],
-        ['签发机构 / 覆盖范围', '未采集'],
+        ['签发机构',cert?.Issuer || '暂无验证信息'],
+        ['覆盖域名',cert?.Names?.length ? cert.Names.join('、')+(cert.More?' 等，另有 '+cert.More+' 个':'') : '暂无验证信息'],
+        ['协议',cert?.Protocol || '待验证'],
+        ...(cert?.From ? [['生效时间',when(cert.From)]] : []),
+        ...(v.ChangedAt ? [['检测到证书变化',when(v.ChangedAt)]] : []),
         ['证书到期（UTC）', v.TLSExpires ? new Date(v.TLSExpires * 1000).toISOString().slice(0, 16).replace('T', ' ') : '未知'],
-        ['握手与请求耗时', unit(v.MS, ' ms')],
+        [options?.port?'握手耗时':'握手与请求耗时', unit(v.MS, ' ms')],
       ]
     case 'domain':
       return [
-        ['注册商 / DNS 服务商','未提供'],
-        ['记录类型 / 解析目标','未提供'],
+        ['注册商',n.public?.registrar || (n.registration?.Source==='provider'?'平台托管子域名':'注册局未提供')],
+        ...(n.public?.registered ? [['注册日期',when(n.public.registered)]] : []),
+        ['DNS 授权来源', providers.length ? providers.join('、')+' · 同名记录' : '未核实'],
+        ['记录类型',options?.record || '自动 · A / AAAA'],
+        ['解析目标',dns?.Answers?.length ? dns.Answers.join('、')+(dns.Extra?' 等，另有 '+dns.Extra+' 个':'') : '暂无有效结果'],
+        ...(options?.expected ? [['预期包含',options.expected]] : []),
+        ...(dns?.ChangedAt ? [['检测到解析变化',when(dns.ChangedAt)]] : []),
         ['DNS 检查', n.dns?.Text || '待验证'],
         ['注册域名', n.registration?.Domain || (n.registration ? '无法识别注册域' : '等待查询')],
         ['注册状态', n.registration?.Text || '等待查询'],
@@ -284,6 +303,7 @@ function ProbeReadings({ node, request, space }) {
 }
 
 export function WebsiteRule({ node, data, generation, request, reload }) {
+  const head=node.public?.options?.method==='HEAD'
   const current = node.assertion
   const [status, setStatus] = useState(current?.Status || '')
   const entry = [301,302,307,308].includes(current?.Status) && current.Contains.startsWith('path:')
@@ -320,13 +340,14 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
           <input type="number" min="200" max="599" placeholder="默认 2xx 或 304" value={status}
             disabled={readOnly || busy} onChange={e => setStatus(e.target.value)} />
         </label>
+        {head ? <small>HEAD 仅核对状态码，不读取正文或跟随跳转。</small> : <>
         {redirect && <label><input type="checkbox" disabled={readOnly || busy || Number(status) === 302}
           checked={pathOnly} onChange={e=>setOnly(e.target.checked)} /> 仅核对同站跳转，不跟随</label>}
         <label>{pathOnly ? '预期同站路径' : redirect ? '预期 HTTPS 目标' : '响应包含'}
           <input maxLength={pathOnly ? 123 : 128} required={redirect} placeholder={pathOnly ? '/login' : redirect ? 'https://example.com/' : '可选，例如 healthy'} value={content}
             disabled={readOnly || busy} onChange={e => setContent(e.target.value)} />
         </label>
-        <small>{pathOnly ? '只检查 HTTPS 入口状态、证书和返回的相对路径，忽略查询参数，不访问登录页。' : redirect ? '逐跳校验公网目标和最终 2xx。同站可填 /login，若还有一次 307，填写 https://example.com/ 307 /login。' : '检查前 64 KiB，区分大小写。指定 301、302、307 或 308 可验证跳转。'}匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small>
+        <small>{pathOnly ? '只检查 HTTPS 入口状态、证书和返回的相对路径，忽略查询参数，不访问登录页。' : redirect ? '逐跳校验公网目标和最终 2xx。同站可填 /login，若还有一次 307，填写 https://example.com/ 307 /login。' : '检查前 64 KiB，区分大小写。指定 301、302、307 或 308 可验证跳转。'}匹配文本对空间成员可见，请勿填写密钥。外部探针独立检查可用性。</small></>}
         {!readOnly && <>
           <small>保存后对所有关联项目生效，重新累计连续次数。清空两项可恢复默认。</small>
           <button className="primary" disabled={busy || (Number(status) === (current?.Status || 0) && expected === (current?.Contains || ''))}>保存断言</button>

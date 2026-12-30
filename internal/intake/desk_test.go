@@ -144,6 +144,9 @@ type deskDNS struct{ t *testing.T }
 
 func (d deskDNS) RoundTrip(r *http.Request) (*http.Response, error) {
 	account := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer fixture-")
+	if r.Method == "GET" && r.URL.Host == "api.cloudflare.com" && r.URL.Path == "/client/v4/user/tokens/verify" && (account == "first" || account == "second") {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true,"result":{"status":"active","expires_on":"2031-01-15T00:00:00Z"}}`))}, nil
+	}
 	prefix := "/client/v4/zones/" + account
 	if r.Method != "GET" || r.URL.Host != "api.cloudflare.com" || account != "first" && account != "second" || !strings.HasPrefix(r.URL.Path, prefix) {
 		d.t.Fatal("wrong account or token")
@@ -191,6 +194,9 @@ func TestDiscoveryDeskAccounts(t *testing.T) {
 	db.now = func() time.Time { return time.Unix(fleetNow+301, 0) }
 	db.pollDiscovery(context.Background())
 	sync := run("desk-load").Desk
+	if sync.Sources[1].Snapshot.TokenExpires != time.Date(2031, 1, 15, 0, 0, 0, 0, time.UTC).Unix() {
+		t.Fatal("lost token expiry")
+	}
 	if sync.Sources[0].Snapshot.Connection == "" || sync.Sources[1].Snapshot.Connection == sync.Sources[0].Snapshot.Connection || sync.Sources[1].Snapshot.Connection != d.Sources[1].Snapshot.Connection || sync.Sources[1].Snapshot.Alias != "Workspace" {
 		t.Fatal("connection identity")
 	}

@@ -40,6 +40,8 @@ var conflict = errors.New("conflict")
 const sessionLife = 12 * time.Hour
 
 type input struct {
+	connection  string
+	WebCheck    *webCheckSpec
 	Ports       []agent.Endpoint `json:"ports,omitempty"`
 	verified    map[string]*hostedPreview
 	Draft       *deskDraft

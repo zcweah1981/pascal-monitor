@@ -3,8 +3,10 @@ package intake
 import (
 	"database/sql"
 	"encoding/json"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zcweah1981/pascal-monitor/internal/discovery"
@@ -69,6 +71,37 @@ func website(raw string) (*scanView, string, error) {
 	return s, u.Scheme, nil
 }
 
+type webCheckSpec struct {
+	webprobe.Options
+	Status int `json:"status,omitempty"`
+}
+type publicDetails struct {
+	Options    webprobe.Options `json:"options"`
+	Registrar  string           `json:"registrar,omitempty"`
+	Registered int64            `json:"registered,omitempty"`
+}
+
+func updatePublic(tx *sql.Tx, space, key string, change func(*publicDetails)) error {
+	var raw []byte
+	if err := tx.QueryRow("SELECT node FROM resources WHERE space=? AND key=?", space, key).Scan(&raw); err != nil {
+		return err
+	}
+	var n storedNode
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return err
+	}
+	if n.Public == nil {
+		n.Public = &publicDetails{}
+	}
+	change(n.Public)
+	b, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("UPDATE resources SET node=? WHERE space=? AND key=?", b, space, key)
+	return err
+}
+
 type webSelection struct {
 	Target, Name, Title string
 }
@@ -85,6 +118,29 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 		batch = []webSelection{{in.Target, in.Name, title}}
 	} else if len(batch) == 0 || len(batch) > 32 || in.Target != "" || in.Name != "" || in.Title != "" {
 		return badBody
+	}
+	spec := in.WebCheck
+	if spec != nil {
+		kind := in.Operation
+		if kind == "" {
+			kind = "site"
+		}
+		if len(batch) != 1 {
+			return badBody
+		}
+		if spec.Method == "GET" {
+			spec.Method = ""
+		}
+		spec.Expected = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(spec.Expected), "."))
+		if ip, e := netip.ParseAddr(spec.Expected); e == nil {
+			spec.Expected = ip.String()
+		}
+		if !spec.Valid(kind) || kind != "site" && spec.Status != 0 || !(httpAssertion{Status: spec.Status}).Valid() {
+			return badBody
+		}
+		if spec.Port == 443 {
+			spec.Port = 0
+		}
 	}
 	c, err := readCatalog(tx, o.Space)
 	if err != nil {
@@ -132,6 +188,11 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 			if in.Operation != "" && n.Kind != in.Operation {
 				continue
 			}
+			if spec != nil && n.Kind == "certificate" && spec.Port != 0 {
+				suffix := ":" + strconv.Itoa(spec.Port)
+				n.Name += suffix
+				n.Key += suffix
+			}
 			// Multiple paths on one domain can be reviewed in separate batches.
 			if seen[n.Key] {
 				return badBody
@@ -168,7 +229,41 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 	}
 	o.Plan.Web = s.Graph.Candidates
 	o.Plan.Scheme = scheme
-	return sharePublic(tx, o.Space, s, o.Plan)
+	if err = sharePublic(tx, o.Space, s, o.Plan); err != nil {
+		return err
+	}
+	if spec != nil {
+		o.Plan.WebCheck = spec
+		// Never silently replace another project's request method or assertion.
+		if in.Operation == "" {
+			for j, n := range o.Plan.Web {
+				if n.Kind != "site" || !o.Plan.Rows[j].Reused {
+					continue
+				}
+				key := o.Plan.Rows[j].Shared
+				if key == "" {
+					key = n.Key
+				}
+				var raw []byte
+				var old storedNode
+				var rule httpAssertion
+				if e := tx.QueryRow("SELECT r.node,coalesce(a.status,0),coalesce(a.expected,'') FROM resources r LEFT JOIN http_assertions a ON a.space=r.space AND a.resource=r.key WHERE r.space=? AND r.key=?", o.Space, key).Scan(&raw, &rule.Status, &rule.Contains); e != nil {
+					return e
+				}
+				if e := json.Unmarshal(raw, &old); e != nil {
+					return e
+				}
+				method := ""
+				if old.Public != nil {
+					method = old.Public.Options.Method
+				}
+				if method != spec.Method || rule.Status != spec.Status || rule.Contains != "" {
+					return conflict
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Alias only public checks with identical protocol and target. A manual

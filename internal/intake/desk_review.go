@@ -178,6 +178,7 @@ func (db *Store) pollDiscovery(ctx context.Context) {
 		}
 		if v.Issue == "" {
 			v.Snapshot.Connection, v.Snapshot.Alias = s.Snapshot.Connection, s.Snapshot.Alias
+			v.Snapshot.TokenExpires = s.Snapshot.TokenExpires
 			d.Sources[i].Snapshot = *v.Snapshot
 			d.Sources[i].Digest = v.Digest
 		}

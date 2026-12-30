@@ -19,6 +19,8 @@ import (
 type Access struct{ Provider, Scope, Token string }
 type Choice struct{ ID, Name, Env, Label, Project string }
 type Snapshot struct {
+	TokenExpires      int64  `json:",omitempty"`
+	ScopeLabel        string `json:",omitempty"`
 	Connection, Alias string `json:",omitempty"`
 	Choice
 	Deployment, State, Created string
@@ -326,8 +328,39 @@ func (s *Snapshot) add(names ...string) {
 		}
 	}
 }
+
+// Optional expiry evidence only. A token may grant zone reads but no
+// user-token metadata. Missing evidence must never fail the project check.
+func (p *api) TokenExpiry() int64 {
+	if p.Provider != "dns" && p.Provider != "pages" && p.Provider != "workers" {
+		return 0
+	}
+	var data struct {
+		Status  string
+		Expires string `json:"expires_on"`
+	}
+	child := *p
+	ctx, cancel := context.WithTimeout(p.ctx, 2*time.Second)
+	defer cancel()
+	child.ctx = ctx
+	if child.read("/user/tokens/verify", nil, &data) != nil || data.Status != "active" {
+		return 0
+	}
+	t, e := time.Parse(time.RFC3339, data.Expires)
+	if e != nil || t.Unix() <= 0 {
+		return 0
+	}
+	return t.Unix()
+}
+
 func (p *api) Snapshot(c Choice) (Snapshot, error) {
 	s := Snapshot{Choice: c, State: "unknown"}
+	if p.Provider == "vercel" && p.Scope != "" {
+		s.ScopeLabel = "团队 · " + p.Scope
+	}
+	if p.Provider == "railway" && p.railwayProject() {
+		s.ScopeLabel = "单环境 · " + c.Label
+	}
 	if !id.MatchString(c.ID) || !id.MatchString(c.Env) {
 		return s, Missing
 	}

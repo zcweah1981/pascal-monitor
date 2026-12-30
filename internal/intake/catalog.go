@@ -50,6 +50,8 @@ type check struct {
 	Seconds int    `json:"seconds"`
 }
 type resource struct {
+	DNSHosts     []string         `json:"dnsHosts,omitempty"`
+	Public       *publicDetails   `json:"public,omitempty"`
 	Capacity     *hostCapacity    `json:"capacity,omitempty"`
 	Growth       *workloadGrowth  `json:"growth,omitempty"`
 	Ports        []agent.Endpoint `json:"ports,omitempty"`
@@ -184,6 +186,7 @@ type importRow struct {
 	Checks []check `json:"checks"`
 }
 type importPlan struct {
+	WebCheck  *webCheckSpec         `json:"webCheck,omitempty"`
 	Web       []discovery.Candidate `json:"web,omitempty"`
 	Scheme    string                `json:"scheme,omitempty"`
 	replayed  bool
@@ -582,6 +585,27 @@ FROM resources r WHERE r.space=? AND r.host=?`, func(r *sql.Rows) error {
 	}
 	if web {
 		for i, n := range o.Plan.Web {
+			if spec := o.Plan.WebCheck; spec != nil {
+				key := n.Key
+				if shared := o.Plan.Rows[i].Shared; shared != "" {
+					key = shared
+				}
+				if n.Kind == "site" && spec.Status != 0 && !o.Plan.Rows[i].Reused {
+					if _, err = tx.Exec("INSERT INTO http_assertions VALUES(?,?,?,?)", o.Space, key, spec.Status, ""); err != nil {
+						return err
+					}
+				}
+				if n.Kind == "domain" && spec.Record != "" || n.Kind == "certificate" && spec.Port != 0 || n.Kind == "site" && spec.Method != "" {
+					if err = updatePublic(tx, o.Space, key, func(meta *publicDetails) { meta.Options = spec.Options }); err != nil {
+						return err
+					}
+					if o.Plan.Rows[i].Reused && n.Kind == "domain" {
+						if _, err = tx.Exec("UPDATE checks SET since=? WHERE space=? AND resource=?", now+1, o.Space, key); err != nil {
+							return err
+						}
+					}
+				}
+			}
 			if n.Kind == "site" {
 				in.Host = o.Plan.Scheme + "://" + n.Name
 				if o.Plan.Rows[i].Shared != "" {
@@ -699,8 +723,9 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 	var selected, ignored, paused, reactivated []string
 	var resources []storedNode
 	saved := map[string][]agent.Endpoint{}
+	details := map[string]*publicDetails{}
 	if err := scanRows(tx, `SELECT r.node FROM resources r JOIN checks c ON r.key=c.resource AND r.space=c.space
- WHERE r.space=? AND r.host=? AND c.kind IN ('container','database')`, func(row *sql.Rows) error {
+ WHERE r.space=? AND r.host=? AND c.kind IN ('container','database','dns','tls','http')`, func(row *sql.Rows) error {
 		var raw []byte
 		var n storedNode
 		if err := row.Scan(&raw); err != nil {
@@ -708,6 +733,9 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 		}
 		if err := json.Unmarshal(raw, &n); err != nil {
 			return err
+		}
+		if n.Public != nil {
+			details[n.Key] = n.Public
 		}
 		if len(n.Ports) > 0 {
 			saved[n.Key] = n.Ports
@@ -745,7 +773,7 @@ func applyPlan(tx *sql.Tx, space string, s *scanView, p *importPlan, now int64) 
 			if r.Mode != "monitor" {
 				delete(saved, n.Key)
 			}
-			resources = append(resources, storedNode{n, saved[n.Key]})
+			resources = append(resources, storedNode{Candidate: n, Ports: saved[n.Key], Public: details[n.Key]})
 		}
 		selected = append(selected, r.Key)
 		for _, title := range r.Projects {

@@ -53,6 +53,34 @@ type discoveryDesk struct {
 	secrets                      map[string][]byte
 }
 
+// A DNS draft is private to its author. A matching hostname is source
+// evidence only, never proof of the registrar or an authoritative nameserver.
+func (o *overview) dnsSources(tx *sql.Tx, now int64) error {
+	var raw []byte
+	err := tx.QueryRow("SELECT body FROM discovery_desks WHERE space=? AND actor=?", o.Space, o.User).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var d struct{ Sources []deskSource }
+	if err = json.Unmarshal(raw, &d); err != nil {
+		return err
+	}
+	for _, s := range d.Sources {
+		if s.Issue != "" || now-s.Checked >= 600 || (s.Provider != "dns" && s.Provider != "digitalocean") {
+			continue
+		}
+		for _, n := range o.Catalog.Resources {
+			if n.Kind == "domain" && slices.Contains(s.Snapshot.Domains, n.Name) && !slices.Contains(n.DNSHosts, s.Provider) {
+				n.DNSHosts = append(n.DNSHosts, s.Provider)
+			}
+		}
+	}
+	return nil
+}
+
 func (o *overview) readDesk(tx *sql.Tx) error {
 	d := &discoveryDesk{secrets: map[string][]byte{}}
 	o.Desk = d
@@ -220,6 +248,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 			s.Follow = d.Sources[i].Follow
 			if op == "desk-refresh" {
 				s.Snapshot.Connection, s.Snapshot.Alias = d.Sources[i].Snapshot.Connection, d.Sources[i].Snapshot.Alias
+				s.Snapshot.TokenExpires = d.Sources[i].Snapshot.TokenExpires
 			}
 			d.Sources[i] = s
 		}
@@ -286,6 +315,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 					return conflict
 				}
 				v.Snapshot.Connection, v.Snapshot.Alias = s.Snapshot.Connection, s.Snapshot.Alias
+				v.Snapshot.TokenExpires = s.Snapshot.TokenExpires
 				d.Sources[i].Snapshot = *v.Snapshot
 			}
 		}

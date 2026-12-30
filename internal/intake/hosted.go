@@ -100,6 +100,7 @@ func (db *Store) renewalTarget(tx *sql.Tx, in *input) error {
 		return conflict
 	}
 	in.Group = snap.Alias
+	in.connection = snap.Connection
 	a.Token = in.Access.Token
 	in.Access = &a
 	in.Source, in.Target, in.Operation = in.Target, snap.ID, snap.Env
@@ -155,6 +156,9 @@ func (db *Store) fetchHosted(ctx context.Context, space, op string, in input) *h
 				var snap hosting.Snapshot
 				snap, e = p.Snapshot(c)
 				if e == nil {
+					if op == "desk-add" || op == "hosted-bind" || op == "hosted-renew" {
+						snap.TokenExpires = p.TokenExpiry()
+					}
 					v.Snapshot = &snap
 					// Deployment state can move while reviewing. A different domain set or environment requires a fresh review.
 					domains := slices.Clone(snap.Domains)
@@ -199,6 +203,7 @@ func (db *Store) bindHosted(tx *sql.Tx, o *overview, op string, in input, v *hos
 	if op == "hosted-renew" {
 		id = in.Source
 		v.Snapshot.Alias = in.Group
+		v.Snapshot.Connection = in.connection
 		if a.Provider == "supabase_public" && v.Snapshot.State != "HEALTHY" && v.Snapshot.State != "AUTH_ONLY" {
 			v.Issue = "unavailable"
 			if v.Snapshot.State == "RESTRICTED" {
@@ -317,6 +322,7 @@ func (db *Store) pollHosted(ctx context.Context) {
 			e = err
 			if e == nil {
 				snap.Connection, snap.Alias = previous.Connection, previous.Alias
+				snap.TokenExpires = previous.TokenExpires
 				raw, _ = json.Marshal(snap)
 			}
 		}

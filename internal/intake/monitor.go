@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zcweah1981/pascal-monitor/internal/webprobe"
+	"slices"
 	"strings"
 
 	"github.com/zcweah1981/pascal-monitor/internal/agent"
@@ -33,22 +35,28 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
-	Calls                            map[string]int      `json:",omitempty"`
-	GatewayKey                       string              `json:",omitempty"`
-	ResponseVia                      string              `json:",omitempty"`
-	Options                          []agent.Endpoint    `json:",omitempty"`
-	Results                          []agent.ProbeResult `json:",omitempty"`
-	Task                             *discovery.TaskRun  `json:",omitempty"`
-	TaskFailures                     int                 `json:",omitempty"`
-	TaskLast                         int64               `json:",omitempty"`
-	Replayed                         bool                `json:",omitempty"`
-	TaskEnded                        int64               `json:",omitempty"`
-	DockerState                      string              `json:",omitempty"`
-	Job                              *jobEvidence        `json:",omitempty"`
-	RXRate, TXRate                   *float64            `json:",omitempty"`
-	RestartDelta                     *uint64             `json:",omitempty"`
-	Signals                          *signals            `json:",omitempty"`
-	Seconds                          int64               `json:",omitempty"`
+	RecordMismatch                   bool                  `json:",omitempty"`
+	MemoryTotal                      uint64                `json:",omitempty"`
+	Answers                          []string              `json:",omitempty"`
+	Extra                            int                   `json:",omitempty"`
+	Certificate                      *webprobe.Certificate `json:",omitempty"`
+	ChangedAt                        int64                 `json:",omitempty"`
+	Calls                            map[string]int        `json:",omitempty"`
+	GatewayKey                       string                `json:",omitempty"`
+	ResponseVia                      string                `json:",omitempty"`
+	Options                          []agent.Endpoint      `json:",omitempty"`
+	Results                          []agent.ProbeResult   `json:",omitempty"`
+	Task                             *discovery.TaskRun    `json:",omitempty"`
+	TaskFailures                     int                   `json:",omitempty"`
+	TaskLast                         int64                 `json:",omitempty"`
+	Replayed                         bool                  `json:",omitempty"`
+	TaskEnded                        int64                 `json:",omitempty"`
+	DockerState                      string                `json:",omitempty"`
+	Job                              *jobEvidence          `json:",omitempty"`
+	RXRate, TXRate                   *float64              `json:",omitempty"`
+	RestartDelta                     *uint64               `json:",omitempty"`
+	Signals                          *signals              `json:",omitempty"`
+	Seconds                          int64                 `json:",omitempty"`
 	At                               int64
 	State, Text                      string
 	CPU, Memory, Disk                *float64
@@ -146,6 +154,9 @@ func (db *Store) ingestWithPlans(tx *sql.Tx, space, host string, now int64, h op
 		if kind == "host" {
 			p.CPU = h.Metrics.CPUPercent
 			p.Memory = percent(h.Metrics.Memory)
+			if h.Metrics.Memory != nil {
+				p.MemoryTotal = h.Metrics.Memory.TotalBytes
+			}
 			p.Disk = percent(h.Metrics.Root)
 			p.RX = h.RX
 			p.TX = h.TX
@@ -403,6 +414,18 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 	if kind == "systemd" {
 		p.taskHealth(prev, seconds)
 	}
+	if kind == "dns" && len(p.Answers) > 0 && len(prev.Answers) > 0 {
+		p.ChangedAt = prev.ChangedAt
+		if !slices.Equal(prev.Answers, p.Answers) || prev.Extra != p.Extra {
+			p.ChangedAt = p.At
+		}
+	}
+	if kind == "tls" && p.Certificate != nil && prev.Certificate != nil {
+		p.ChangedAt = prev.ChangedAt
+		if p.Certificate.Fingerprint != prev.Certificate.Fingerprint {
+			p.ChangedAt = p.At
+		}
+	}
 	p.deltas(prev, seconds)
 	pol, e := effective(tx, space, key)
 	if e != nil {
@@ -452,6 +475,9 @@ func (db *Store) record(tx *sql.Tx, space, key string, p point, now int64) error
 		return db.incident(tx, space, key, "check", p.State == "bad", p.Text, now)
 	}
 	need := pol.Failures
+	if kind == "dns" && p.RecordMismatch {
+		need = max(need, 2)
+	}
 	if p.State == "ok" {
 		need = pol.Recoveries
 	} else if p.State == "warn" || p.Text == "未发现容器" {

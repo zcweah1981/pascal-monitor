@@ -24,6 +24,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   const [desk, update] = useState(null)
   const [saved, setSaved] = useState('')
   const [failure, fail] = useState(false)
+  const [rule,setRule]=useState({})
   const checkKind = ({ '域名与 DNS': 'domain', 'SSL 证书': 'certificate' })[mode]
   const cloud = initial === '@sources'
   const manualPage = initial === '@manual' || initial === '@website'
@@ -108,6 +109,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   const [assertionTarget, setAssertionTarget] = useState('')
   const created = !independent && catalog.projects.find((p) => p.title === result)
   function open(next) {
+    setRule({})
     if (next) setSaved('')
     show(next)
     change('')
@@ -155,6 +157,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   }
   function read(e) {
     e.preventDefault()
+    if(mode==='API 接口' && rule.status>=300 && rule.status<400 && rule.status!==304) return warn('跳转检查需要目标路径，请通过网站接入后设置跳转断言。')
     const text = input.trim()
     const raw = text.includes('://') ? text : 'https://' + text
     if (
@@ -306,7 +309,8 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
             url,
             owner,
             domains: [new URL(url).hostname],
-            label: checkKind ? mode : '公开网址', operation: checkKind,
+            label: checkKind || mode==='API 接口' ? mode : '公开网址', operation: checkKind,
+            webCheck: mode==='API 接口' ? {method:rule.method||'GET',status:rule.status||200} : checkKind==='domain' && rule.record ? rule : checkKind==='certificate' ? {port:rule.port||443} : undefined,
             back: () => {
               edit(url)
               change('')
@@ -327,7 +331,20 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
-            <small>{checkKind === 'domain' ? '检查 DNS 解析和可查询的注册到期时间，不校验指定记录值。' : checkKind ? '检查默认 HTTPS 端口 443 的证书及有效期。' : mode==='API 接口' ? '公开 GET 检查。确认后在资源详情的「网站断言」设置期望状态码。请勿填写令牌。' : '检查 DNS 与网页响应，HTTPS 入口同时检查证书。'}</small>
+            {checkKind==='domain' ? <>
+              <label>记录类型<select value={rule.record||''} onChange={e=>setRule({record:e.target.value})}>
+                <option value="">自动 · 检查解析</option><option>A</option><option>AAAA</option><option>CNAME</option>
+              </select></label>
+              {rule.record && <label>预期解析目标（可选）<input value={rule.expected||''} maxLength={253} placeholder={rule.record==='CNAME'?'最终规范域名':'一个公网地址'} onChange={e=>setRule({...rule,expected:e.target.value.trim()})}/></label>}
+              <small>同时检查域名注册到期。{rule.record?'指定类型须有结果。填写目标后，结果中需包含该目标。连续偏离至少两次才会告警。':'地址轮换不会触发故障告警。'}</small>
+            </> : checkKind==='certificate' ? <>
+              <label>端口<input type="number" min="1" max="65535" required value={rule.port??443} onChange={e=>setRule({port:e.target.value===''?'':Number(e.target.value)})}/></label>
+              <small>检查该端口的证书是否有效、匹配域名并临近到期。</small>
+            </> : mode==='API 接口' ? <>
+              <label>请求方式<select value={rule.method||'GET'} onChange={e=>setRule({...rule,method:e.target.value})}><option>GET</option><option>HEAD</option></select></label>
+              <label>预期 HTTP 状态码<input type="number" min="200" max="599" required value={rule.status??200} onChange={e=>setRule({...rule,status:e.target.value===''?'':Number(e.target.value)})}/></label>
+              <small>仅检查公开接口。HEAD 只检查响应头和状态码，请勿填写令牌。</small>
+            </> : <small>检查 DNS 与网页响应，HTTPS 入口同时检查证书。</small>}
             {!checkKind && <small>输入有权监控的公网网址。省略协议时使用 HTTPS。保留具体路径，确认后首次检测。</small>}
             {error && (
               <p role="alert" className="red">
