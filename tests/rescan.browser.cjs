@@ -393,6 +393,7 @@ async function flow(browser) {
       assert.equal(await picker.inputValue(),prod)
       await page.setViewportSize({width:390,height:844})
       await nav(page,'今日简报')
+      await page.getByText('监控覆盖与通知',{exact:true}).waitFor()
       if (!await button(page,'测试').isVisible()) await page.getByText('监控覆盖与通知',{exact:true}).click()
       await page.locator('.dailyMonitor .briefStats').getByText('测试',{exact:true}).click()
       await page.locator('.dailyMonitor .briefing p').filter({hasText:/测试 · 1 个项目/}).waitFor()
@@ -1226,6 +1227,7 @@ async function flow(browser) {
     await send('failure',run)
     await page.reload()
     stage = 'monitor coverage'
+    await page.getByText('监控覆盖与通知',{exact:true}).waitFor()
     if (!await page.locator('.briefStats[open]>summary').filter({hasText:'监控覆盖与通知'}).count()) await page.locator('summary').filter({hasText:'监控覆盖与通知'}).click()
     await page.getByText(/已设监控 · 1\/1 个项目/).waitFor()
     await page.getByText(/未启用可用渠道/).waitFor()
@@ -1316,6 +1318,7 @@ async function flow(browser) {
     await nav(page,'今日简报')
     await page.getByRole('button',{name:/近期恢复 · 1/}).click()
     await page.locator('.dailyMonitor summary').filter({hasText:/生成周报.*恢复/}).first().waitFor()
+    await page.getByText('监控覆盖与通知',{exact:true}).waitFor()
     if (!await page.locator('.briefStats[open]>summary').filter({hasText:'监控覆盖与通知'}).count()) await page.locator('summary').filter({hasText:'监控覆盖与通知'}).click()
     await page.getByText(/近 24 小时新增 1 条 · 恢复 1 条/).waitFor()
     await layout(page)
