@@ -688,12 +688,10 @@ function App() {
     refresh(data.Space)
   }
   const [sourceNotice, setSourceNotice] = useState('')
-  function go(p, focus = '', record = true, notice = '') {
-    if (record && page==='projects' && target && data?.Space)
-      history.replaceState({workbench:{...workbench.current}},'')
+  function go(p, focus = '', record = true, notice = '', space = data?.Space) {
     if (p!=='projects' || !focus || /^@(impact|metric)\//.test(focus) || workbench.current.space!==data?.Space)
       workbench.current={space:data?.Space}
-    if (!record && p==='projects' && history.state?.workbench?.space===data?.Space && data?.Space)
+    if (!record && p==='projects' && space && history.state?.workbench?.space===space)
       workbench.current={...history.state.workbench}
     setSourceNotice(notice)
     if (record) {
@@ -728,7 +726,7 @@ function App() {
       if (o.Space) sessionStorage.setItem('pm-space', o.Space)
       if (restore) {
         const route = consoleLink(location.hash, o.Space, o.Role)
-        go(route.page, route.focus, false)
+        go(route.page, route.focus, false, '', o.Space)
         if (route.page === 'daily' && location.hash) history.replaceState(null, '', location.pathname)
       }
       set(o)

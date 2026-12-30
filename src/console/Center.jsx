@@ -392,12 +392,12 @@ export function Candidates({ event, catalog, choose }) {
   const rows = rankCauses(event, catalog).slice(0, 5)
   return (
     <div className="trendPanel">
-      <b>根因候选 · 建议排查顺序</b>
+      <b>建议排查顺序</b>
       {rows.length ? (
-        rows.map(({ node, score, reasons }, i) => (
+        rows.map(({ node, reasons }, i) => (
           <div key={node.key}>
             <button type="button" onClick={() => choose(node.key)}>
-              {i + 1}. {node.host && node.host!==node.name ? node.host+' / ':''}{node.name} · {score} 分
+              {i + 1}. {node.host && node.host!==node.name ? node.host+' / ':''}{node.name}
             </button>
             <small>{reasons.join(' · ')}</small>
           </div>
@@ -405,7 +405,7 @@ export function Candidates({ event, catalog, choose }) {
       ) : (
         <small>缺少异常证据，暂不排序。</small>
       )}
-      <small>按异常程度、发生先后和依赖证据排序，分值仅用于比较，不代表确定原因或概率。</small>
+      <small>按异常程度、发生先后和依赖证据排序。尚不能确定故障原因。</small>
     </div>
   )
 }

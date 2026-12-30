@@ -119,7 +119,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
     : ['host','platform'].includes(n.kind) || n.evidence==='proxy-routes' ? 1 : ['database','job'].includes(n.kind) ? 3 : 2
   const all = [...new Map(model.nodes.map(n => [n.key, n])).values()]
   const branches = siteBranches(all,scan.graph.edges,proofs)
-  const [focus, change] = useState()
+  const [focus, change] = useState(siteFocus?.current)
   const branch = !query && branches.length > 1 && focus !== '' ?
     (branches.find(b=>b.site.key===focus && b.keys.has(node.key)) ||
      branches.find(b=>b.site.key===node.key) || branches.find(b=>b.keys.has(node.key))) : undefined
@@ -253,7 +253,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
           const mid=(x+u)/2
           d=`M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
         }
-        paths.push({d,active,status,type,reverse:from.key!==a})
+        paths.push({d,direct:!!selected(edge),active,status,type,reverse:from.key!==a})
       }
       draw(paths.sort((a,b)=>Number(a.active)-Number(b.active)))
     }
@@ -272,10 +272,10 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
     board.current.parentElement.scrollTo(0,0)
   }
   return <>
-    <details className="mapLegend"><summary>如何读图</summary>实线为依赖，虚线为配置、跳转或承载。选中后突出已知上下游，主机同驻不代表互相调用。</details>
+    <small className="mapLegend">实线表示依赖，虚线表示配置、跳转或承载。同一主机上的服务不一定互相调用。</small>
     {signal(node)==='warn' && node.kind==='site' && node.latest?.State==='ok' && <div className="siteImpact">
       <b>网站可访问，响应{siteReading(node)} · {node.latest.MS} ms</b>
-      <span>正常参考低于 {siteSpeed[0]} ms。{branch?.redirects.length ? '入口配置了跳转。':''}先看性能趋势，单次总耗时无法定位慢在哪一段。</span>
+      <span>正常参考低于 {siteSpeed[0]} ms。{branch?.redirects.length ? '入口配置了跳转。':''}{peers.length>0 && '直接关联的 '+peers.length+' 项中，'+healthy.length+' 项检查正常。'}尚不能确定哪一段耗时，先看性能趋势。</span>
     </div>}
     {(signal(node)==='bad' || node.latest?.State==='warn') && <div className="siteImpact" role="status">
       <b>{node.name} · {summary([node])} · {describe(node,scan)}</b>
@@ -290,7 +290,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
       {branches.map(b=><button key={b.site.key} aria-pressed={b===branch}
         onClick={()=>switchSite(b.site.key)}>
         <span className={'signal-'+signal(b.site)} aria-hidden="true">● </span>
-        {label(b)}{' · '+reading(b.site)}
+        <b>{label(b)}</b><small>{reading(b.site)}</small>
       </button>)}
     </div>}
     {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示。共有 {branches.filter(b=>b.redirects.length && b.target.key===branch.target.key).length} 个入口跳转到此站点。</small>}
@@ -310,7 +310,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
       <svg aria-hidden="true">
         <defs><marker id={arrow} orient="auto-start-reverse" markerWidth="5" markerHeight="5" refX="5" refY="2.5"><polygon points="0,0 5,2.5 0,5" fill="context-stroke"/></marker></defs>
         {lines.map((l,i)=><path key={i} d={l.d}
-        {...(l.active && ['依赖','跳转'].includes(l.type) ? {[l.reverse?'markerStart':'markerEnd']:'url(#'+arrow+')'} : {})} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.status==='ok'} data-status={l.status} data-reverse={l.reverse}/>)}</svg>
+        {...(l.active && ['依赖','跳转'].includes(l.type) ? {[l.reverse?'markerStart':'markerEnd']:'url(#'+arrow+')'} : {})} data-direct={l.direct} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.status==='ok'} data-status={l.status} data-reverse={l.reverse}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g===entryGroup?entrances.size:g.items.length}</small>
         {g===entryGroup ? [...entrances].map(([name,checks])=><div key={name} className="entryBundle" role="group" aria-label={name}>
           <strong>{name}</strong>

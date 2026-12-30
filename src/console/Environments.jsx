@@ -1,10 +1,10 @@
 import React, { useState } from 'react'
-import { deploymentRows, scopeLabel } from './business.js'
+import { deploymentRows } from './business.js'
 import { infrastructureName } from './discovery.js'
 import { Table } from './Discovery.jsx'
 import { summary } from './Monitor.jsx'
 
-export function Environments({ project, catalog, data, choose, request, reload, Modal }) {
+export function Environments({ picker, project, catalog, data, choose, request, reload, Modal }) {
   const [editing, edit] = useState(false)
   const [target, pick] = useState('')
   const [title, name] = useState('')
@@ -29,11 +29,11 @@ export function Environments({ project, catalog, data, choose, request, reload, 
       warn(e.status === 409 ? '环境或项目已变化，请核对项目名并刷新。' : e.message)
     } finally { lock(false) }
   }
-  return <>
-    {test && <select aria-label="切换环境" value={project.id}
+  if (picker) return test && <select aria-label="切换环境" value={project.id}
       onChange={e => choose(e.target.value === parent ? prod : test)}>
-      {[prod, test].map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}
-    </select>}
+      {[prod, test].map(p => <option key={p.id} value={p.id}>{p===prod?'生产环境':'测试环境'}</option>)}
+    </select>
+  return <>
     {data.Role === 'owner' && <button onClick={() => {
       edit(true); pick(''); name((project.title.slice(0, 40) + ' 测试')); warn('')
     }}>{test ? '管理环境' : '添加测试环境'}</button>}

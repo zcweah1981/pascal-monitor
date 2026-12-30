@@ -401,9 +401,10 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
     page === 'projects' ? linkedProject || projects.find((p) => p.id === initial || focus?.projects.includes(p.title)) : null
   const id = start?.id || ''
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
-  const siteFocus = React.useRef()
-  const [key, select] = useState(focus?.key || '')
-  const [view, switchView] = useState(page === 'projects' ? (focus && initial.startsWith('@metric/') ? '性能' : !focus && id && workbench.view || '拓扑图') : '明细表')
+  const saved = id && workbench.project===id && workbench.space===data.Space ? workbench : null
+  const siteFocus = React.useRef(saved?.site)
+  const [key, select] = useState(() => (saved && projectNodes(resources,start).find(n=>n.key===saved.focus)?.key) || focus?.key || '')
+  const [view, switchView] = useState(page === 'projects' ? saved?.view || (focus && initial.startsWith('@metric/') ? '性能' : !focus && id && workbench.view!=='回放' && workbench.view || '拓扑图') : '明细表')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
   const [coverage, setCoverage] = useState(initial === '@coverage/gaps' ? '监控盲区' : '')
@@ -424,7 +425,6 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
       if (next === '明细表') filter(n.host)
     }
     if (next !== '明细表') filter('')
-    if (page==='projects') workbench.view = next==='回放' ? '拓扑图' : next
     switchView(next)
   }
   const [op, action] = useState('')
@@ -662,11 +662,12 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
             <select className="projectHeading" aria-label="切换项目" value={project.parent || project.id} onChange={e => go('projects', e.target.value)}>
               {projects.filter(p => !p.parent).map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
             </select>
-            <Environments {...{ project, catalog, data, choose, request, reload, Modal }} />
+            <Environments picker {...{ project, catalog, choose }} />
             <small>{hosts.length > 0 && hosts.length + ' 台主机 · '}{list.length} 项资源</small>
           </div>
           {data.Role !== 'viewer' && (
             <details><summary>项目管理</summary><div className="row">
+              <Environments {...{ project, catalog, data, choose, request, reload, Modal }} />
               {data.Role === 'owner' && !project.stage && list.length > 0 && list.every(n => n.kind === 'host') &&
                 <button disabled={busy} onClick={() => { action('project-release-hosts'); edit(project.title); warn('') }}>转为独立主机</button>}
               {['project-rename', 'project-merge'].map((k, i) => (
@@ -732,7 +733,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
       {project && (
         <Workbench
           key={id}
-          workbench={workbench} focus={key || (graph ? node?.key : null)}
+          workbench={workbench} siteFocus={siteFocus} focus={key || (graph ? node?.key : null)}
           {...{ project, list, catalog, data, query, view, openView, request, go, reload }}
         />
       )}

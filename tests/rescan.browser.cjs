@@ -204,7 +204,7 @@ async function flow(browser) {
       const site=c.resources.find(n=>n.kind==='site')
       const now=Math.floor(Date.now()/1000)
       const incident={ID:'site-case',Rule:'check',Key:site.key,Name:site.name,Opened:now-80,Ended:now-20,Phase:'resolved',Message:'HTTP 301'}
-      const bad={State:'bad',Code:301,MS:4800,Text:'HTTP 301'}
+      const bad={State:'bad',Code:301,MS:4800,Text:'HTTP 301 · 目标未返回 2xx'}
       const ok={State:'ok',Code:200,MS:1450,Text:'HTTP 200'}
       const history=[{...bad,At:now-150},{...bad,At:now-90},{...ok,At:now-25}]
       await page.route('**/api/console/v1/*',async route=>{
@@ -229,6 +229,8 @@ async function flow(browser) {
       await page.locator('button.briefLine').filter({hasText:'独立站'}).first().click()
       await page.locator('.siteImpact').filter({hasText:'严重偏慢'}).waitFor()
       await click('性能趋势')
+      await page.locator('.metricLine[aria-expanded=true]').waitFor()
+      await page.reload()
       const row=page.locator('.metricLine[aria-expanded=true]')
       assert.match(await row.innerText(),/1450/)
       for (const [width,height] of [[1440,900],[390,844],[1280,850]]) {
@@ -245,16 +247,23 @@ async function flow(browser) {
       await click('查看相关事件')
       await page.locator('.incidentSteps > summary').first().click()
       const tree=page.locator('.incidentSteps ol').first()
-      await tree.getByText(/接收端已回执/).waitFor()
-      assert.equal(await tree.getByText(/检查失败/).count(),2)
+      await tree.locator('summary').filter({hasText:'接收端已回执'}).waitFor()
+      await page.reload()
+      await tree.locator('summary').filter({hasText:'接收端已回执'}).waitFor()
+      await tree.getByText(/首次检查失败/).waitFor()
+      await tree.getByText(/后续检查失败 · 1 次/).click()
       await tree.locator('button').first().click()
       await page.getByText('检查证据',{exact:true}).click()
       await page.getByText(/当时响应 · HTTP 301/).waitFor()
+      await page.locator('.jumpFrame').getByText('未返回成功状态',{exact:true}).waitFor()
       await page.getByRole('button',{name:/确认恢复 ·/}).click()
       await page.getByText(/当时检查 · HTTP 200 · 严重偏慢/).waitFor()
+      await page.locator('.jumpFrame').getByText('目标结果未知',{exact:true}).waitFor()
       await page.getByText('检查证据',{exact:true}).click()
       await page.getByText(/当时响应 · HTTP 200/).waitFor()
-      await click('回到当前入口')
+      await page.reload()
+      await page.getByText(/当时检查 · HTTP 200 · 严重偏慢/).waitFor()
+      await page.getByRole('button',{name:/回到当前入口/}).click()
       await page.locator('.siteImpact').filter({hasText:'严重偏慢'}).waitFor()
       assert.deepEqual(errors,[])
     }
@@ -351,6 +360,7 @@ async function flow(browser) {
       const prod = after.projects.find(p => p.title === 'shop').id
       const test = after.projects.find(p => p.title === 'photos').id
       await click('打开项目 shop')
+      await page.getByText('项目管理',{exact:true}).click()
       await click('添加测试环境')
       await page.getByLabel('测试环境来源').selectOption(test)
       await click('确认添加环境')
@@ -386,6 +396,7 @@ async function flow(browser) {
       await layout(page)
       await nav(page,'项目')
       await click('打开项目 shop')
+      await page.getByText('项目管理',{exact:true}).click()
       await click('管理环境')
       await layout(page)
       await click('确认解除关联')
@@ -1061,7 +1072,7 @@ async function flow(browser) {
       await episode.locator('ol button').first().click()
       await page.getByRole('button',{name:/确认恢复 ·/}).click()
       await page.getByText('当前待处理 2 项').first().waitFor()
-      await page.getByRole('button',{name:/故障发生 ·/}).click()
+      await page.getByRole('button',{name:/告警触发 ·/}).click()
       await page.getByText('当前待处理 7 项').first().waitFor()
       await click('回到当前资源')
       await click('性能趋势')
