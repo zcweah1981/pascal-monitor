@@ -663,6 +663,10 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                     )
                     .map(([name, items]) => {
                       const chosen = items.filter((n) => selected.has(n.key))
+                      const host = perHost && items.every(n=>n.host===sourceHost) ? sourceHost : ''
+                      const title = host && name.endsWith(' · '+host) ? name.slice(0,-host.length-3) : name
+                      const hint = items.find(n=>n.kind==='site' || n.kind==='domain')?.name || (!host && (items[0].host || items[0].source))
+                      const problem = items.every(n=>n.problem===items[0].problem) && items[0].problem
                       const quick = !chosen.length && name.startsWith('待确认归属') &&
                         items.every(n=>!n.stale && !n.changed && !n.run && n.host && !n.memory &&
                           n.name===items[0].name && n.host===items[0].host && ['domain','site','systemd'].includes(n.kind))
@@ -675,12 +679,11 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                             {!name.startsWith('待确认归属') && !!eligible.length && <input type="checkbox" aria-label={'选择 ' + name} disabled={busy}
                               checked={eligible.length > 0 && eligible.every(n => selected.has(n.key))}
                               onClick={e => e.stopPropagation()} onChange={e => choose(eligible,e.target.checked)} />}
-                            <b>{perHost && name.startsWith('待确认归属 · ') && name.endsWith(' · '+sourceHost)
-                              ? name.slice(0,-sourceHost.length-3).replace(/^待确认归属 · /,'') : name}</b>
-                            {!name.startsWith('待确认归属') && !name.endsWith(' · '+items[0].host) && ' · ' + (items.find(n => n.kind === 'site' || n.kind === 'domain')?.name || items[0].host || items[0].source)}
+                            <b>{host ? title.replace(/^待确认归属 · /,'') : title}</b>
+                            {!name.startsWith('待确认归属') && hint && !title.endsWith(' · '+hint) && ' · '+hint}
                             {' · '}{items.length} 项资源{chosen.length > 0 && ' · 已选 ' + chosen.length}
                             {items.every((n) => n.test) ? ' · 测试线索' : ''}
-                            {items[0].problem && items.every(n => n.problem === items[0].problem) && <small>{items[0].problem}</small>}
+                            {problem && <small>{problem}</small>}
                           </summary>
                           <div className="row">
                             {quick && catalog.projects.length>0 && <label className="quickOwner">
@@ -710,8 +713,10 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                               </form>
                             )}
                           </div>
-                          {items.map((n) => (
-                            <div key={n.key} className="between">
+                          {items.map((n) => {
+                            const source = host ? n.source.split(' / ').filter(part=>part!=='VPS · '+host).join(' / ') : n.source
+                            const reason = n.reason!==problem && n.reason
+                            return <div key={n.key} className="between">
                               <label className="endpoint">
                                 <input
                                   type="checkbox"
@@ -725,16 +730,13 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                                 />
                                 <span>
                                   {kinds[n.kind]} · {n.name}
-                                  <small>
-                                    {n.source}
-                                    {n.reason && (
-                                      <span className={n.run?.state === 'failed' ? 'signal-bad' : ''}>
-                                        {' '}
-                                        · {n.reason}
-                                      </span>
-                                    )}
-                                    {n.stale ? ' · 请先更新发现' : ''}
-                                  </small>
+                                  {(source || reason || n.stale) && <small>
+                                    {source}
+                                    {reason && <span className={n.run?.state === 'failed' ? 'signal-bad' : ''}>
+                                      {source && ' · '}{reason}
+                                    </span>}
+                                    {n.stale && (source || reason ? ' · ' : '')}{n.stale && '请先更新发现'}
+                                  </small>}
                                   {selected.has(n.key) && checkAdvice(n) && <small>检查建议 · {checkAdvice(n)}</small>}
                                 </span>
                               </label>
@@ -778,7 +780,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                                   )}
                               </div>
                             </div>
-                          ))}
+                          })}
                         </details>
                       )
                     })}
@@ -788,7 +790,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   <p>按同一主机上的完整测试批次识别。这里只折叠显示，不影响正在运行的检查。</p>
                   {unique(soak.map(n=>n.batch)).map(batch=><details key={batch}>
                     <summary>{batch} · {soak.filter(n=>n.batch===batch).length} 项</summary>
-                    {soak.filter(n=>n.batch===batch).map(n=><div key={n.key}>{n.host} · {n.name}</div>)}
+                    {soak.filter(n=>n.batch===batch).map(n=><div key={n.key}>{!perHost && n.host+' · '}{n.name}</div>)}
                   </details>)}
                   <button className="border" onClick={()=>{focus('长测资源');search('')}}>逐项核对长测资源</button>
                 </details>}

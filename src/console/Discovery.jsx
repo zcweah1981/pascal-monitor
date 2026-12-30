@@ -172,8 +172,19 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
       const positions=new Map([...root.querySelectorAll('.scanNode')].map((el,i)=>[sequence[i].key,{...sequence[i],rect:el.getBoundingClientRect()}]))
       const paths=[]
       const compact = getComputedStyle(root).flexDirection==='column'
-      let lane=0
-      for(const {a,b,type} of edges.values()){
+      // Reuse a track only outside its occupied spans. Give selected links first choice.
+      const tracks = new Map()
+      function lane(axis,start,end,count) {
+        if (!tracks.has(axis)) tracks.set(axis,Array.from({length:count},()=>[]))
+        const slots=tracks.get(axis)
+        const lo=Math.min(start,end), hi=Math.max(start,end)
+        const overlaps=slots.map(slot=>slot.filter(([a,b])=>a<=hi && b>=lo).length)
+        const index=overlaps.indexOf(Math.min(...overlaps))
+        slots[index].push([lo,hi])
+        return 8+4*index
+      }
+      const selected = e=>Number(e.a===node.key || e.b===node.key)
+      for(const {a,b,type} of [...edges.values()].sort((a,b)=>selected(b)-selected(a))){
         let from=positions.get(a),to=positions.get(b)
         if (!from || !to) continue
         const active=a===node.key || b===node.key
@@ -184,13 +195,18 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
         const x=from.rect.right-box.left,y=from.rect.top+from.rect.height/2-box.top
         const u=(same?to.rect.right:to.rect.left)-box.left,v=to.rect.top+to.rect.height/2-box.top
         const ok=from.latest?.State==='ok' && to.latest?.State==='ok'
-        const offset=8+4*(lane++%4)
-        const mid=(x+u)/2
-        const d = same
-          ? `M${x} ${y} H${x+offset} V${v} H${u}`
-          : u-x > from.rect.width
-            ? `M${x} ${y} h${offset} V${offset-4} H${u-offset} V${v} H${u}`
-            : `M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
+        let d
+        if (same) {
+          const side=x+lane(x,y,v,4)
+          d=`M${x} ${y} H${side} V${v} H${u}`
+        } else if (u-x>from.rect.width) {
+          const top=lane('top',x,u,5)-4
+          const left=x+lane(x,y,top,4), right=u-lane(u,top,v,4)
+          d=`M${x} ${y} H${left} V${top} H${right} V${v} H${u}`
+        } else {
+          const mid=(x+u)/2
+          d=`M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
+        }
         paths.push({d,active,ok,type})
       }
       draw(paths.sort((a,b)=>Number(a.active)-Number(b.active)))
@@ -224,6 +240,13 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示</small>}
     {branch && (branch.unresolved || !nodes.some(n=>!['domain','site','certificate'].includes(n.kind))) &&
       <small>尚未确认这个入口的后端。可在「全部资源」查看项目中的其他服务。</small>}
+    {sequence.length>6 && groups.length>1 && <div className="siteJump" role="group" aria-label="定位拓扑分组">
+      {groups.map((g,i)=><button key={g.title} aria-label={g.title} onClick={()=>{
+        const section=board.current.querySelectorAll('section')[i]
+        board.current.parentElement.scrollTop=section.offsetTop-8
+        section.querySelector('button').focus({preventScroll:true})
+      }}>{['入口','主机','应用','数据'][sections.indexOf(g.title)]} {g.items.length}</button>)}
+    </div>}
     <div className="siteScroll"><div className="siteMap" ref={board}>
       <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.ok}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g.items.length}</small>
