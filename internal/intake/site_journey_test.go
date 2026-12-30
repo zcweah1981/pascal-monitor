@@ -210,4 +210,25 @@ func TestSiteFailureJourney(t *testing.T) {
 		scanCount(t, db, []int{1, 2, 1, 0}[i], "SELECT count(*) FROM incidents WHERE ended=0 AND rule IN ('expiry','tls-expiry')")
 	}
 	scanCount(t, db, 7, "SELECT count(*) FROM deliveries WHERE receipt=1 AND accepted>0")
+	var interval int64
+	if err := db.QueryRow("SELECT seconds FROM checks WHERE space='a' AND resource=?", keys["domain"]).Scan(&interval); err != nil {
+		t.Fatal(err)
+	}
+	for j, outcome := range []string{"mismatch", "mismatch", "dns-ok"} {
+		now += interval
+		p := webPoint(webprobe.Target{Kind: "dns"}, webprobe.Result{Outcome: outcome}, now)
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.record(tx, "a", keys["domain"], p, now); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		check([]string{"", "告警", "恢复"}[j])
+	}
+	scanCount(t, db, 9, "SELECT count(*) FROM deliveries WHERE receipt=1 AND accepted>0")
 }

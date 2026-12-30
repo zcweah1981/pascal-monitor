@@ -13,6 +13,32 @@ func TestDomainDetails(t *testing.T) {
 		t.Fatal(meta)
 	}
 }
+
+func TestCertificateChangeEvidence(t *testing.T) {
+	db := probeStore(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	days := 90
+	for j, fingerprint := range []string{"old", "old", "new", "new"} {
+		at := fleetNow + int64(j)*86400
+		p := point{At: at, State: "ok", Days: &days, Certificate: &webprobe.Certificate{Fingerprint: fingerprint}}
+		if err := db.record(tx, "a", "tls", p, at); err != nil {
+			t.Fatal(err)
+		}
+		want := int64(0)
+		if j >= 2 {
+			want = fleetNow + 2*86400
+		}
+		got, err := lastPoint(tx, "a", "tls", 0)
+		if err != nil || got.At != at || got.ChangedAt != want || got.State != "ok" {
+			t.Fatalf("step %d: %+v %v", j, got, err)
+		}
+	}
+}
+
 func TestPublicChecksIsolation(t *testing.T) {
 	db := fleetStore(t)
 	call := func(op string, in input) overview {
