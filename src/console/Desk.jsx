@@ -312,7 +312,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const suggested = recommend(includeTest)
   const tooMany = suggested.Picks.length > 512 || suggested.Picks.filter(p => p.Key.startsWith('https://')).length > 32 ||
     unique(suggested.Picks.map(p => p.Host)).length > 32
-  const useRecommended = scoped && sourceHost!=='@sources' && !all && !trial && !local &&
+  const useRecommended = sourceHost && sourceHost!=='@sources' && !all && !trial && !local &&
     !desk.Draft.Picks?.length && !tooMany && !!suggested.Picks.length && scope==='待处理' && !filter
   const draft = useRecommended ? suggested : local || desk.Draft
   const picks = draft.Picks || [],
@@ -552,9 +552,9 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
       )}
       <div className="between">
         {perHost ? hostTabs : <h2 ref={heading}>
-          <TreeStructure /> {pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
+          <TreeStructure /> {(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
         </h2>}
-        {scoped && !validTrial && <button className="border" onClick={() => { showAll(!all); focus('待处理'); search('') }}>
+        {scoped && !validTrial && <button className="border" onClick={() => { if (useRecommended) change(suggested); showAll(!all); focus('待处理'); search('') }}>
           {all ? '仅看当前来源' : '合并核对所有来源'}
         </button>}
       </div>
@@ -565,7 +565,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
         <div className={perHost?'hostHints':'taskSummary'}>
           {!perHost && <div className="between">
             <b>{pending.length
-              ? picks.length ? `已选 ${picks.length} 项 · ${titles.length} 个项目范围` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · ${suggested.Picks.length} 项可直接预览` : '发现了候选资源，请先确认项目归属'
+              ? picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 · ${titles.length} 个项目范围` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
               : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
             {!picks.length && suggested.Picks.length > 0 && !tooMany &&
               <button className="primary" disabled={busy} onClick={() => run('preview', {proposal: suggested})}>预览推荐方案</button>}
@@ -593,8 +593,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
             </details>
           })}
           {!!picks.length && (!perHost || canSwitch) && <div className="row">
-            {!perHost && <button className="primary" disabled={busy || !!invalid} onClick={()=>{run('preview')}}>预览已选项目</button>}
-            {!perHost && <small>已保留上次选择。未选 {rows.filter(n=>!selected.has(n.key)).length} 项，可在工作台逐项调整。</small>}
+            {!perHost && <button className="primary" disabled={busy || !!invalid} onClick={()=>run('preview',useRecommended?{proposal:suggested}:{})}>预览已选项目</button>}
+            {!perHost && <small>当前未选 {rows.filter(n=>!selected.has(n.key)).length} 项，可在工作台逐项调整。</small>}
             {!!canSwitch && <button disabled={busy} onClick={()=>{
               const withTests = matchesDraft(recommend(false))
               setIncludeTest(withTests)
@@ -607,7 +607,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
           </small>}
           <div className="row">
             {uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
-              if (useRecommended || !picks.length && !tooMany && suggested.Picks.length) change(suggested)
+              if (useRecommended) change(suggested)
               focus('待核对')
               search('')
             }}>只看待核对 · {uncertain.length}</button>}
@@ -646,8 +646,8 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
               {trial && <p className="warn">预览已失效，请重新预览。</p>}
               <div className={'reviewFlow'+(perHost?' hostReview':'')}>
                 <div className="row">
-                  {perHost && scope==='待处理' && !filter && !!pending.length && <b>{groups.size} 组待确认{useRecommended && ` · 已推荐 ${projectNames.length} 个项目`}</b>}
-                  <details><summary>筛选与发现记录 · {scope}{failedRuns.length>0 && <span className="warn"> · 发现时 {failedRuns.length} 项任务失败</span>}</summary>
+                  {perHost && scope==='待处理' && !filter && !!pending.length && <b>{groups.size} 组待确认{useRecommended && ` · 按推荐预选 ${picks.length} 项`}</b>}
+                  <details><summary>筛选与发现记录 · {scope}{failedRuns.length>0 && <span className="warn"> · 快照中 {failedRuns.length} 项任务失败（非实时）</span>}</summary>
                   <div className="row">
                     {desk.Reviewed>0 && !!changes.length && <button onClick={()=>focus('新增或变更')}>查看 {changes.length} 项新增或变更</button>}
                     {!!failedRuns.length && <button onClick={()=>{focus('任务失败');search('')}}>查看失败任务</button>}
@@ -732,7 +732,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                               {problem && <small>{problem}</small>}
                             </>}
                           </summary>
-                          {perHost && problem && <small>Agent 发现 · {items[0].host} · {problem}</small>}
+                          {perHost && problem && <small>{problem}</small>}
                           <div className="row">
                             {quick && <OwnerChoice {...{items,chosen,assigned,choose,busy}} projects={catalog.projects}/>}
                             {quick && items[0].kind==='systemd' && <small>{items[0].hint ? '这个服务是否属于 '+items[0].hint+'？同机或同名无法证明归属。' : '哪个项目在使用此服务？不确定可暂不处理。'}</small>}
@@ -956,7 +956,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   </details>
                 )}
                 <div className={perHost?'row decisionBar':'row'}>
-                  {perHost && <div><b>{useRecommended?'推荐 '+suggested.Picks.length:'已选 '+picks.length} 项{picks.length>0 && ' · '+titles.length+' 个项目范围'}</b>
+                  {perHost && <div><b>{useRecommended?'按推荐预选 '+suggested.Picks.length:'已选 '+picks.length} 项{picks.length>0 && ' · '+titles.length+' 个项目范围'}</b>
                     <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
                       {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
                   </div>}

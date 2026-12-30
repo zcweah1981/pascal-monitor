@@ -89,7 +89,7 @@
 .live .siteMap>svg>path[data-status=bad] {stroke:var(--bad);opacity:.85}
 .live .siteMap>svg>path[data-status=warn] {stroke:var(--warn);opacity:.85}
 .live .siteGrid:not(:has(.scanNode[aria-pressed=true])) .relatedNodes {display:none}
-.live .entry .hostActions {display:grid;gap:24px}
+.live .entry .hostActions {display:grid;gap:12px}
 .live .entry .hostActions>div {width:100%}
 .live .entry .hostActions b {margin-right:auto}
 .live .entry .entryOptions:has(>.border) {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}

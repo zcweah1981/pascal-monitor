@@ -635,7 +635,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
               <option value="" disabled>选择站点入口</option>
               {services.map(n=><option key={n.key} value={n.key}>{n.name} · {siteReading(n)}</option>)}
             </select>
-            {services.map(n=><button key={n.key} aria-pressed={n.key===focus} onClick={()=>switchEntry(n)}><b>{n.name}</b><small>{n.latest?.State==='ok' && n.latest.MS!=null && n.latest.MS+' ms · '}{siteReading(n)}</small></button>)}
+            {services.map(n=><button key={n.key} aria-pressed={n.key===focus} onClick={()=>switchEntry(n)}><b>{n.name}</b><small>{siteReading(n)}</small></button>)}
           </div></details>}
           {view === '事件记录' && (
             <div className="dailyMonitor">
@@ -657,7 +657,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
           {view === '性能' &&
             (monitored.length ? (
               <section className="event metricList">
-                <div className="between"><h2>性能体检</h2><small>参考范围 · 单次超限不等于持续故障</small></div>
+                <div className="between"><h2>性能体检</h2><small>色带为参考范围，告警按实际策略判断</small></div>
                 {focus && !resource && <p>所选资源没有独立检查，以下为项目其他指标。</p>}
                 {visible.map(n => <React.Fragment key={n.key}>
                 <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}

@@ -414,8 +414,7 @@ function ProjectAssets({nodes,selected,select,data,go,openView}) {
           ? <Reference node={n} mini/> : <HealthBadge state={state}/>}</span>
         {!openView?'›':n===selected?'⌃':'⌄'}
       </button>
-      {n===selected && <div className="assetOpen inlineAsset"><AssetSummary node={n} {...{data,go}} locate={()=>openView('拓扑图',n)}/>
-        <button onClick={()=>openView('性能',n)}>查看性能趋势 →</button></div>}
+      {n===selected && <div className="assetOpen inlineAsset"><AssetSummary node={n} {...{data,go}}/></div>}
     </React.Fragment>
   })}{!nodes.length && <p>没有匹配的资源</p>}</div>
 }
@@ -864,7 +863,7 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
           {!(graph && node) && (
             <>
               {project && <ProjectAssets nodes={visible} {...{selected,select,data,go,openView}}/>}
-              {!project && <details open={archived || !!coverage || !!status || !!owner || !!kind || !visible.length}><summary>筛选与监控覆盖 · {visible.length} 项{!archived && !showProbes && grouped.size>0 && ' · '+grouped.size+' 项正常探针已并入容器'}</summary>
+              {!project && <details open={archived || !!coverage || !!status || !!owner || !!kind || !visible.length}><summary>筛选与监控覆盖 · 列表 {visible.length} 项{!archived && !showProbes && grouped.size>0 && ' · '+grouped.size+' 项正常探针在容器详情中查看'}</summary>
               {!archived && <small role="status">本次筛选 {visible.length} 项 / 范围共 {model.nodes.length} 项{!showProbes && grouped.size>0 ? ' · 另有 '+grouped.size+' 项正常探针汇入容器' : ''} · 下方覆盖统计按整个范围计算</small>}
               {!archived && <CoverageSummary totals={totals} selected={coverage} count={model.nodes.length}
                 change={value => { resetFilters(); select(''); setCoverage(value) }} />}

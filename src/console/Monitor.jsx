@@ -199,6 +199,12 @@ export function MetricCells({node,alert,open,policy}) {
   const state=node.firstPending?'等待首检':summary([node])
   const threshold = band && policy?.[({MS:'Latency',Days:'TLS'})[key] || key]
   const rule = band && policyNote(key,threshold,reading,policy)
+  if (!key) return <>
+    <span><b>{node.kind==='domain'?'域名检查':'状态检查'}</b><small>{node.name}</small></span>
+    <span>{node.latest?.Text!==state && node.latest?.Text}{open && <small>{when(node.latest?.At)}</small>}</span>
+    <small>{open && '当前无可用的数值指标'}</small>
+    <span className={alert?'red':tone(state)}>{state}<small>{alert?'有活动告警 ':''}{open?'▴':'▾'}</small></span>
+  </>
   if (band) return <>
     <span><b>{fields[key][0]}</b> <span className="helpPoint" tabIndex={0} onClick={e=>{e.stopPropagation();e.currentTarget.focus()}}>ⓘ<small className="readingHelp">{metricHelp(key,node)}{rule}。色带只表示参考范围。</small></span><small>{node.name}</small>
       {(alert || node.latest.State!=='ok' || state==='外部异常') && <small className="red">{alert?'有活动告警':state}</small>}
@@ -208,9 +214,9 @@ export function MetricCells({node,alert,open,policy}) {
     {open && <small className="metricRule">{when(node.latest.At)} · 策略 · {rule} · {alert?'有活动告警':'未见活动告警'}</small>}
   </>
   return <>
-    <span><b>{key?fields[key][0]:'检查结果'}</b><small>{node.name}</small></span>
-    <span>{reading==null ? key?'暂无读数':(node.latest?.Text===state?'':node.latest?.Text || '') : fixed(reading)+' '+fields[key][1]}{open && <small>{when(jobKey && reading!=null ? node.job.Run : node.latest?.At)}</small>}</span>
-    {state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>当前策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>{key?'未设通用参考值':node.kind==='domain'?'核对域名解析是否成功':'按实际检查结果判断'}</small>}
+    <span><b>{fields[key][0]}</b><small>{node.name}</small></span>
+    <span>{reading==null ? '暂无读数' : fixed(reading)+' '+fields[key][1]}{open && <small>{when(jobKey && reading!=null ? node.job.Run : node.latest?.At)}</small>}</span>
+    {state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>当前策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>未设通用参考值</small>}
     <span className={alert?'red':tone(state)}>{state}
       <small>{alert?'有活动告警':open?'未见活动告警':''} {open?'▴':'▾'}</small>
     </span>
@@ -604,6 +610,7 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
   return <>
     <p><b>{resource?.name || '历史资源'}</b> · {event.Message}{event.Phase==='resolved'?'，该告警条件已解除。':''}</p>
     <small>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : '仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
+    <small>当前关联 · {resource?.projects?.join('、') || '未取得项目关联'}。事发时的关联请查看拓扑回放。</small>
     <div className="row incidentTabs">{['时间树','拓扑回放','性能变化'].map(t=>
       <button key={t} aria-pressed={tab===t} onClick={()=>switchTab(t)}>{t}</button>)}</div>
     {tab==='拓扑回放' ? <IncidentMap {...{event,resource,space,catalog,request}}/> :
@@ -618,8 +625,7 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       {event.Actor && <li>{event.Actor} 已确认</li>}
       {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}</ol>}
     </>}
-    <details open><summary>影响分析 · 当前依赖与可能影响</summary>
-      <small>事发时的依赖以项目事件时间树中的历史回放为准。</small>
+    <details open={!event.Ended}><summary>查看当前依赖与可能影响</summary>
       <Impact {...{event,catalog,go}}/>
     </details>
     {!event.Ended && <div className="row">
@@ -807,14 +813,14 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
     <div className="dailyMonitor">
       {edit && pendingCounts && !!(pendingCounts.agent || pendingCounts.cloud) &&
         <button className="between discoverLink" onClick={()=>go('discovery',pendingCounts.agent?'@results':'@sources')}>
-          <span>{pendingCounts.projects ? '发现 '+pendingCounts.projects+' 个项目有待确认的资源' : '发现 '+pendingCounts.unassigned+' 项待确认资源'}
+          <span>{pendingCounts.projects ? pendingCounts.projects+' 个项目共 '+(pendingCounts.agent+pendingCounts.cloud-pendingCounts.unassigned)+' 项待确认' : '发现 '+pendingCounts.unassigned+' 项待确认资源'}
             {!!pendingCounts.projects && !!pendingCounts.unassigned && '，另有 '+pendingCounts.unassigned+' 项待确认归属'}</span><ArrowRight/></button>}
       {edit && hasAgent && !pendingCounts && <button className="between discoverLink" onClick={()=>go('discovery','@pending')}>查看新发现 <ArrowRight/></button>}
       {!pending.length && <section className="briefing">
         <HealthBadge state={summary(scoped)} iconOnly/>
         <div><h2>{!resources.length ? '接入网址或服务器' : !monitored ? '还未启用监控' : !count ? first===monitored?'正在进行首次检查':'暂无有效读数' :
           summary(scoped)==='正常' ? '所有项目运行正常' : headline || '有项目需关注'}</h2>
-        <p>最近 24 小时 · {testing && '测试 · '}{shown.length} 个项目{!degraded && (catalog.brief?.Active>events.length?' · 当前仅显示部分记录':' · 当前无活动告警')}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
+        <p>最近 24 小时 · {testing && '测试 · '}{shown.length} 个项目{degraded && ' · 响应偏慢为性能提示'}{!degraded && (catalog.brief?.Active>events.length?' · 当前仅显示部分记录':' · 当前无活动告警')}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
         </div>
       </section>}
       {!!review.length && <details className="briefStats">

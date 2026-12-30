@@ -288,23 +288,23 @@ export function JobEntry({ catalog, data, request, reload, current, demo, node, 
       <form onSubmit={submit}>
         <fieldset disabled={busy}>
           {!plan ? <>
-            <label>来源<select name="source" value={source} onChange={e => choose(e.target.value)}>
-              {['定时任务与 AI 助手','健康探针','数据库与队列'].map((label,i) => {
-                const options = Object.entries(sources).filter(([k]) => (available ? available.includes(k) : k !== 'health_udp') &&
-                  (k.startsWith('health_') ? 1 : metrics[k] ? 2 : 0) === i)
-                return options.length ? <optgroup key={label} label={label}>{options.map(([k,v]) => <option key={k} value={k}>{v}</option>)}</optgroup> : null
-              })}
-            </select></label>
-            {node ? <small>{node.host} · {node.name} · {node.projects.join('、') || '独立资源'}。沿用当前归属。需在容器所在网络运行观察器，只填写已确认的端口和健康路径。</small> : <><label>所属项目<select name="project" value={project} onChange={e => assign(e.target.value)}>{title && <option value="@standalone">独立监控 · 稍后可关联项目</option>}{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}<option value="">新建项目</option></select></label>
-              {!project && <label>新项目名称<input name="newProject" required pattern=".*\S.*" maxLength={48} defaultValue={draft.newProject} /><small>确认接入时与任务一起创建。</small></label>}</>}
             <label>{node ? '探针名称' : title ? ({'主机与端口':'探针名称','数据库与缓存':'检查名称','AI 助手':'工作流名称'})[title] || '任务名称' : '任务名称'}<input key={node ? source : ''} name="task" defaultValue={node ? node.name.slice(0,30) + (udp ? ' UDP' : source === 'health_http' ? ' HTTP' : ' TCP') : draft.task || ''} required maxLength={48} /></label>
-            <label key={source + unit}>{measure ? '采样超时（秒）' : '最迟多久应开始'}
+            <label key={source + unit}>{measure ? '采样超时（秒）' : title==='定时任务与 Worker' ? '预期上报周期（含宽限时间）' : '最迟多久应开始'}
               <input type="number" name="interval" required min={measure ? (source.startsWith('health_') ? 30 : 10) : Math.ceil(10/unit)}
                 max={2592000/(measure ? 1 : unit)} defaultValue={draft.source === source && (measure || draft.unit === String(unit)) ? draft.interval : measure ? 180 : Math.ceil(3900/unit)} />
             </label>
             {!measure && <label>时间单位<select name="unit" value={unit} onChange={e => setUnit(Number(e.target.value))}>
               <option value="1">秒</option><option value="60">分钟</option><option value="3600">小时</option><option value="86400">天</option>
             </select></label>}
+            <label>来源<select name="source" value={source} onChange={e => choose(e.target.value)}>
+              {['定时任务与 AI 助手','健康探针','数据库与队列'].map((label,i) => {
+                const options = Object.entries(sources).filter(([k]) => (available ? available.includes(k) : k !== 'health_udp') &&
+                  (k.startsWith('health_') ? 1 : metrics[k] ? 2 : 0) === i)
+                return options.length ? <optgroup key={label} label={label}>{options.map(([k,v]) => <option key={k} value={k}>{title==='AI 助手' && k==='worker' ? '通用回执 · Worker / Cron' : v}</option>)}</optgroup> : null
+              })}
+            </select></label>
+            {node ? <small>{node.host} · {node.name} · {node.projects.join('、') || '独立资源'}。沿用当前归属。需在容器所在网络运行观察器，只填写已确认的端口和健康路径。</small> : <><label>所属项目<select name="project" value={project} onChange={e => assign(e.target.value)}>{title && <option value="@standalone">独立监控 · 稍后可关联项目</option>}{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}<option value="">新建项目</option></select></label>
+              {!project && <label>新项目名称<input name="newProject" required pattern=".*\S.*" maxLength={48} defaultValue={draft.newProject} /><small>确认接入时与任务一起创建。</small></label>}</>}
             {source === 'pg_worker' && <label>最长成功间隔（分钟，0 表示按需）<input name="minutes" type="number" required min={0} max={129600} defaultValue={draft.minutes || 0} /></label>}
             {udp ? <input type="hidden" name="timeout" value="1"/> : <label key={'limit-' + source}>{measure || '执行超时（秒）'}<input type="number" name="timeout" required min={measure ? 1 : 5} max={604800} defaultValue={draft.source === source ? draft.timeout : measure ? ({health_http: 500, health_tcp: 500, redis: 500, postgres: 500, pg_worker: 1, pg_sync: 900}[source] ?? 100) : 300} /></label>}
             {udp ? <small>只检查同一网络命名空间的 UDP 端口是否已绑定，不发送数据。目标重建后请重新绑定观察器。</small> : source.startsWith('health_') ? <small>目标仅在观察器主机配置。{source === 'health_http' ? 'GET 健康路径，仅 2xx 通过，不跟随跳转。' : '仅验证能否建立 TCP 连接。'}无需连接业务数据库。</small> : measure ? <small>通过独立只读采集器上报，达到阈值后按环境策略判断告警。{source.startsWith('worker') ? 'Worker 统计最近 15 分钟。' : '收到首次上报后显示检查结果。'}</small> : <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>}

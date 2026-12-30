@@ -153,7 +153,8 @@ export function Review({
             ? '平台响应超时，尚未更改监控。请重试确认，无需先换令牌。'
             : '平台暂时无法验证，请返回核对授权。未变更监控。')
         } else await request('web-confirm', { space, previewId })
-        done(review.name,standalone ? (review.plan.rows.find((_,i)=>review.plan.web[i].kind==="site") || review.plan.rows[0]).key : '')
+        const site = review.plan?.rows.find((_,i)=>review.plan.web[i].kind==='site')
+        done(review.name, standalone ? (site || review.plan.rows[0]).key : '', site?.key)
       }
     } catch (e) {
       if (e.status === 409) preview(null)

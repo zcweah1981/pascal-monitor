@@ -1075,7 +1075,7 @@ function App() {
                 </p>}
               </div>
               <div className="row">
-                {['daily','projects'].includes(page) && manage && <button className={page==='projects'?'primary':'border'} onClick={()=>go('discovery',pending?.agent?'@pending':'')}><Plus/>添加监控</button>}
+                {['daily','projects'].includes(page) && manage && <button className={page==='projects'?'primary':'border'} onClick={()=>go('discovery')}><Plus/>添加监控</button>}
                 <button className="border" aria-label="刷新"  onClick={() => refresh(data.Space)}>
                   <ArrowsClockwise />
                 </button>

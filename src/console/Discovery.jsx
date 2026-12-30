@@ -286,7 +286,7 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
     {!query && branches.length > 1 && <div className="siteChoices" role="group" aria-label="按站点查看">
       <select aria-label="选择站点入口" value={branch?.site.key || ''} onChange={e=>switchSite(e.target.value)}>
         <option value="">全部资源 · {all.length}</option>
-        {branches.map(b=><option key={b.site.key} value={b.site.key}>{label(b)} · {reading(b.site)}</option>)}
+        {branches.map(b=><option key={b.site.key} value={b.site.key}>{label(b)} · {siteReading(b.site)}</option>)}
       </select>
       <button aria-pressed={!branch} onClick={()=>switchSite('')}>全部资源 · {all.length}</button>
       {branches.map(b=><button key={b.site.key} aria-pressed={b===branch}
@@ -295,7 +295,8 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
         <b title={reading(b.site)}>{label(b)}</b>
       </button>)}
     </div>}
-    {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示。共有 {branches.filter(b=>b.redirects.length && b.target.key===branch.target.key).length} 个入口跳转到此站点。</small>}
+    {branch && branch.redirects.length>0 && <details><summary>入口跳转 · {branch.target.name}</summary>
+      <small>{branch.site.name} → {branch.target.name} · 按同机代理配置显示。共有 {branches.filter(b=>b.redirects.length && b.target.key===branch.target.key).length} 个入口跳转到此站点。</small></details>}
     {branch && (branch.unresolved || !nodes.some(n=>!['domain','site','certificate'].includes(n.kind))) &&
       <small>尚未确认这个入口的后端。可在「全部资源」查看项目中的其他服务。</small>}
     <div className="siteScroll"><div className="siteMap" ref={board}>
@@ -445,7 +446,8 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         <strong className={siteMap ? 'signal-'+signal(node):node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
           {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && siteReading(node)+' · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
         </strong>
-        {siteMap && <p>{resourceGroups[resourceCategory(node)]?.[3]}</p>}
+        {siteMap && <p>{node.kind==='domain' ? '将域名解析到站点入口。' : node.kind==='site' ? '从公网检查访问结果和响应时间。' : resourceGroups[resourceCategory(node)]?.[3]}</p>}
+        {siteMap && node.kind==='domain' && <small>注册商、DNS 服务商未提供 · {node.dns?.Text || '解析待验证'}</small>}
         {siteMap && children}
         <details open={!siteMap}><summary>{siteMap ? '关联资源与识别依据' : '识别依据'}</summary>
         {node.checks && !!connections.length && <small>直接相连的 {connections.length} 个节点</small>}

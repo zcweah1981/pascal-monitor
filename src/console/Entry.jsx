@@ -34,7 +34,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
     '主机与端口': ['health_tcp', 'health_http'],
     '数据库与缓存': ['postgres', 'redis', 'queue', 'pg_queue'],
     '定时任务与 Worker': ['worker', 'worker_stats', 'pg_worker', 'pg_sync'],
-    'AI 助手': ['hermes', 'openclaw', 'n8n'],
+    'AI 助手': ['hermes', 'openclaw', 'n8n', 'worker'],
   }
   useEffect(() => {
     let live = true
@@ -105,6 +105,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
     return failed
   }
   const [independent, standalone] = useState('')
+  const [assertionTarget, setAssertionTarget] = useState('')
   const created = !independent && catalog.projects.find((p) => p.title === result)
   function open(next) {
     if (next) setSaved('')
@@ -113,12 +114,14 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
     choose('')
     edit('')
     standalone('')
+    setAssertionTarget('')
     finish('')
     warn('')
   }
-  function done(name,key) {
+  function done(name,key,siteKey) {
     open('')
     standalone(key || '')
+    if (mode==='API 接口' && siteKey) setAssertionTarget(siteKey)
     finish(name)
     reload()
   }
@@ -127,7 +130,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   )
   const connect = {
     review, collect,
-    provider: ['dns', 'digitalocean', 'vercel', 'railway', 'supabase', 'pages'].includes(mode) ? mode : '',
+    provider: ['database', 'dns', 'digitalocean', 'vercel', 'railway', 'supabase', 'pages'].includes(mode) ? mode : '',
     open: () => open('vercel'),
     close: () => open(''),
   }
@@ -192,7 +195,8 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
                   ? '空项目尚未开启监控。'
                   : '在项目拓扑中查看首检结果。没有读数的检查会显示待验证。'}
               </small>
-              {independent && <button className="primary" onClick={()=>go('resources',independent)}>查看资源</button>}
+              {assertionTarget && <button className="primary" onClick={()=>go('resources',assertionTarget)}>进入资源详情设置网站断言</button>}
+              {independent && !assertionTarget && <button className="primary" onClick={()=>go('resources',independent)}>查看资源</button>}
               {created && (
                 <div className="row">
                   <button className="primary" onClick={() => go('projects', created.id)}>查看项目拓扑</button>
@@ -259,7 +263,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
             <div className="row">没有服务器？<button onClick={()=>go('discovery','@sources')}>接入外部平台</button><button onClick={()=>go('discovery','@manual')}>手动接入</button></div>
           </div>}
           {device && <section className="hostActions">
-            <div className="between row"><div><h2>{device.Host}</h2><small>{device.State==='online'?'在线':'未连接'} · {device.Received ? '最近发现 '+new Date(device.Received*1000).toLocaleString() : '等待首次发现'}</small></div>
+            <div className="between row"><div><small>{device.State==='online'?'在线':'未连接'} · {device.Received ? '最近发现 '+new Date(device.Received*1000).toLocaleString() : '等待首次发现'}</small></div>
               <button className="border" disabled={device.State !== 'online' || device.Rescan === 'pending'} onClick={() => rescan([device.Host])}>
                 {device.Rescan === 'pending' ? '正在发现…' : '重新发现'}
               </button>
@@ -293,8 +297,10 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
       {(jobs[mode] || ['web','网站','API 接口','域名与 DNS','SSL 证书'].includes(mode)) &&
         <Modal side close={() => open('')}>
         {jobs[mode] ?
+        <>
+        {mode==='数据库与缓存' && <div className="row"><button className="border" onClick={()=>open('database')}>数据库直连</button><small>使用已授权的 PostgreSQL、MySQL 或 Redis。下方为观察器上报方式。</small></div>}
         <JobEntry key={mode} onSaved={()=>open('')} {...{ catalog, data, request, reload }} available={jobs[mode]} current={catalog.projects.length === 1 ? catalog.projects[0] : undefined} title={mode} />
-        :
+        </> :
         (url ? (
           review({
             url,
@@ -321,7 +327,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
-            <small>{checkKind === 'domain' ? '只检查 DNS 解析和可查询的注册到期时间。' : checkKind ? '只检查 HTTPS 证书及其有效期。' : mode==='API 接口' ? '输入允许公开访问的接口路径，检查响应。请勿在网址中包含令牌。' : '检查 DNS 与网页响应，HTTPS 入口同时检查证书。'}</small>
+            <small>{checkKind === 'domain' ? '检查 DNS 解析和可查询的注册到期时间，不校验指定记录值。' : checkKind ? '检查默认 HTTPS 端口 443 的证书及有效期。' : mode==='API 接口' ? '公开 GET 检查。确认后在资源详情的「网站断言」设置期望状态码。请勿填写令牌。' : '检查 DNS 与网页响应，HTTPS 入口同时检查证书。'}</small>
             {!checkKind && <small>输入有权监控的公网网址。省略协议时使用 HTTPS。保留具体路径，确认后首次检测。</small>}
             {error && (
               <p role="alert" className="red">

@@ -55,6 +55,9 @@ function readings(n, device) {
         ['CPU', percent(v.CPU)],
         ['内存', percent(v.Memory)],
         ['根分区', percent(v.Disk)],
+        ['云服务商 / 地域', '未提供'],
+        ...(device?.Group ? [['主机分组',device.Group]] : []),
+        ...(device?.Tags?.length ? [['标签',device.Tags.join('、')]] : []),
         ['累计接收', memory(v.RX)],
         ['累计发送', memory(v.TX)],
         ['最后心跳', when(device?.Heartbeat)],
@@ -81,18 +84,15 @@ function readings(n, device) {
     case 'certificate':
       return [
         ['验证域名', n.name],
-        ['签发机构', '未采集'],
-        ['证书覆盖范围', '未采集'],
         ['证书剩余', unit(v.Days, ' 天')],
+        ['签发机构 / 覆盖范围', '未采集'],
         ['证书到期（UTC）', v.TLSExpires ? new Date(v.TLSExpires * 1000).toISOString().slice(0, 16).replace('T', ' ') : '未知'],
         ['握手与请求耗时', unit(v.MS, ' ms')],
       ]
     case 'domain':
       return [
-        ['注册商','未提供'],
-        ['DNS 服务商','未提供'],
-        ['记录类型','未提供'],
-        ['解析目标','未提供'],
+        ['注册商 / DNS 服务商','未提供'],
+        ['记录类型 / 解析目标','未提供'],
         ['DNS 检查', n.dns?.Text || '待验证'],
         ['注册域名', n.registration?.Domain || (n.registration ? '无法识别注册域' : '等待查询')],
         ['注册状态', n.registration?.Text || '等待查询'],
@@ -170,7 +170,7 @@ function Related({ n, catalog, go }) {
   )
 }
 
-export function AssetSummary({node, data, go, locate}) {
+export function AssetSummary({node, data, go}) {
   const device=data.Devices?.find(d=>d.Host===node.host)
   const rows=readings(node,device).filter(([,v])=>typeof v==='string' || typeof v==='number')
   return <div>
@@ -180,8 +180,7 @@ export function AssetSummary({node, data, go, locate}) {
       <span><small>最近采样</small>{when(node.latest?.At)}</span>
       <Reference node={node}/>
     </div>
-    <div className="row"><button className="border" onClick={()=>go('resources',node.key)}>进入资源详情</button>
-      <button onClick={locate}>定位拓扑</button></div>
+    <div className="row"><button className="border" onClick={()=>go('resources',node.key)}>进入资源详情</button></div>
   </div>
 }
 
@@ -414,7 +413,7 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
 
           {readings(n,device).filter(([,v])=>typeof v==='string'||typeof v==='number').map(([k,v])=><span key={k}><small>{k}</small>{v}</span>)}
           <span><small>使用项目</small>{n.projects.join('、') || (n.lifecycle?'已解除归属':n.kind==='host'?'独立主机':'尚未关联项目')}</span>
-          <span><small>来源</small>{n.job ? "任务回执 · " : ""}{origin(n)} {device?.Group} {device?.Tags?.join(' · ')}</span>
+          <span><small>来源</small>{n.job ? "任务回执 · " : ""}{origin(n)} {n.kind!=='host' && [device?.Group,...(device?.Tags || [])].filter(Boolean).join(' · ')}</span>
         </div>
       </section>
       <details><summary>发现依据</summary>

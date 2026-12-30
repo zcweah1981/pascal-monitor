@@ -289,8 +289,8 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || platforms[app.Provider][0]+' · 连接 #'+id.slice(-8)}</b>
           <small>{platforms[app.Provider][0]} · {app.Snapshot.Label}</small></span><span>{app.Snapshot.Name}</span>
           <strong className={app.Issue?'warn':'good'}>{app.Issue?'授权需核对':'已连接'}</strong></summary>
-        <small>{platforms[app.Provider][0]} · {owner?.title} · {app.Snapshot.Alias || '连接'} #{id.slice(-8)} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : '已连接'}</small>
-        <p>部署 · {state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</p>
+        <small>连接 #{id.slice(-8)} · {platforms[app.Provider][0]}</small>
+        <small>已关联 · {app.Snapshot.Name} · {app.Snapshot.Label}</small>
         <div className="hostedBody">
           <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
@@ -301,7 +301,8 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
             <small>{app.Provider === 'database' ? '停止该项目的直连检查。服务端账号配置保留。' : '停止同步并删除此关联的令牌。公网检查保留，平台原令牌需在供应商处撤销。'}</small>
             <div className="row"><button disabled={busy} onClick={() => confirm('')}>取消</button><button disabled={busy} className="border" onClick={() => act('hosted-revoke',app)}>确认断开</button></div>
           </> : <div className="row"><button disabled={busy || !!step} onClick={() => confirm(app.ID)}>断开授权</button></div>)}
-          <Evidence snap={app.Snapshot} project={owner} resources={catalog.resources} go={go} attach={attach} issue={app.Issue}/>
+          <details><summary>查看关联详情 · {state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
+          <Evidence snap={app.Snapshot} project={owner} resources={catalog.resources} go={go} attach={attach} issue={app.Issue}/></details>
         </div>
       </details>
       })
