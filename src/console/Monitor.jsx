@@ -815,7 +815,7 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
         <button className="between discoverLink" onClick={()=>go('discovery',pendingCounts.agent?'@results':'@sources')}>
           <span>{pendingCounts.projects ? pendingCounts.projects+' 个项目共 '+(pendingCounts.agent+pendingCounts.cloud-pendingCounts.unassigned)+' 项待确认' : '发现 '+pendingCounts.unassigned+' 项待确认资源'}
             {!!pendingCounts.projects && !!pendingCounts.unassigned && '，另有 '+pendingCounts.unassigned+' 项待确认归属'}</span><ArrowRight/></button>}
-      {edit && hasAgent && !pendingCounts && <button className="between discoverLink" onClick={()=>go('discovery','@pending')}>查看新发现 <ArrowRight/></button>}
+      {edit && hasAgent && !pendingCounts && <button className="between discoverLink" onClick={()=>go('discovery','@results')}>查看新发现 <ArrowRight/></button>}
       {!pending.length && <section className="briefing">
         <HealthBadge state={summary(scoped)} iconOnly/>
         <div><h2>{!resources.length ? '接入网址或服务器' : !monitored ? '还未启用监控' : !count ? first===monitored?'正在进行首次检查':'暂无有效读数' :

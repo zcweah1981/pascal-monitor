@@ -594,7 +594,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
           })}
           {!!picks.length && (!perHost || canSwitch) && <div className="row">
             {!perHost && <button className="primary" disabled={busy || !!invalid} onClick={()=>run('preview',useRecommended?{proposal:suggested}:{})}>预览已选项目</button>}
-            {!perHost && <small>当前未选 {rows.filter(n=>!selected.has(n.key)).length} 项，可在工作台逐项调整。</small>}
+            {!perHost && <small>待确认中还有 {remaining} 项未选，可展开调整。</small>}
             {!!canSwitch && <button disabled={busy} onClick={()=>{
               const withTests = matchesDraft(recommend(false))
               setIncludeTest(withTests)
