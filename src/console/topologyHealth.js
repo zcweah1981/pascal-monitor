@@ -8,11 +8,12 @@ export function inventoryHint(n, catalog) {
     const check = { site: 'http', domain: 'dns', certificate: 'tls' }[n.kind]
     const peers = catalog.resources.filter(r => r.key !== n.key &&
       r.kind === n.kind && r.name === n.name && r.checks.some(c => c.kind === check) &&
-      (n.kind !== 'site' || (r.protocol || 'https') === (n.protocol || 'https')) &&
+      (n.kind !== 'site' || ((r.protocol || 'https') === (n.protocol || 'https') &&
+        n.projects.every(t=>r.projects.includes(t)))) &&
       r.projects.some(t => n.projects.includes(t)))
     if (peers.length === 1) return {
       title: '同项目已有公网检查', peer: peers[0],
-      text: '同名入口已从公网检测。请核对协议和路径，公网可达不能证明每台源站都正常。',
+      text: (peers[0].assertion ? '公网检查另有响应要求。' : '') + '仅复用相同目标的公网结果，不代表各台源站内部健康。',
     }
   }
   if (n.evidence === 'proxy-routes' || n.projects.length > 1) return {

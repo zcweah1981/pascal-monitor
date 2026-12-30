@@ -127,7 +127,12 @@ func blindKeys(c *catalog) map[string]bool {
 		if kind != "" && len(n.Projects) > 0 {
 			var peer *resource
 			for _, r := range c.Resources {
-				if r.Kind != n.Kind || r.Name != n.Name || kind == "http" && (r.Protocol == "http") != (n.Protocol == "http") {
+				if r.Kind != n.Kind || r.Name != n.Name {
+					continue
+				}
+				// An HTTP check must cover every project attached to this source.
+				if kind == "http" && ((r.Protocol == "http") != (n.Protocol == "http") ||
+					slices.ContainsFunc(n.Projects, func(p string) bool { return !slices.Contains(r.Projects, p) })) {
 					continue
 				}
 				if !slices.ContainsFunc(r.Checks, func(k check) bool { return k.Kind == kind }) || !slices.ContainsFunc(r.Projects, func(p string) bool { return slices.Contains(n.Projects, p) }) {

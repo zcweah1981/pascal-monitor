@@ -63,7 +63,12 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
     if (choice === null && desk && scans.length && tab) selectHost(tab)
     const bar = hostBar.current
     const current = bar?.querySelector('[aria-pressed=true]')
-    if (current) bar.scrollLeft = current.offsetLeft - (bar.clientWidth-current.offsetWidth)/2
+    if (!current) return
+    const center = () => { bar.scrollLeft = current.offsetLeft - (bar.clientWidth-current.offsetWidth)/2 }
+    center()
+    const observer = new ResizeObserver(center)
+    observer.observe(bar)
+    return () => observer.disconnect()
   },[tab,choice,desk,scans.length])
   const hasSources = sources.length > 0 || active.length > 0
   const pending = sources.filter((s) => !s.stale)
@@ -220,6 +225,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             </details>
           )}
         </> : <>
+          {desk && !!active.length && <small>{active.filter(d=>d.State==='online').length} 台在线 · 共 {[...hostPending.values()].reduce((a,b)=>a+b,0)} 项待确认</small>}
           <div className="scanTabs hostBar" ref={hostBar} aria-label="选择服务器">
             <button aria-pressed={!tab} onClick={() => selectHost('')}>＋ 安装 Agent</button>
             {active.map(d => {
@@ -247,12 +253,12 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
                 {device.Rescan === 'pending' ? '正在发现…' : '重新发现'}
               </button>
             </div>
-            <div className="row"><b>Agent 管理</b>
+            <details key={device.Host}><summary>Agent 管理</summary><div className="row">
               {device.State !== 'pending' && <button onClick={() => add('maintenance', device.Host)}>运行与维护</button>}
               <button onClick={() => add('rotate', device.Host)}>重新配对</button>
               {!!device.Expires && <button onClick={() => add('cancel-pair', device.Host)}>取消配对</button>}
               {!!device.Revision && <button onClick={() => go('discovery', device.Host)}>发现快照</button>}
-            </div>
+            </div></details>
           </section>}
           {tab && !device && tab !== '@results' && <p>该设备已不可用，请选择其他服务器。</p>}
         </>}

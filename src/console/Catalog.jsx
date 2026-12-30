@@ -540,7 +540,7 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
     first,
     n.projects.join('、') || (n.kind === 'host' ? '独立主机' : n.checks.length ? '尚未关联项目' : '独立基础设施'),
     second,
-    n.checks.length ? (profile && ['site','host','certificate'].includes(category) && n.latest?.State==='ok' ? summary([n]) : describe(n)) : '仅登记 · ' + coverageByKey.get(n.key).hint.title,
+    n.checks.length ? (profile && ['site','host','certificate'].includes(category) && n.latest?.State==='ok' ? summary([n]) : describe(n)) : coverageByKey.get(n.key)?.group==='可复用检查' ? '复用公网检查 · 源站另行核对' : '仅登记 · ' + coverageByKey.get(n.key).hint.title,
     [schedule(n.checks), coverageByKey.get(n.key)?.depth?.label].filter(Boolean).join(' · '),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
   ]
@@ -749,10 +749,18 @@ function Library({ workbench, rescan, startReview, catalog, data, query, page, r
               query={query}
               node={node}
               set={select}
-              siteMap={!!project}
+              siteMap={!!project} coverage={coverageByKey}
               proofs={proofs}
               detail={() => { select(node.key); openView('明细表', node) }}
             >
+              {project && !node.checks.length && coverageByKey.get(node.key)?.hint?.peer && <button onClick={()=>go('resources',coverageByKey.get(node.key).hint.peer.key)}>已有同项目公网检查 · 核对来源与读数 →</button>}
+              {health && ['warn','bad'].includes(node.latest?.State) && <div className="nodeContext">
+                <b>{health.active.has(node.key)?'有活动告警':'读数异常，未见该资源的活动告警'}</b>
+                <small>{['site','job'].map(kind=>{
+                  const targets=list.filter(n=>n.kind===kind && n.checks.length)
+                  return targets.length && (kind==='site'?'项目入口':'任务与数据检查')+' · '+summary(targets)
+                }).filter(Boolean).join('　')}　同时出现的异常不能证明因果关系。</small>
+              </div>}
               {health && <details><summary>检查覆盖与影响</summary><NodeImpact info={coverageByKey.get(node.key)} review={focusReview} node={node} catalog={catalog} event={health.active.get(node.key)} go={go}
                 detail={() => { select(node.key); openView('明细表') }}
                 locate={k => {

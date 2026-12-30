@@ -258,14 +258,24 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
       {[...edges.values()].filter(e=>e.a===node.key || e.b===node.key).map(({a,b,type})=>{
         const other=nodes.find(n=>n.key===(a===node.key ? b : a))
         return other && <button key={other.key} onClick={()=>set(other.key)}>
-          {(type==='依赖' ? (a===node.key?'依赖':'依赖它的服务') : type==='承载' ? (a===node.key?'承载':'运行于') : type==='跳转' ? (a===node.key?'跳转至':'来自') : '配置关联')+' · '+(other.evidence==='proxy-routes'?'反向代理':kinds[other.kind])+' · '+other.name}
+          {relation(type,a===node.key,other)+' · '+(other.evidence==='proxy-routes'?'反向代理':kinds[other.kind])+' · '+other.name}
         </button>
       })}
     </div>}
   </>
 }
 
-export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false }) {
+function relation(type,forward,other) {
+  if (type==='承载') return forward?'承载':'运行于'
+  if (type==='跳转') return forward?'跳转至':'来自'
+  if (type!=='依赖') return '配置关联'
+  if (other.kind==='certificate') return 'HTTPS 证书'
+  if (other.kind==='domain') return '访问域名'
+  if (other.evidence==='proxy-routes') return '请求转发'
+  return forward?'依赖':'被以下资源使用'
+}
+
+export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false, coverage }) {
   const panel = useRef()
   const canvas = useRef()
   const previous = useRef(node.key)
@@ -293,6 +303,9 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   const Icon = icons[node.kind]
   function card(n, cross = false) {
     const Glyph = icons[n.kind]
+    const short = name => name.replace(/^.+?[-_](?=(?:api|web|redis|postgres|(?:historical-|realtime-)?worker)[-_]?[0-9]*$)/i,'')
+    const alias = siteMap && n.kind==='container' && n.name.length>20 && !model.nodes.some(m=>
+      m.key!==n.key && m.kind==='container' && short(m.name)===short(n.name)) ? short(n.name) : n.name
     const slow = siteMap && n.kind==='site' && n.latest?.State==='ok' && n.latest.MS>=siteSpeed[0]
     const status = slow ? '可访问，偏慢' : siteMap && n.latest?.State==='unknown' ? coverageLabel(n)
       : ({ ok:'正常', bad:'异常', warn:'需关注', unknown:'未知' }[n.latest?.State] || '待验证')
@@ -307,11 +320,11 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
       >
         <Glyph />
         <small>{siteMap && n.evidence==='proxy-routes'?'反向代理':cross || n.provider ? origin(n) : kinds[n.kind]}</small>
-        <b>{n.name}</b>
+        <b>{alias}</b>
         <small className={slow ? 'signal-warn' : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {n.checks?.length && n.latest && !scan.trial
             ? status
-            : describe(n, scan)}
+            : coverage?.get(n.key)?.group==='可复用检查'?'复用公网':describe(n, scan)}
         </small>
       </button>
     )
@@ -370,8 +383,8 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
           <Icon />
           {node.name}
         </h3>
-        <strong className={node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
-          {describe(node, scan)}
+        <strong className={siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0]?'signal-warn':node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
+          {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && '访问偏慢 · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
         </strong>
         {siteMap && children}
         <details open={!siteMap}><summary>{siteMap ? '关联资源与识别依据' : '识别依据'}</summary>

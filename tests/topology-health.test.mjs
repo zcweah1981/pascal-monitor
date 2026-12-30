@@ -12,6 +12,11 @@ test('仅登记节点只匹配同项目同类型的唯一公网检查，包括�
   for (const alt of [{kind:'domain'}, {protocol:'http'}, {projects:['other']}, {checks:[{kind:'tls'}]}, {checks:[]}])
     assert.equal(hint({...publicSite,...alt}).peer, undefined)
   assert.equal(hint(publicSite, {...publicSite,key:'c'}).peer, undefined)
+  // The public check can include an extra response assertion. It still checks the same URL.
+  assert.equal(hint({...publicSite,assertion:{Status:200}}).peer.key,'b')
+  for (const name of ['a:8443','a/ready','a?check=1']) assert.equal(hint({...publicSite,name}).peer,undefined)
+  n.projects = ['shop','second']
+  assert.equal(hint(publicSite).peer,undefined)
   n.projects = []
   assert.equal(hint().title,'需核对归属')
   n.evidence = 'proxy-routes'

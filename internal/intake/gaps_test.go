@@ -131,6 +131,11 @@ func TestGapCoverage(t *testing.T) {
 		t.Fatal(g)
 	}
 	b.Latest = &point{At: 1, State: "ok"}
+	a.Projects = []string{"A", "B"}
+	if !blindKeys(cat)["alias"] {
+		t.Fatal("one project cannot cover both")
+	}
+	a.Projects = []string{"A"}
 	b.Protocol = "http"
 	if g := blindKeys(cat); len(g) != 1 || !g["alias"] {
 		t.Fatal(g)
@@ -207,5 +212,22 @@ func TestContainerProbeScope(t *testing.T) {
 	}
 	if e = readSparks(tx, "a", catalog, fleetNow); e != nil || len(catalog.Brief.Trends["web"]) != 1 {
 		t.Fatal("shared spark", e)
+	}
+	// The project row and its spark must describe the same successful URL.
+	fast, slow := 125, 815
+	for _, n := range catalog.Resources {
+		if n.Key != "web" {
+			continue
+		}
+		n.Kind = "site"
+		n.Latest = &point{State: "ok", MS: &slow}
+		other := *n
+		other.Key = "fast"
+		other.Latest = &point{State: "ok", MS: &fast}
+		catalog.Resources = append([]*resource{&other}, catalog.Resources...)
+		break
+	}
+	if e = readSparks(tx, "a", catalog, fleetNow); e != nil || len(catalog.Brief.Trends["web"]) != 1 {
+		t.Fatal("slowest site missing", e)
 	}
 }

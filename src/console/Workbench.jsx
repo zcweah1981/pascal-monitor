@@ -210,7 +210,7 @@ function Timeline({ board, list, query, jump, catalog, go, request, space, edit,
   const page = useTable([...batches.values()], [], null, query)
   return <section className="scanPage">
     <h2>故障时间线</h2>
-    <small>按事件合并所选时段内的记录。点击时间查看当时的拓扑。{board.Truncated && '最多显示最近 500 条变化。'}</small>
+    <small>按事件合并所选时段内的记录。{board.Truncated && '最多显示最近 500 条变化。'}</small>
     {!groups.length && <p>这个时段没有匹配的事件变化。</p>}
     {page.items.map(batch => {
       const episode = steps => {
@@ -219,7 +219,7 @@ function Timeline({ board, list, query, jump, catalog, go, request, space, edit,
       const node = nodes.get(last.Key)
       const event = catalog?.events?.find(e => e.ID === last.ID)
       const tree=<ol>{[...steps].reverse().map((t,i) => <li key={i}>
-          <button onClick={() => jump(t)}>{when(t.At)} · {t.Action}</button> {t.Message}
+          <button onClick={() => jump(t)}>{when(t.At)} · {t.Action} · 查看当时拓扑</button> {t.Message}
         </li>)}</ol>
       return <details className="incidentSteps" key={last.ID} name="incident"
         onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
@@ -465,15 +465,22 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
     return (referenceGrade(n)?.grade || 0)*2 || (n.kind==='site' ? 1 : 0)
   }
   const resource = monitored.find(n => n.key === (metric || focus)) || services[0] || monitored[0]
+  const linked = new Set()
+  for (const {from,to} of catalog.edges || []) {
+    if (from===resource?.key) linked.add(to)
+    if (to===resource?.key) linked.add(from)
+  }
+  const similarity = n => (linked.has(n.key)?8:0) + (n.kind===resource.kind?4:0) +
+    (n.host && n.host===resource.host?2:0) + (['domain','certificate'].includes(n.kind)?0:1)
   const peer = monitored.find(n => n.key === against && n.key !== resource?.key)
   const valid = board != null
   const selectedRow = React.useRef(null)
   useEffect(()=>{
-    if (valid && view==='性能' && metric) selectedRow.current?.scrollIntoView({block:'nearest'})
+    if (valid && view==='性能' && metric) selectedRow.current?.scrollIntoView({block:'start'})
   },[valid,view,metric])
   return (
     <>
-      <div className="scanTabs">
+      <div className="scanTabs workTabs">
         {Object.keys(tabs).map((t) => (
           <button
             key={t}
@@ -494,9 +501,10 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
             openView(replay ? '拓扑图' : '回放')
           }}>{replay ? '回到当前' : '历史回放'}</button>
         )}
+        <details className="workOptions"><summary>更多</summary>
         <button className="scopeButton" aria-expanded={policy} onClick={() => edit(!policy)}>
           {policy ? '收起策略' : '分级策略'}
-        </button>
+        </button></details>
       </div>
       {failed ? (
         <p role="alert">工作台数据读取失败，请刷新重试。</p>
@@ -559,7 +567,7 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
                 {[...monitored].sort((a,b)=>priority(b)-priority(a)).map(n => <React.Fragment key={n.key}>
                 <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}
                   onClick={() => {pick(n === resource && metric !== null ? null : n.key); compare('')}}>
-                  <MetricCells node={n} alert={incidents.some(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
+                  <MetricCells node={n} policy={board.Effective?.[n.key]} alert={incidents.some(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
                 </button>
                 {n === resource && metric !== null && <div className="metricBody">
                 <div className="row">
@@ -567,7 +575,7 @@ export function Workbench({ workbench, project, list, catalog, data, query, view
                   <button onClick={()=>openView('明细表',resource)}>资源明细</button>
                 </div>
                 {monitored.length > 1 && <div className="row">
-                  <label>对照资源 <ResourcePicker compare nodes={monitored.filter(n=>n.key !== resource.key)}
+                  <label>对照资源 <ResourcePicker compare nodes={monitored.filter(n=>n.key !== resource.key).sort((a,b)=>similarity(b)-similarity(a))}
                     value={peer?.key || ''} choose={compare} /></label>
                   <small>同一时段对照各自的单位与峰值。同步波动只是排查线索。</small>
                 </div>}

@@ -771,3 +771,25 @@
   .decisionBar {position:static}
   .candidateCard > summary {gap:6px}
 }
+
+.workTabs .workOptions {margin-left:auto;align-self:center}
+.workOptions summary,.hostActions summary {cursor:pointer;color:var(--accent)}
+.workOptions[open] {display:flex;align-items:center;gap:8px}
+.nodeContext {grid-column:1/-1;display:grid;gap:4px}
+.metricLine {scroll-margin-top:80px}
+.metricLine small,.decisionBar small {display:block}
+.decisionBar > div {min-width:0;overflow-wrap:anywhere}
+@media (min-width:1001px) {
+  .siteGrid .siteScroll {max-height:min(58vh,610px)}
+  .siteGrid .siteMap .scanNode {padding:7px 9px}
+  .siteGrid .siteMap > section {gap:6px}
+}
+@media (max-width:700px) {
+  .workTabs {flex-wrap:wrap}
+  .siteGrid .siteScroll {max-height:40vh}
+  .hostActions details[open] {width:100%}
+  .desk .decisionBar {position:sticky;bottom:0;gap:6px}
+  .desk .decisionBar > div {flex:1 0 100%}
+  .desk .decisionBar > small {font-size:12px}
+  .hostReview {scroll-padding-bottom:124px}
+}

@@ -102,7 +102,10 @@ func readSparks(tx *sql.Tx, space string, c *catalog, now int64) error {
 			continue
 		}
 		for _, p := range n.Projects {
-			if old := byProject[p]; old == nil || old.Latest.MS == nil && n.Latest.MS != nil {
+			// Match the slowest successful website shown in the project row.
+			old := byProject[p]
+			if old == nil || (n.Kind == "site" && n.Latest.State == "ok" && n.Latest.MS != nil &&
+				(old.Kind != "site" || old.Latest.State != "ok" || old.Latest.MS == nil || *n.Latest.MS > *old.Latest.MS)) {
 				byProject[p] = n
 			}
 		}
