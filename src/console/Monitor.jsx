@@ -69,9 +69,7 @@ function Spark({ points: rows, metric, small, limit, resource }) {
     previous = pos
     return pos
   })
-  return (
-    <>{!small && metric!=='State' && <small className="plotTicks"><span>0 — {fixed(top)} {fields[metric][1]}</span>{band && <span>参考分界 · {band.a} / {band.b} {fields[metric][1]}</span>}</small>}
-    {!small && band && <small className="axisBand"><span>{fixed(top)}</span><span>{fixed(top/2)}</span><span>0</span></small>}
+  const chart = (
     <svg
       className={small ? 'spark' : 'trendPlot'}
       viewBox="0 0 300 72"
@@ -116,8 +114,16 @@ function Spark({ points: rows, metric, small, limit, resource }) {
             </g>
           ),
       )}
-    </svg></>
+    </svg>
   )
+  if (small || metric==='State') return chart
+  return <>
+    <small className="plotTicks"><span>0 — {fixed(top)} {fields[metric][1]}</span>{band && <span>参考分界 · {band.a} / {band.b} {fields[metric][1]}</span>}</small>
+    {band ? <div className="scaledPlot">
+      <small className="axisBand"><span>{fixed(top)}</span><span>{fixed(top/2)}</span><span>0</span></small>
+      {chart}
+    </div> : chart}
+  </>
 }
 function SiteChanges({ rows }) {
   const changes = []

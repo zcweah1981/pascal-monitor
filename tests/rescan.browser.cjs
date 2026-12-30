@@ -231,6 +231,13 @@ async function flow(browser) {
       await click('性能趋势')
       const row=page.locator('.metricLine[aria-expanded=true]')
       assert.match(await row.innerText(),/1450/)
+      for (const [width,height] of [[1440,900],[390,844],[1280,850]]) {
+        await page.setViewportSize({width,height})
+        const axis=await page.locator('.metricBody .axisBand').first().boundingBox()
+        const plot=await page.locator('.metricBody .trendPlot').first().boundingBox()
+        assert(axis && plot && Math.abs(axis.y-plot.y)<1 && axis.x+axis.width<=plot.x+1,'trend scale must stay beside plot')
+        await layout(page)
+      }
       await row.locator('.helpPoint').click()
       await row.locator('.readingHelp').waitFor()
       await row.locator('.reference i').click()
