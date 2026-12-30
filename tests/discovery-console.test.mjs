@@ -164,3 +164,21 @@ test('站点分支保留同路由后端、托管绑定及共享资源，排除�
   assert.deepEqual([...b.keys].sort(),['1','4','5','7','8','9'])
   assert.deepEqual([...siteBranches(nodes,[])[0].keys],['0'])
 })
+
+test('跳转只继承同机唯一目标的后端，跨机重名、证据缺失、歧义和循环均不推断',()=>{
+  const site=(key,host,name,target)=>({key,host,name,kind:'site',evidence:target?'redirect-to:'+target:''})
+  const alias=site('alias','A','www.shop.test','shop.test')
+  const target=site('target','A','shop.test')
+  const remote=site('remote','B','shop.test')
+  const app={key:'app',kind:'container',host:'A'}
+  const edges=[{from:'target',to:'app',evidence:'route:a'}]
+  const get=nodes=>siteBranches([alias,remote,app,...nodes],edges).find(b=>b.site===alias)
+  const branch=get([target])
+  assert.deepEqual([...branch.keys],['alias','target','app'])
+  assert.deepEqual(branch.redirects,[{from:'alias',to:'target'}])
+  for(const nodes of [[],[target,{...target,key:'other'}],[{...target,evidence:'redirect-to:www.shop.test'}]]) {
+    const b=get(nodes)
+    assert.ok(b.unresolved)
+    assert.ok(!b.keys.has('app') && !b.keys.has('remote'))
+  }
+})

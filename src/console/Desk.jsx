@@ -335,12 +335,12 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
     preview(null)
     finish(null)
   }
-  function choose(nodes, checked) {
+  function choose(nodes, checked, owner) {
     const next = new Map(selected)
     for (const n of nodes) {
       if (!checked) next.delete(n.key)
       else if (!n.stale && !next.has(n.key))
-        next.set(n.key, { Key: n.key, Host: n.host || '', Revision: n.revision || 0, Projects: n.titles })
+        next.set(n.key, { Key: n.key, Host: n.host || '', Revision: n.revision || 0, Projects: owner ? [owner] : n.titles })
     }
     const values = [...next.values()]
     const keep = new Set(values.flatMap((p) => p.Projects))
@@ -663,24 +663,35 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                     )
                     .map(([name, items]) => {
                       const chosen = items.filter((n) => selected.has(n.key))
+                      const quick = !chosen.length && name.startsWith('待确认归属') &&
+                        items.every(n=>!n.stale && !n.changed && !n.run && n.host && !n.memory &&
+                          n.name===items[0].name && n.host===items[0].host && ['domain','site','systemd'].includes(n.kind))
                       const eligible = items.filter(
                         (n) => !n.stale && (n.run || !['单次任务', '暂不推荐', '临时容器', '长测资源'].includes(n.bucket)),
                       )
                       return (
                         <details key={scope + name} name="candidate-project">
                           <summary>
-                            <input type="checkbox" aria-label={'选择 ' + name} disabled={name.startsWith('待确认归属') || !eligible.length || busy}
+                            {!name.startsWith('待确认归属') && !!eligible.length && <input type="checkbox" aria-label={'选择 ' + name} disabled={busy}
                               checked={eligible.length > 0 && eligible.every(n => selected.has(n.key))}
-                              onClick={e => e.stopPropagation()} onChange={e => choose(eligible,e.target.checked)} />
+                              onClick={e => e.stopPropagation()} onChange={e => choose(eligible,e.target.checked)} />}
                             <b>{perHost && name.startsWith('待确认归属 · ') && name.endsWith(' · '+sourceHost)
                               ? name.slice(0,-sourceHost.length-3).replace(/^待确认归属 · /,'') : name}</b>
-                            {!name.startsWith('待确认归属') && ' · ' + (items.find(n => n.kind === 'site' || n.kind === 'domain')?.name || items[0].host || items[0].source)}
+                            {!name.startsWith('待确认归属') && !name.endsWith(' · '+items[0].host) && ' · ' + (items.find(n => n.kind === 'site' || n.kind === 'domain')?.name || items[0].host || items[0].source)}
                             {' · '}{items.length} 项资源{chosen.length > 0 && ' · 已选 ' + chosen.length}
                             {items.every((n) => n.test) ? ' · 测试线索' : ''}
                             {items[0].problem && items.every(n => n.problem === items[0].problem) && <small>{items[0].problem}</small>}
                           </summary>
                           <div className="row">
-                            {chosen.length > 0 && (
+                            {quick && catalog.projects.length>0 && <label className="quickOwner">
+                              {items.length>1 ? '一起归入' : '归入项目'}
+                              <select value="" disabled={busy} onChange={e=>{if(e.target.value)choose(items,true,e.target.value)}}>
+                                <option value="">选择已有项目和环境</option>
+                                {catalog.projects.map(p=><option key={p.id} value={p.title}>{p.title}{p.stage==='production'?' · 生产':p.stage==='testing'?' · 测试':''}</option>)}
+                              </select>
+                              <small>仅加入预览，确认后才开始监控。也可在下方逐项勾选。</small>
+                            </label>}
+                            {chosen.length > 0 && items.length>1 && (
                               <form
                                 className="row"
                                 onSubmit={(e) => {

@@ -92,21 +92,34 @@ export function siteBranches(nodes, edges, proofs = []) {
   const index = new Map(nodes.map(n=>[n.key,n]))
   const local = edges.filter(e=>index.has(e.from) && index.has(e.to))
   const hosts = new Map(nodes.filter(n=>n.kind==='host').map(n=>[n.host || n.name,n.key]))
-  return nodes.filter(n=>n.kind==='site').map(site=>{
+  const sites = nodes.filter(n=>n.kind==='site')
+  return sites.map(site=>{
     const keys = new Set([site.key,...websiteSignals(local,site.key).context])
-    const paths = impactPaths(local,site.key)
-    for (const k of paths.keys()) keys.add(k)
-    for (const {left,right} of proofs) {
-      if (left.key !== site.key || !index.has(right.key)) continue
-      keys.add(right.key)
-      for (const k of impactPaths(local,right.key).keys()) keys.add(k)
+    const redirects = []
+    let target = site
+    while (target.evidence?.startsWith('redirect-to:')) {
+      const name = target.evidence.slice(12).toLowerCase()
+      const matches = sites.filter(n=>target.host && n.host===target.host && n.name.toLowerCase()===name)
+      if (matches.length !== 1 || keys.has(matches[0].key)) break
+      redirects.push({from:target.key,to:matches[0].key})
+      target = matches[0]
+      keys.add(target.key)
+    }
+    const unresolved = target.evidence?.startsWith('redirect-to:')
+    if (!unresolved) {
+      for (const k of impactPaths(local,target.key).keys()) keys.add(k)
+      for (const {left,right} of proofs) {
+        if (left.key !== target.key || !index.has(right.key)) continue
+        keys.add(right.key)
+        for (const k of impactPaths(local,right.key).keys()) keys.add(k)
+      }
     }
     for (const k of keys) {
       const n = index.get(k)
       if (n.kind !== 'site' && n.kind !== 'domain' && n.kind !== 'certificate' && hosts.has(n.host))
         keys.add(hosts.get(n.host))
     }
-    return {site,keys}
+    return {site,keys,redirects,target,unresolved}
   }).sort((a,b)=>a.site.name.localeCompare(b.site.name))
 }
 

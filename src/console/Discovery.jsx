@@ -109,9 +109,9 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
   const all = [...new Map(model.nodes.map(n => [n.key, n])).values()]
   const branches = siteBranches(all,scan.graph.edges,proofs)
   const [focus, change] = useState()
-  const branch = !query && branches.length > 1 && focus !== '' &&
+  const branch = !query && branches.length > 1 && focus !== '' ?
     (branches.find(b=>b.site.key===focus && b.keys.has(node.key)) ||
-     branches.find(b=>b.site.key===node.key) || branches.find(b=>b.keys.has(node.key)))
+     branches.find(b=>b.site.key===node.key) || branches.find(b=>b.keys.has(node.key))) : undefined
   const nodes = branch ? all.filter(n=>branch.keys.has(n.key)) : all
   const hosts = new Map(nodes.filter(n=>n.kind==='host').map(n=>[n.host || n.name,n.key]))
   const keys = new Set(nodes.map(n=>n.key))
@@ -121,9 +121,11 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     const key = JSON.stringify([a,b].sort())
     if (!edges.has(key)) edges.set(key,{a,b,type})
   }
+  for (const b of branch ? [branch] : branches)
+    for (const e of b.redirects) connect(e.from,e.to,'跳转')
   for (const e of scan.graph.edges) connect(e.from,e.to,'依赖')
   for (const p of proofs) connect(p.left.key,p.right.key,'配置')
-  for (const n of nodes) if (n.host && !['domain','certificate'].includes(n.kind))
+  for (const n of nodes) if (n.host && !['domain','certificate','site'].includes(n.kind))
     connect(hosts.get(n.host),n.key,'承载')
   const adjacent = new Set([node.key])
   for (const {a,b} of edges.values()) {
@@ -134,15 +136,34 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
   const groups = sections.map((title,i)=>({title,items:shown.filter(n=>column(n)===i)})).filter(g=>g.items.length)
   const order = ['domain','certificate','site']
   if (groups[0]?.title===sections[0]) groups[0].items.sort((a,b)=>a.name.split('/')[0].localeCompare(b.name.split('/')[0]) || order.indexOf(a.kind)-order.indexOf(b.kind))
+  if (branch && branch.redirects.length) {
+    const rank = [branch.site.key,...branch.redirects.map(e=>e.to)]
+    groups[0].items.sort((a,b)=>rank.indexOf(a.key)-rank.indexOf(b.key))
+  }
+  // Keep siblings near their upstream instead of following discovery order.
+  for (let i=1;i<groups.length;i++) {
+    const previous = new Map(groups[i-1].items.map((n,j)=>[n.key,j]))
+    const rank = new Map()
+    for (const {a,b} of edges.values()) {
+      const key = previous.has(a) ? b : a
+      const position = previous.get(a) ?? previous.get(b)
+      if (position != null && !rank.has(key)) rank.set(key,position)
+    }
+    groups[i].items.sort((a,b)=>(rank.get(a.key) ?? all.length)-(rank.get(b.key) ?? all.length))
+  }
   const sequence = groups.flatMap(g=>g.items)
   React.useLayoutEffect(()=>{
     const viewport=board.current.parentElement
     const card=board.current.querySelector('[aria-pressed=true]')
     if (!card) return
+    if (branch && node.key===branch.site.key) {
+      viewport.scrollTo(0,0)
+      return
+    }
     const a=viewport.getBoundingClientRect(), b=card.getBoundingClientRect()
     if (b.top<a.top || b.bottom>a.bottom) viewport.scrollTop+=b.top-a.top-36
     if (b.left<a.left || b.right>a.right) viewport.scrollLeft+=b.left-a.left-12
-  },[node.key])
+  },[node.key,branch?.site.key])
   const geometry = JSON.stringify([sequence.map(n=>[n.key,n.name,n.latest?.State]),[...edges.values()],node.key])
   React.useLayoutEffect(()=>{
     const root=board.current
@@ -150,21 +171,26 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
       const box=root.getBoundingClientRect()
       const positions=new Map([...root.querySelectorAll('.scanNode')].map((el,i)=>[sequence[i].key,{...sequence[i],rect:el.getBoundingClientRect()}]))
       const paths=[]
+      const compact = getComputedStyle(root).flexDirection==='column'
+      let lane=0
       for(const {a,b,type} of edges.values()){
         let from=positions.get(a),to=positions.get(b)
         if (!from || !to) continue
         const active=a===node.key || b===node.key
         if(from.rect.left>to.rect.left) [from,to]=[to,from]
         const same=from.rect.left===to.rect.left
-        if(same && !active && from.kind!=='domain') continue
+        if(compact && !active) continue
+        if(!compact && same && !active && from.kind!=='domain' && type!=='跳转') continue
         const x=from.rect.right-box.left,y=from.rect.top+from.rect.height/2-box.top
         const u=(same?to.rect.right:to.rect.left)-box.left,v=to.rect.top+to.rect.height/2-box.top
-        const mid=same?x+19:(x+u)/2
         const ok=from.latest?.State==='ok' && to.latest?.State==='ok'
-        // Route long links above intervening columns, never through a card.
-        const d = u-x > from.rect.width
-          ? `M${x} ${y} h12 V8 H${u-12} V${v} H${u}`
-          : `M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
+        const offset=8+4*(lane++%4)
+        const mid=(x+u)/2
+        const d = same
+          ? `M${x} ${y} H${x+offset} V${v} H${u}`
+          : u-x > from.rect.width
+            ? `M${x} ${y} h${offset} V${offset-4} H${u-offset} V${v} H${u}`
+            : `M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`
         paths.push({d,active,ok,type})
       }
       draw(paths.sort((a,b)=>Number(a.active)-Number(b.active)))
@@ -172,22 +198,34 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
     layout()
     const observer=new ResizeObserver(layout)
     observer.observe(root)
+    for (const el of root.querySelectorAll('.scanNode')) observer.observe(el)
     return ()=>observer.disconnect()
   },[geometry])
+  const label = b => b.site.name + (branches.some(other=>other!==b && other.site.name===b.site.name) ? ' · '+(b.site.host || origin(b.site)) : '')
+  function switchSite(key) {
+    change(key)
+    if (key) set(key)
+    board.current.parentElement.scrollTo(0,0)
+  }
   return <>
-    <div className="between"><b>站点拓扑</b><small>实线表示依赖，虚线表示承载或配置 · 点击节点在下方查看</small></div>
+    <div className="between"><b>站点拓扑</b><small>实线为依赖，虚线为配置或承载 · 选中查看关联</small></div>
     {!query && branches.length > 1 && <div className="siteChoices" role="group" aria-label="按站点查看">
-      <button aria-pressed={!branch} onClick={()=>change('')}>全部资源 · {all.length}</button>
+      <select aria-label="选择站点入口" value={branch?.site.key || ''} onChange={e=>switchSite(e.target.value)}>
+        <option value="">全部资源 · {all.length}</option>
+        {branches.map(b=><option key={b.site.key} value={b.site.key}>{label(b)}</option>)}
+      </select>
+      <button aria-pressed={!branch} onClick={()=>switchSite('')}>全部资源 · {all.length}</button>
       {branches.map(b=><button key={b.site.key} aria-pressed={b===branch}
-        onClick={()=>{change(b.site.key);set(b.site.key)}}>
+        onClick={()=>switchSite(b.site.key)}>
         <span className={'signal-'+(b.site.latest?.State || 'unknown')} aria-hidden="true">● </span>
-        {b.site.name}{branches.some(other=>other!==b && other.site.name===b.site.name) && ' · '+(b.site.host || origin(b.site))}
+        {label(b)}
       </button>)}
     </div>}
-    {branch && !nodes.some(n=>!['domain','site','certificate'].includes(n.kind)) &&
+    {branch && branch.redirects.length>0 && <small>入口跳转 · {branch.site.name} → {branch.target.name} · 按同机代理配置显示</small>}
+    {branch && (branch.unresolved || !nodes.some(n=>!['domain','site','certificate'].includes(n.kind))) &&
       <small>尚未确认这个入口的后端。可在「全部资源」查看项目中的其他服务。</small>}
     <div className="siteScroll"><div className="siteMap" ref={board}>
-      <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-link={l.type==='依赖'} data-ok={l.ok}/>)}</svg>
+      <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-type={l.type} data-link={l.type==='依赖'} data-ok={l.ok}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g.items.length}</small>
         {g.items.map(n=>card(n))}
       </section>)}
