@@ -1,5 +1,7 @@
 import { classifyBusinesses } from './business.js'
-export { rankCauses, impactPaths, incidentScope, websiteSignals } from './impact.js'
+import { impactPaths, websiteSignals } from './impact.js'
+export { impactPaths, websiteSignals }
+export { rankCauses, incidentScope } from './impact.js'
 
 export const kinds = {
   platform: '托管服务',
@@ -85,6 +87,29 @@ export function inGroup(node, project) {
 
 // Match each ingress and upstream by the entire proof. Matching only by the
 // shared proxy would connect every site to every service behind it.
+// Derive branches only from this view's graph, including during replay.
+export function siteBranches(nodes, edges, proofs = []) {
+  const index = new Map(nodes.map(n=>[n.key,n]))
+  const local = edges.filter(e=>index.has(e.from) && index.has(e.to))
+  const hosts = new Map(nodes.filter(n=>n.kind==='host').map(n=>[n.host || n.name,n.key]))
+  return nodes.filter(n=>n.kind==='site').map(site=>{
+    const keys = new Set([site.key,...websiteSignals(local,site.key).context])
+    const paths = impactPaths(local,site.key)
+    for (const k of paths.keys()) keys.add(k)
+    for (const {left,right} of proofs) {
+      if (left.key !== site.key || !index.has(right.key)) continue
+      keys.add(right.key)
+      for (const k of impactPaths(local,right.key).keys()) keys.add(k)
+    }
+    for (const k of keys) {
+      const n = index.get(k)
+      if (n.kind !== 'site' && n.kind !== 'domain' && n.kind !== 'certificate' && hosts.has(n.host))
+        keys.add(hosts.get(n.host))
+    }
+    return {site,keys}
+  }).sort((a,b)=>a.site.name.localeCompare(b.site.name))
+}
+
 export function routes(graph, project) {
   const nodes = graph.candidates.filter((n) => inGroup(n, project))
   const index = new Map(nodes.map((n) => [n.key, n]))

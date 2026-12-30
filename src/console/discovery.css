@@ -692,3 +692,17 @@
   .siteGrid .scanDetail > details {order:2}
   .siteScroll {max-height:30vh}
 }
+
+.siteChoices {display:flex; flex-wrap:wrap; gap:6px; min-width:0}
+.siteChoices button {border:1px solid var(--line); border-radius:8px; padding:6px 10px; overflow-wrap:anywhere}
+.siteChoices button[aria-pressed=true], .siteChoices button:hover {background:var(--tinted); border-color:var(--accent); color:var(--accent)}
+.soakGroup {border-top:1px solid var(--line); padding:12px 0; color:var(--sub)}
+.soakGroup details {margin:10px 0 10px 14px; overflow-wrap:anywhere}
+.hostReview > .row {flex-wrap:wrap}
+@media(max-width:700px) {
+  .entry .desk:has(.hostReview) {gap:6px; padding-top:6px; margin-top:4px}
+  .entry .desk:has(.hostReview) > .between {gap:4px}
+  .hostReview > small {order:1}
+  .siteChoices {flex-wrap:nowrap; overflow:auto}
+  .siteChoices button {flex:none}
+}

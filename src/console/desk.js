@@ -244,11 +244,6 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     n.memory = n.evidence === 'systemd-oneshot' ? 'task' : match ? pref.Mode : ''
     n.changed = !!pref && !match
     const unit = n.kind === 'systemd' && (task || n.evidence === 'systemd-local')
-    const batch = testBatch(n)
-    if (batch && rows.some(r => r.host === n.host && r.name !== n.name && testBatch(r) === batch)) {
-      n.batch = batch
-      n.problem = '名称相似且无项目标签，可能用于验证。仅在需要长期监控时选择。'
-    }
     if (n.evidence === 'route-unresolved:redirect' && !n.memory && !n.titles.length)
       n.problem = '只发现跳转入口，目标未知。请核对域名归属。'
     const temp = n.kind === 'container' && /^pm-(?:discovery-)?lab-[a-f0-9]{4}(?:-|$)/.test(n.name)
@@ -317,6 +312,28 @@ export function deskRows(catalog, scans, sources, desk = {}) {
                         .filter(Boolean)
                         .join(' · ')
                     : n.problem || n.proof || ''
+  }
+  // Recognize complete Pascal soak runs only. A partial run remains reviewable.
+  const batches = new Map()
+  for (const n of rows) {
+    const batch = testBatch(n)
+    if (!batch || n.bucket !== '待核对') continue
+    const id = JSON.stringify([n.host,batch])
+    if (!batches.has(id)) batches.set(id, [])
+    batches.get(id).push(n)
+  }
+  for (const group of batches.values()) {
+    if (group.length < 2) continue
+    const batch = testBatch(group[0])
+    const complete = group.length === 20 && /^(pmf\d[a-f0-9]{3}rc\d+|pmst[a-f0-9]{4}same)$/.test(batch) &&
+      new Set(group.map(n=>n.instance)).size === 20 &&
+      group.every(n=>n.host && n.instance && n.key === n.host+'/instance/'+n.instance) &&
+      group.every((_,i)=>group.some(n=>n.name===batch+'-'+i))
+    for (const n of group) {
+      n.batch = batch
+      if (complete) n.bucket = '长测资源'
+      n.reason = n.problem = complete ? '符合长测批次特征，未自动纳入监控' : '名称相似且无项目标签，请核对用途'
+    }
   }
   // An endpoint can follow a deployment only when its exact binding is unambiguous.
   for (const n of rows) {

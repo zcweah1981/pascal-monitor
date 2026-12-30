@@ -279,3 +279,21 @@ test('同机验证批次只分组，跳转和系统服务保留待核对，不�
   assert.match(rows.find(n=>n.kind==='systemd').problem,/系统服务/)
   assert.deepEqual(recommendedDraft(rows,catalog).Picks,[])
 })
+
+test('完整长测批次仅折叠显示，序号缺失、跨机和用户决策不会被吞掉', () => {
+  const candidates = ['pmf1123rc2','pmstabcdsame'].flatMap(batch=>Array.from({length:20},(_,i)=>{
+    const instance=batch+i
+    return {key:'one/instance/'+instance,instance,kind:'container',projects:[],name:batch+'-'+i,
+      recommended:false,evidence:'no-compose-labels'}
+  }))
+  const scan = {items:[],scan:{revision:1,graph:{host:'one',candidates}}}
+  const rows = discover([], [scan])
+  assert.equal(rows.filter(n=>n.bucket==='长测资源').length,40)
+  assert.deepEqual(recommendedDraft(rows,catalog,true).Picks,[])
+  const decisions = {[candidates[0].key]:{Mode:'defer',Evidence:'no-compose-labels'}}
+  const corrected = deskRows(catalog,[scan],[],{Decisions:decisions})
+  assert.equal(corrected[0].bucket,'暂不推荐')
+  assert.equal(corrected.filter(n=>n.bucket==='待核对').length,19)
+  candidates[1].name=candidates[0].name
+  assert.equal(discover([], [scan]).filter(n=>n.bucket==='长测资源').length,20)
+})

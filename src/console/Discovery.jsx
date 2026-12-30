@@ -17,7 +17,7 @@ import {
   ArrowsClockwise,
 } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
-import { origin, envName, kinds, moduleLabel, evidence, describe, routes, projectNames, changes, inGroup, reviewScan, scanStatus } from './discovery.js'
+import { origin, envName, kinds, moduleLabel, evidence, describe, routes, siteBranches, projectNames, changes, inGroup, reviewScan, scanStatus } from './discovery.js'
 import './discovery.css'
 
 const icons = {
@@ -100,13 +100,19 @@ export function Table({ items, columns, values, select, renderLast, filters, fil
 }
 
 // Only draw relationships supplied by the catalog. Layout order is not evidence of a call.
-function SiteMap({ model, scan, node, proofs, query, card }) {
+function SiteMap({ model, scan, node, proofs, query, card, set }) {
   const board = useRef(null)
   const [lines, draw] = React.useState([])
   const sections = ['站点入口', '主机与托管', '应用与服务', '数据与任务']
   const column = n => ['domain','certificate','site'].includes(n.kind) ? 0
     : ['host','platform'].includes(n.kind) ? 1 : ['database','job'].includes(n.kind) ? 3 : 2
-  const nodes = [...new Map(model.nodes.map(n => [n.key, n])).values()]
+  const all = [...new Map(model.nodes.map(n => [n.key, n])).values()]
+  const branches = siteBranches(all,scan.graph.edges,proofs)
+  const [focus, change] = useState()
+  const branch = !query && branches.length > 1 && focus !== '' &&
+    (branches.find(b=>b.site.key===focus && b.keys.has(node.key)) ||
+     branches.find(b=>b.site.key===node.key) || branches.find(b=>b.keys.has(node.key)))
+  const nodes = branch ? all.filter(n=>branch.keys.has(n.key)) : all
   const hosts = new Map(nodes.filter(n=>n.kind==='host').map(n=>[n.host || n.name,n.key]))
   const keys = new Set(nodes.map(n=>n.key))
   const edges = new Map()
@@ -170,6 +176,16 @@ function SiteMap({ model, scan, node, proofs, query, card }) {
   },[geometry])
   return <>
     <div className="between"><b>站点拓扑</b><small>实线表示依赖，虚线表示承载或配置 · 点击节点在下方查看</small></div>
+    {!query && branches.length > 1 && <div className="siteChoices" role="group" aria-label="按站点查看">
+      <button aria-pressed={!branch} onClick={()=>change('')}>全部资源 · {all.length}</button>
+      {branches.map(b=><button key={b.site.key} aria-pressed={b===branch}
+        onClick={()=>{change(b.site.key);set(b.site.key)}}>
+        <span className={'signal-'+(b.site.latest?.State || 'unknown')} aria-hidden="true">● </span>
+        {b.site.name}{branches.some(other=>other!==b && other.site.name===b.site.name) && ' · '+(b.site.host || origin(b.site))}
+      </button>)}
+    </div>}
+    {branch && !nodes.some(n=>!['domain','site','certificate'].includes(n.kind)) &&
+      <small>尚未确认这个入口的后端。可在「全部资源」查看项目中的其他服务。</small>}
     <div className="siteScroll"><div className="siteMap" ref={board}>
       <svg aria-hidden="true">{lines.map((l,i)=><path key={i} d={l.d} data-active={l.active} data-link={l.type==='依赖'} data-ok={l.ok}/>)}</svg>
       {groups.map(g=><section key={g.title}><small>{g.title} · {g.items.length}</small>
@@ -250,7 +266,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   }
   return (
     <div className={'scanGrid'+(siteMap?' siteGrid':'')}>
-      {siteMap ? <SiteMap {...{model,scan,node,proofs,query,card}}/> : <div className="scanCanvas" ref={canvas}>
+      {siteMap ? <SiteMap {...{model,scan,node,proofs,query,card,set}}/> : <div className="scanCanvas" ref={canvas}>
         {links.map((p,i) => path(p,i))}
         {lanes.map(({ name, host, paths, other }) => (
           <section className="hostLane" key={name || 'scan'}>

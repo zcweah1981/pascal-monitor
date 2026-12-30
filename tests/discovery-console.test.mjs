@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changes, projectNames, routes } from '../src/console/discovery.js'
+import { changes, projectNames, routes, siteBranches } from '../src/console/discovery.js'
 import { installCommand, quickCommand } from '../src/console/install.js'
 
 test('project topology separates hosts, keeps each confirmed hop and omits other projects', () => {
@@ -151,4 +151,16 @@ test('回环和未指定地址不能用作跨机安装来源', () => {
     assert.match(command, /下载失败.*DNS.*证书信任链/)
     assert.doesNotMatch(command, /--insecure| -k\b/)
   }
+})
+
+test('站点分支保留同路由后端、托管绑定及共享资源，排除同机无关服务和视图外节点',()=>{
+  const nodes=['site','site','domain','certificate','host','container','container','container','database','platform'].map((kind,i)=>
+    ({kind,key:String(i),name:'node'+i,host:'A'}))
+  const edges=[['2','0','route-domain'],['3','0','tls-site'],['0','5','route:a'],['1','5','route:b'],
+    ['5','6','route:a'],['5','7','route:b'],['6','8','manual:db'],['7','8','manual:db'],
+    ['8','outside','manual:db']].map(([from,to,evidence])=>({from,to,evidence}))
+  const [a,b]=siteBranches(nodes,edges,[{left:nodes[1],right:nodes[9]}])
+  assert.deepEqual([...a.keys].sort(),['0','2','3','4','5','6','8'])
+  assert.deepEqual([...b.keys].sort(),['1','4','5','7','8','9'])
+  assert.deepEqual([...siteBranches(nodes,[])[0].keys],['0'])
 })

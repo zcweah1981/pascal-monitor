@@ -264,6 +264,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   }, [signatures])
   const hashes = baseline?.signatures === signatures ? baseline.values : null
   const known = new Set(desk.Seen)
+  const soak = rows.filter(n=>n.bucket==='长测资源')
   const pending = rows.filter((n) => ['待核对', '项目建议', '共享资源'].includes(n.bucket))
   const reusable = rows.filter(n => n.bucket === '可复用检查')
   const dnsOnly = rows.filter(n => n.bucket === '仅解析记录')
@@ -285,7 +286,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const shared = suggested.Picks.filter(p => p.Projects.length > 1).length
   const tooMany = suggested.Picks.length > 512 || suggested.Picks.filter(p => p.Key.startsWith('https://')).length > 32 ||
     unique(suggested.Picks.map(p => p.Host)).length > 32
-  const changes = hashes && desk.Reviewed ? inventory.filter((n, i) => !known.has(hashes[i]) && visible(n)) : []
+  const changes = hashes && desk.Reviewed ? inventory.filter((n, i) => !known.has(hashes[i]) && visible(n) && n.bucket !== '长测资源') : []
   const deferred = rows.filter(n => n.memory === 'defer')
   const failedRuns = rows.filter((n) => n.run?.state === 'failed')
   const categories = new Map([
@@ -313,7 +314,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   for (const n of categories.get(scope) || []) {
     const label = n.batch ? '疑似验证环境 ' + n.batch : n.kind === 'systemd' ? n.name :
       n.evidence === 'route-unresolved:redirect' ? '跳转入口 ' + n.name : ''
-    const group = n.bucket === '待核对' && n.problem && !n.memory
+    const group = n.bucket === '长测资源' ? '长测资源 · ' + n.batch + ' · ' + n.host : n.bucket === '待核对' && n.problem && !n.memory
       ? '待确认归属 · ' + (label ? label + ' · ' : '') + (n.host || n.source)
       : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
         ? n.bucket + ' · ' + (n.host || n.source)
@@ -509,7 +510,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
       {!validTrial && outside &&
         <p role="status">草稿包含其他来源的资源。请合并核对所有来源后再预览。</p>}
       {collected && !notice && !validTrial && <small role="status">{collected}</small>}
-      {!validTrial && (!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
+      {!validTrial && !!(!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
         <div className="taskSummary">
           <div className="between">
             <b>{pending.length
@@ -614,7 +615,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
           ) : (
             <>
               {trial && <p className="warn">预览已失效，请重新预览。</p>}
-              <div className="reviewFlow">
+              <div className={'reviewFlow'+(perHost?' hostReview':'')}>
                 <div className="row">
                   <select aria-label="筛选候选" value={scope} onChange={(e) => focus(e.target.value)}>
                     {Array.from(new Set([...categories.keys(), scope])).map((k) => (
@@ -663,7 +664,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                     .map(([name, items]) => {
                       const chosen = items.filter((n) => selected.has(n.key))
                       const eligible = items.filter(
-                        (n) => !n.stale && (n.run || !['单次任务', '暂不推荐', '临时容器'].includes(n.bucket)),
+                        (n) => !n.stale && (n.run || !['单次任务', '暂不推荐', '临时容器', '长测资源'].includes(n.bucket)),
                       )
                       return (
                         <details key={scope + name} name="candidate-project">
@@ -771,6 +772,15 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                       )
                     })}
                 </div>
+                {scope === '待处理' && soak.length > 0 && <details className="soakGroup">
+                  <summary>长测资源 · {soak.length} 项 · 不计入待确认</summary>
+                  <p>按同一主机上的完整测试批次识别。这里只折叠显示，不影响正在运行的检查。</p>
+                  {unique(soak.map(n=>n.batch)).map(batch=><details key={batch}>
+                    <summary>{batch} · {soak.filter(n=>n.batch===batch).length} 项</summary>
+                    {soak.filter(n=>n.batch===batch).map(n=><div key={n.key}>{n.host} · {n.name}</div>)}
+                  </details>)}
+                  <button className="border" onClick={()=>{focus('长测资源');search('')}}>逐项核对长测资源</button>
+                </details>}
                 {lost.length > 0 && (
                   <div className="warn">
                     {lost.length} 项来源已变化或过期，请更新来源或{' '}
