@@ -241,3 +241,23 @@ func TestSinglePublicCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestStandaloneWeb(t *testing.T) {
+	db := fleetStore(t)
+	in := input{Space: "a", Standalone: true, Sites: []webSelection{{Target: "https://shop.example"}}}
+	o, err := db.manage("catalog", "admin", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Generation = o.Catalog.Generation
+	o, err = db.manage("web-preview", "admin", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scanCount(t, db, 0, "SELECT count(*) FROM checks")
+	if _, err = db.manage("web-confirm", "admin", input{Space: "a", PreviewID: o.Plan.ID}); err != nil {
+		t.Fatal(err)
+	}
+	scanCount(t, db, 0, "SELECT count(*) FROM projects")
+	scanCount(t, db, 3, "SELECT count(*) FROM resources")
+}

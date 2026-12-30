@@ -93,6 +93,7 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 	s := &scanView{}
 	scheme := ""
 	known := map[string]bool{}
+	independent := map[string]bool{}
 	var choices []choice
 	seen := map[string]bool{}
 	for _, site := range batch {
@@ -121,7 +122,10 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 				return conflict
 			}
 		}
-		if title == "" {
+		if in.Standalone && (site.Name != "" || site.Title != "" || len(batch) != 1) {
+			return badBody
+		}
+		if title == "" && !in.Standalone {
 			return conflict
 		}
 		for _, n := range scan.Graph.Candidates {
@@ -134,6 +138,10 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 			}
 			seen[n.Key] = true
 			v := choice{Key: n.Key, Projects: []string{title}, Mode: "monitor"}
+			if in.Standalone {
+				v.Projects = []string{}
+				independent[n.Key] = true
+			}
 			for _, set := range [][]*resource{c.Resources, c.Inactive} {
 				for _, r := range set {
 					if r.Key != n.Key {
@@ -154,7 +162,7 @@ func (o *overview) webPlan(tx *sql.Tx, in input, now int64) error {
 		}
 		s.Graph.Edges = append(s.Graph.Edges, scan.Graph.Edges...)
 	}
-	o.Plan, err = prepare(s, known, nil, choices, now)
+	o.Plan, err = prepare(s, known, independent, choices, now)
 	if err != nil {
 		return err
 	}

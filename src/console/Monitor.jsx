@@ -129,15 +129,23 @@ function SiteChanges({ rows }) {
 
 // 仅供阅读趋势，告警始终以服务端策略为准。
 const bands = {CPU:[75,90], Memory:[80,90], Disk:[80,95], MS:[500,1000], Days:[30,7]}
-export function Reference({node, metric, last}) {
+export function referenceGrade(node,metric,last) {
   const key = metric || (node.kind === 'site' ? 'MS' : node.kind === 'certificate' ? 'Days' : node.kind === 'host' ? 'CPU' : '')
   const x = last ?? node?.latest?.[key]
   if (!bands[key] || !Number.isFinite(x) || (!metric && node.latest.State === 'unknown')) return null
   const [a,b] = bands[key], days = key === 'Days'
   const grade = days ? x <= b ? 2 : x <= a ? 1 : 0 : x >= b ? 2 : x >= a ? 1 : 0
+  return {key,x,a,b,days,grade}
+}
+export function Reference({node,metric,last}) {
+  const result = referenceGrade(node,metric,last)
+  if (!result) return null
+  const {key,x,a,b,days,grade} = result
   const pos = grade === 0 ? 50*(days?a/x:x/a) : grade === 1 ? 50+25*(x-a)/(b-a) : 75+25*(days?1-x/b:1-b/x)
   const unit=fields[key][1]
-  return <span className="reference" title={({MS:'一次网站检查的耗时，越低越快。',Days:'证书剩余有效期，越少越需关注。',Disk:'根分区已用空间占比。',CPU:'处理器使用比例。',Memory:'内存使用比例。'}[key])+'分段标尺仅供参考，黄色为需关注，红色为严重。实际告警按生效策略判断。'}>
+  const help = ({MS:'一次网站检查的耗时，越低越快。',Days:'证书剩余有效期，越少越需关注。',Disk:'根分区已用空间占比。',CPU:'处理器使用比例。',Memory:'内存使用比例。'}[key])+'分段标尺仅供参考，黄色为需关注，红色为严重。实际告警按生效策略判断。'
+  return <span className="reference" tabIndex={0} aria-label={help} onClick={e=>{e.stopPropagation();e.currentTarget.focus()}}>
+    <small className="readingHelp">{help}</small>
     <span>{fields[key][0]} {fixed(x)} {unit} · 参考{['正常','需关注','严重'][grade]}</span>
     <i style={{'--position':Math.min(99,Math.max(1,pos))+'%'}}/>
     <span>正常{days?'＞':'＜'}{a} · 严重{days?'≤':'≥'}{b} {unit}</span>
@@ -160,7 +168,7 @@ function MetricRange({ metric, policy, point }) {
   const outside = expiry ? last < limit : last >= limit
   return <div className="metricRange" title={explanation}>
     <Reference metric={metric} last={last}/>
-    {limit > 0 ? <span className={outside ? 'warn' : ''}>当前策略 · {expiry ? '低于' : '达到'} {limit} {unit} 提醒 · {outside ? '超出参考范围' : '范围内'}</span>
+    {limit > 0 ? <span className={outside ? 'warn' : ''}>当前策略 · {expiry ? '低于' : '达到'} {limit} {unit}  · {outside ? '本次达到策略条件' : '本次未达到策略条件'}{!expiry && !!policy.Pressure && ' · 连续 '+policy.Pressure+' 次超限触发告警'}</span>
       : <small>{explanation}</small>}
   </div>
 }
@@ -171,7 +179,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
     [metric, choose] = useState(''),
     [rows, set] = useState(null),
     [failed, warn] = useState(false)
-  const resolution = shared ? '' : localResolution
+  const resolution = shared?.resolution ?? localResolution
   const period = shared ? shared.period : localPeriod
   const range = shared ? shared.changePeriod : localRange
   const snapshot = !cursor && !resolution && period === 1 ? recent : undefined
@@ -246,10 +254,10 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
         </select>}
       </div>
       {!cursor && <select
-        aria-label="数据精度" disabled={!!shared}
+        aria-label="数据精度" disabled={!!shared && !shared.precision}
         value={resolution}
         onChange={(e) => {
-          precision(e.target.value)
+          ;(shared?.precision || precision)(e.target.value)
           if (e.target.value === 'day' && period < 720) range(720)
           else if (period > 168 && e.target.value !== 'day') range(168)
         }}
@@ -306,7 +314,7 @@ export function Trend({ resource, space, request, expanded = false, cursor = 0, 
             </div>
           )}
           <small>
-            {when(rows[0].At)} 至 {when(rows.at(-1).At)} · {series.length} 个有效点
+            {when(rows[0].At)} 至 {when(rows.at(-1).At)} · {series.length} 个有效点{series.length===1 && "，只有一次读数，无法判断趋势"}
           </small>
           {selected === 'State' ? (
             <small>上方正常，下方异常。采样中断处留空。</small>
@@ -347,10 +355,13 @@ export function summary(nodes) {
   if (active.some((n) => n.latest?.State === 'warn')) return '有风险'
   if (active.some((n) => n.latest?.State === 'unknown' && coverageLabel(n) !== '按需等待')) return '状态未知'
   if (active.every(n => coverageLabel(n) === '按需等待')) return '按需等待'
-  return active.every((n) => n.latest) ? '正常' : '待验证'
+  if (!active.every(n=>n.latest)) return '待验证'
+  if (active.some(n=>n.kind==='site' && referenceGrade(n)?.grade)) return '访问偏慢'
+  if (active.some(n=>referenceGrade(n)?.grade)) return '超出参考范围'
+  return '正常'
 }
 const tone = (text) =>
-  text === '正常' ? 'good' : text === '异常' || text === '外部异常' ? 'red' : text === '有风险' ? 'warn' : 'unknown'
+  text === '正常' ? 'good' : text === '异常' || text === '外部异常' ? 'red' : ['有风险','访问偏慢','超出参考范围'].includes(text) ? 'warn' : 'unknown'
 
 import { useTable } from '../prototype/Table.jsx'
 import { incidentScope } from './impact.js'
@@ -454,7 +465,7 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
     {resource && <details onToggle={e=>expand(e.currentTarget.open)}><summary>事发时的性能变化</summary>
       {expanded && <Trend resource={resource} space={space} request={request} cursor={event.Opened}/>}
     </details>}
-    <details><summary>当前依赖与可能影响</summary>
+    <details open={!event.Ended}><summary>当前依赖与可能影响</summary>
       <small>事发时的依赖以项目事件时间树中的历史回放为准。</small>
       <Impact {...{event,catalog,go}}/>
     </details>
@@ -517,6 +528,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const edit = data.Role !== 'viewer'
   const daily = page === 'daily' ? briefing(catalog, time) : null
   const [showRecent,recent] = useState(false)
+  const leadBox = React.useRef(null)
   const [active,selectIncident] = useState('')
   const groupsPage = useTable(daily?.pending?.slice(1) || [], [], null, data.Space)
   if (page === 'events')
@@ -572,6 +584,8 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
   const coverage = edit && catalog.brief?.Notifications
   const lead = pending[0]?.event
   const target = index.get(lead?.Key)
+  const entries = lead ? incidentScope(lead,catalog,index).entries : []
+  const entryStatus = entries.length ? '当前关联入口 · '+summary(entries) : '缺少关联入口证据，无法判断公网影响'
   const site = projects.length === 1 && resources.find(n => n.kind === 'site' && n.evidence === 'public-url')
   const singleSite = site && resources.every(n => n.projects.includes(projects[0].title) &&
     (n === site || (['certificate','domain'].includes(n.kind) && n.name === site.name.split('/')[0])))
@@ -603,7 +617,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             {lead
               ? (target?.name || lead.Key) + ' · ' + lead.Message
               : !projects.length
-                ? resources.length ? '尚未关联业务项目' : '接入网址或服务器'
+                ? resources.length ? '独立资源 · '+summary(resources) : '接入网址或服务器'
                 : !monitored ? '还未启用监控'
                   : count ? '当前没有活动告警' : first === monitored ? '正在进行首次检查' : '暂无有效读数'}
           </h2>
@@ -611,7 +625,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             {lead
               ? (pending[0].projects.size ? '可能影响 ' + [...pending[0].projects].slice(0, 2).join('、') +
                   (pending[0].projects.size > 2 ? ' 等，涉及 ' + scopeCount(pending[0].projects) : '') : '暂未确认受影响项目') +
-                  ' · 首次发生 ' + when(lead.Opened)
+                  ' · '+entryStatus+' · 首次发生 ' + when(lead.Opened)
               : !projects.length
                 ? resources.length ? coverageText : '输入公网网址，或安装 Agent 发现服务。'
                 : coverageText}
@@ -619,22 +633,26 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
         </div>
         <button
           className="primary"
-          onClick={() => (lead ? go('events', lead.ID) : singleSite ? go('projects',projects[0].id) : go(projects.length ? 'projects' : 'discovery'))}
+          onClick={() => (lead ? (leadBox.current.open = !leadBox.current.open) : singleSite ? go('projects',projects[0].id) : go(projects.length ? 'projects' : resources.length ? 'resources' : 'discovery'))}
         >
-          {lead ? '查看影响路径' : singleSite ? '查看项目拓扑' : projects.length ? '全部项目' : '接入中心'} <ArrowRight />
+          {lead ? (active===lead.ID?'收起影响路径':'查看影响路径') : singleSite ? '查看项目拓扑' : projects.length ? '全部项目' : resources.length ? '查看资源' : '接入中心'} <ArrowRight />
         </button>
       </section>
       <div className="row">
-        {edit && !!projects.length && <button className="border" onClick={()=>go('discovery')}>＋ 添加监控</button>}
+        {edit && !!resources.length && <details><summary>＋ 添加监控</summary><div className="row">
+          <button onClick={()=>go('discovery')}>安装 Agent</button>
+          <button onClick={()=>go('discovery','@sources')}>连接外部平台</button>
+          <button onClick={()=>go('discovery','@website')}>直接监控网址</button>
+        </div></details>}
         <button onClick={()=>go('events')}>全部事件 · 待处理 {catalog.brief?.Groups ?? pending.length} 组</button>
         {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近 24 小时恢复 {recovered} 条 {showRecent?'▴':'▾'}</button>}
       </div>
-      {showRecent && !!recovered && <section><small>最近恢复的 5 条</small><Recoveries {...{data,request,catalog,go,edit}}/></section>}
-      {lead && <details className="incidentSteps" name="brief-events" onToggle={e=>{if(e.currentTarget.open)selectIncident(lead.ID);else selectIncident(old=>old===lead.ID?'':old)}}>
-        <summary>展开本次告警 · 时间树与影响</summary>
+      {showRecent && !!recovered && <section><small>全空间 · 仅展示最近 5 条</small><Recoveries {...{data,request,catalog,go,edit}}/></section>}
+      {lead && <details key={lead.ID} ref={leadBox} className="incidentSteps" name="brief-events" onToggle={e=>{if(e.currentTarget.open)selectIncident(lead.ID);else selectIncident(old=>old===lead.ID?'':old)}}>
+        <summary>本次告警 · 时间树与影响</summary>
         {active===lead.ID && <IncidentBody event={lead} resource={target} space={data.Space} {...{request,catalog,go,edit,reload}}/>}
       </details>}
-      {pending.length>1 && <section><b>其他待处理 · {pending.length-1} 组</b>
+      {pending.length>1 && <details><summary>其他待处理 · {pending.length-1} 组</summary>
           {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
           {groupsPage.items.map(({ event: e, projects: affected, count }) => (
             <details key={e.ID} className="incidentSteps" name="brief-events" onToggle={ev=>{if(ev.currentTarget.open)selectIncident(e.ID);else selectIncident(old=>old===e.ID?'':old)}}><summary className="item between">
@@ -650,7 +668,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
             </details>
           ))}
           {groupsPage.pager}
-      </section>}
+      </details>}
       {singleSite && <div className="taskSummary" role="group" aria-label="网址监控结果">
         <div className="between row">
           <b>{site.name}</b>
@@ -723,16 +741,19 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
       )}
       </details>
         <section>
-          <h2>项目状态</h2>
+          <h2>项目状态</h2>{query && <small>仅筛选项目列表，以上提醒来自整个工作空间。</small>}
           {groups.filter(({p})=>!p.parent || !groups.some(g=>g.p.id===p.parent)).map(({ p, nodes }) => {
             const tests=groups.filter(g=>g.p.parent===p.id)
             const status = summary(nodes)
+            const waiting = nodes.filter(n=>coverageLabel(n)==='按需等待').length
+            const alert = pending.some(g=>g.projects.has(p.title))
             return (
               <div className="briefProject" key={p.id}><button className="item between" onClick={() => go('projects', p.id)}>
                 <span>
                   <b>{scopeLabel(p)}</b>
                   <small>
-                    {nodes.length} 个资源 · {nodes.filter((n) => n.checks.length).length} 项监控 · {nodes.filter((n) => coverageLabel(n) === "有检测结果").length} 项有读数
+                    {nodes.length} 个资源 · {nodes.filter((n) => n.checks.length).length} 项监控 · {nodes.filter((n) => coverageLabel(n) === "有检测结果").length} 项有读数{waiting>0 && ' · '+waiting+' 项按需等待'}
+                    {alert ? ' · 有活动告警' : ['访问偏慢','超出参考范围'].includes(status) && (catalog.brief?.Active>events.length ? ' · 请核对告警记录':' · 未触发告警')}
                   </small>
                 </span>
                 <ProjectTrend nodes={nodes} trends={catalog.brief?.Trends} />
@@ -748,7 +769,7 @@ export function Monitor({ initial, catalog, data, query, request, page, go, Tabl
 }
 
 function ProjectTrend({ nodes, trends }) {
-  const n = nodes.find(n=>n.kind==='site' && n.latest?.MS!=null) || nodes.find(n=>n.kind==='host' && n.latest?.CPU!=null) || nodes.find(n=>n.latest?.MS!=null || n.latest?.CPU!=null)
+  const n = nodes.filter(n=>n.kind==='site' && n.latest?.State!=='unknown' && n.latest?.MS!=null).sort((a,b)=>b.latest.MS-a.latest.MS)[0] || nodes.find(n=>n.kind==='host' && n.latest?.CPU!=null) || nodes.find(n=>n.latest?.MS!=null || n.latest?.CPU!=null)
   const samples = trends?.[n?.key] || []
   if (!n || n.latest.State==='unknown') return null
   if (!samples.length) return <Reference node={n}/>
@@ -828,7 +849,9 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
       )}
       {error && <span role="alert">{error}</span>}
       {!initial && view &&
-        Object.entries(channels).map(([k, title]) => {
+        [true,false].map(enabled=>{
+          const entries=Object.entries(channels).filter(([k])=>!!view.Enabled?.includes(k)===enabled && (k!=='relay'||enabled||view.Available?.includes(k)))
+          const rows=entries.map(([k, title]) => {
           const ready = view.Available?.includes(k),
             on = view.Enabled?.includes(k)
           if (k === 'relay' && !ready && !on) return null
@@ -857,7 +880,9 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
               </div>
             </div>
           )
-        })}
+        })
+        return enabled ? <React.Fragment key="on">{rows}</React.Fragment> : entries.length>0 && <details key="off" open={!view.Enabled?.length}><summary>未启用渠道 · {entries.length}</summary>{rows}</details>
+      })}
       {!initial && view && <details>
         <summary>更多提醒 · 主机容量与监控盲区</summary>
       {view && <div className="row">

@@ -141,9 +141,18 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   const [name, label, guide, link] = platforms[provider]
   const current = catalog.projects.find(p => p.id === projectID) || catalog.projects[0]
   const editable = data.Role !== 'viewer'
+  const [alias,note]=useState('')
   const [match,search]=useState('')
   const apps = (catalog.hosted || []).filter(a => !project || a.Project === project.id)
+  const connections=new Map()
+  for (const a of apps) {
+    const id=a.Snapshot.Connection || a.ID
+    if (!project && ![platforms[a.Provider][0],id,a.Snapshot.Alias,a.Snapshot.Name,a.Snapshot.Label,catalog.projects.find(p=>p.id===a.Project)?.title].join(' ').toLowerCase().includes(match.trim().toLowerCase())) continue
+    if (!connections.has(id)) connections.set(id,[])
+    connections.get(id).push(a)
+  }
   function reset(next) {
+    note('')
     setToken(''); setScope(''); setTable(''); list([]); include([]); choose(null); view(null); warn(''); show(next)
   }
   async function act(op, app) {
@@ -154,7 +163,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         name: connect ? undefined : current?.id, target: (connect ? extra[0] : selected)?.ID, operation: (connect ? extra[0] : selected)?.Env, generation: op === 'hosted-bind' ? revision : catalog.generation,
       }
       if (op === 'collect') {
-        const failed = await connect.collect({ access: args.access }, '', extra)
+        const failed = await connect.collect({ access: args.access, group:alias.trim() }, '', extra)
         if (failed.length) {
           warn('已保存 ' + (extra.length - failed.length) + ' 个来源。以下范围未能加入，请核对授权后重试。')
           list(failed)
@@ -174,7 +183,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         else choose(result.Choices[0])
         show(2)
       } else if (op === 'hosted-preview') {
-        remember(catalog.generation); view(connect ? { hosted: result, binding: { access: args.access, target:args.target, operation:args.operation } } : result.Snapshot); show(3)
+        remember(catalog.generation); view(connect ? { hosted: result, binding: { access: args.access, group:alias.trim(), target:args.target, operation:args.operation } } : result.Snapshot); show(3)
       } else {
         reset(0); confirm(''); reload()
       }
@@ -199,6 +208,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <label>来源平台<select value={provider} onChange={e => {pick(e.target.value); reset(1)}}>
           {Object.entries(platforms).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
         </select></label>
+        {connect && <label>账号备注（可选，空间成员可见）<input maxLength={48} placeholder="例如：工作室，勿填写密钥" value={alias} onChange={e=>note(e.target.value)}/></label>}
         {provider === 'database' ? <p><ShieldCheck /> {guide}</p> : <>
         <small><ShieldCheck /> API 令牌 · Pascal 仅读取数据。OAuth 一键授权暂未开放。</small>
         <p>{guide} <a href={link} target="_blank" rel="noreferrer">前往平台创建令牌 ↗</a></p>
@@ -259,15 +269,18 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     </fieldset>}
     {error && <p className="red" role="alert">{error}</p>}
     {!project && !connect?.provider && !!apps.length && <>
-      <small>已授权范围 · 按服务和环境列出。平台未返回账号邮箱时，请按项目核对。</small>
-      <input type="search" aria-label="查找已授权服务" placeholder="服务商、服务或环境" value={match} onChange={e=>search(e.target.value)}/>
+      <small>按授权连接核对。历史绑定无账号依据时单列，续授权只更新所选服务。</small>
+      <input type="search" aria-label="查找已授权服务" placeholder="平台、连接编号、项目或环境" value={match} onChange={e=>search(e.target.value)}/>
     </>}
-    {!connect?.provider && apps.filter(a=>project || [platforms[a.Provider][0],a.Snapshot.Name,a.Snapshot.Label].join(' ').toLowerCase().includes(match.trim().toLowerCase())).map(app => {
+    {!connect?.provider && [...connections].map(([id,items])=>{
+      const first=items[0]
+      const rows=items.map(app=>{
       const owner = catalog.projects.find(p => p.id === app.Project)
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
-        <summary>{platforms[app.Provider][0]} · {owner?.title} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</summary>
+        <summary>{platforms[app.Provider][0]} · {owner?.title} · {app.Snapshot.Alias || '连接'} #{id.slice(-8)} · {app.Snapshot.Name} · {app.Snapshot.Label} · {app.Issue ? '证据过期 · ' + (issues[app.Issue] || '请核对读取范围') : '已连接'}</summary>
+        <p>部署 · {state[app.Snapshot.State.toUpperCase()] || app.Snapshot.State}</p>
         <div className="hostedBody">
           <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
@@ -280,6 +293,10 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
             <div className="row"><button disabled={busy} onClick={() => confirm('')}>取消</button><button disabled={busy} className="border" onClick={() => act('hosted-revoke',app)}>确认断开</button></div>
           </> : <div className="row"><button disabled={busy || !!step} onClick={() => confirm(app.ID)}>断开授权</button></div>)}
         </div>
+      </details>
+      })
+      return items.length===1 ? rows : <details key={id}>
+        <summary>{platforms[first.Provider][0]} · {first.Snapshot.Alias || '连接'} #{id.slice(-8)} · {items.length} 项服务 · {items.filter(a=>a.Issue).length} 项需核对</summary>{rows}
       </details>
     })}
   </section>

@@ -253,6 +253,14 @@ function SiteMap({ model, scan, node, proofs, query, card, set }) {
         {g.items.map(n=>card(n))}
       </section>)}
     </div></div>
+    {adjacent.size>1 && <div className="row"><b>{node.name}</b>
+      {[...edges.values()].filter(e=>e.a===node.key || e.b===node.key).map(({a,b,type})=>{
+        const other=nodes.find(n=>n.key===(a===node.key ? b : a))
+        return other && <button key={other.key} onClick={()=>set(other.key)}>
+          {a===node.key ? type+' → '+other.name : '← '+other.name+' · '+type}
+        </button>
+      })}
+    </div>}
   </>
 }
 

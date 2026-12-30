@@ -173,6 +173,7 @@ func TestDiscoveryDeskAccounts(t *testing.T) {
 	for _, scope := range []string{"first", "second", "first"} {
 		in.Access = &hostedAccess{Provider: "dns", Scope: scope, Token: "fixture-" + scope}
 		in.Target = scope
+		in.Group = "Workspace"
 		in.Digest = run("hosted-preview").Hosted.Digest
 		run("desk-add")
 	}
@@ -190,6 +191,9 @@ func TestDiscoveryDeskAccounts(t *testing.T) {
 	db.now = func() time.Time { return time.Unix(fleetNow+301, 0) }
 	db.pollDiscovery(context.Background())
 	sync := run("desk-load").Desk
+	if sync.Sources[0].Snapshot.Connection == "" || sync.Sources[1].Snapshot.Connection == sync.Sources[0].Snapshot.Connection || sync.Sources[1].Snapshot.Connection != d.Sources[1].Snapshot.Connection || sync.Sources[1].Snapshot.Alias != "Workspace" {
+		t.Fatal("connection identity")
+	}
 	if sync.Sources[1].Checked != fleetNow+301 || sync.Sources[0].Checked != fleetNow {
 		t.Fatal("scope")
 	}

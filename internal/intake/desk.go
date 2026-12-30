@@ -189,6 +189,24 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 		if e != nil {
 			return e
 		}
+		if op == "desk-add" {
+			if in.Group != "" && (!validTitle(in.Group) || (a.Token != "" && strings.Contains(in.Group, a.Token))) {
+				return badBody
+			}
+			v.Snapshot.Alias = in.Group
+			v.Snapshot.Connection = secret()[:24]
+			// Only the same saved grant in this user's desk can combine scopes.
+			for _, prior := range d.Sources {
+				if prior.Provider != a.Provider || prior.Snapshot.Connection == "" || prior.Snapshot.Alias != in.Group {
+					continue
+				}
+				previous, err := db.openAccess(o.Space, o.deskAAD(prior.ID), d.secrets[prior.ID])
+				if err == nil && previous == *a {
+					v.Snapshot.Connection = prior.Snapshot.Connection
+					break
+				}
+			}
+		}
 		b, _ := json.Marshal(a)
 		d.secrets[id] = box.Seal(nil, nil, b, hostedAAD(o.Space, o.deskAAD(id)))
 		s := deskSource{id, a.Provider, v.Digest, "", *v.Snapshot, now, false}
@@ -200,6 +218,9 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 			d.Sources = append(d.Sources, s)
 		} else {
 			s.Follow = d.Sources[i].Follow
+			if op == "desk-refresh" {
+				s.Snapshot.Connection, s.Snapshot.Alias = d.Sources[i].Snapshot.Connection, d.Sources[i].Snapshot.Alias
+			}
 			d.Sources[i] = s
 		}
 	case "desk-forget":
@@ -264,6 +285,7 @@ func (db *Store) deskAction(tx *sql.Tx, o *overview, op string, in input, now in
 				if v.Digest != s.Digest {
 					return conflict
 				}
+				v.Snapshot.Connection, v.Snapshot.Alias = s.Snapshot.Connection, s.Snapshot.Alias
 				d.Sources[i].Snapshot = *v.Snapshot
 			}
 		}

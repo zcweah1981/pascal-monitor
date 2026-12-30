@@ -160,7 +160,8 @@ export function Policy({ request, data, Modal }) {
         <div>
           <small>当前工作空间 · 已纳入监控的资源</small>
           <h2>默认监控策略</h2>
-          <p>心跳独立运行，90 秒未收到心跳触发离线。CPU、内存、根分区可设置恢复回差。例如阈值 90%、回差 5 时，降至 85% 或以下才累计恢复次数。0 沿用原判断。冷却从上次已投递的同类超限恢复时算起，期间仍记录事件，结束后补报未确认的持续故障。</p>
+          <p>连续失败 {saved.Policy.Failures} 次或资源连续超限 {saved.Policy.Pressure} 次触发告警，连续正常 {saved.Policy.Recoveries} 次恢复。通知发送至通知中心已启用的渠道。项目或资源单独设置时按其策略执行。</p>
+          <details><summary>离线、恢复回差与通知冷却说明</summary><p>心跳独立运行，90 秒未收到心跳触发离线。CPU、内存、根分区可设置恢复回差。例如阈值 90%、回差 5 时，降至 85% 或以下才累计恢复次数。0 沿用原判断。冷却从上次已投递的同类超限恢复时算起，期间仍记录事件，结束后补报未确认的持续故障。</p></details>
         </div>
         <div className="row">
           <button
@@ -181,7 +182,8 @@ export function Policy({ request, data, Modal }) {
       <div className="split policyGrid">
         {groups.map(([title, items], i) => (
           <section key={title}>
-            <h2>{title}</h2>
+            <details open={i<2} onInvalidCapture={e=>{e.currentTarget.open=true}}>
+            <summary>{title}</summary>
             <div className="fields policyFields">
               {items.map(([k, label, min, max]) => (
                 <label key={k}>
@@ -281,7 +283,7 @@ export function Policy({ request, data, Modal }) {
                 </div>
               </>
             )}
-          </section>
+          </details></section>
         ))}
       </div>
       {saved.Reliability && <Health h={saved.Reliability} refresh={async () => {
@@ -395,7 +397,7 @@ export function Candidates({ event, catalog, choose }) {
         rows.map(({ node, score, reasons }, i) => (
           <div key={node.key}>
             <button type="button" onClick={() => choose(node.key)}>
-              {i + 1}. {node.host} / {node.name} · {score} 分
+              {i + 1}. {node.host && node.host!==node.name ? node.host+' / ':''}{node.name} · {score} 分
             </button>
             <small>{reasons.join(' · ')}</small>
           </div>
@@ -491,9 +493,9 @@ export function Impact({ event, catalog, go }) {
       {target && compareChecks(target) && <button className="border" onClick={() => go('resources',target.key)}>
         当前多点对照 · {compareChecks(target)} · 查看各地读数
       </button>}
+      <ProjectEffects node={target} {...{event,catalog,go}} />
       <ExplainIncident key={event.ID} {...{event, target, projects, entries, go}} />
       {!task && event.Rule !== 'offline' && <IssueAdvice node={target} {...{event,catalog,go}} />}
-      <ProjectEffects node={target} {...{event,catalog,go}} />
       {job && !task && <div>
         <b>{event.Message}</b>
         <p>{event.Message === '超过采样期限'
@@ -542,7 +544,7 @@ export function Impact({ event, catalog, go }) {
       {event.Ended ? (
         <small>事件已结束，请在项目回放中查看当时的根因候选。</small>
       ) : (
-        <Candidates event={event} catalog={catalog} choose={(k) => go('resources', k)} />
+        <details><summary>判断依据与排查顺序</summary><Candidates event={event} catalog={catalog} choose={(k) => go('resources', k)} /></details>
       )}
       <small>
         关联资源中，目前异常或超限 {impacted.filter((n) => ['bad', 'warn'].includes(n.latest?.State)).length}{' '}

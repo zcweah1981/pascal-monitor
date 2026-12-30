@@ -177,6 +177,7 @@ func (db *Store) pollDiscovery(ctx context.Context) {
 			v.Issue = "missing"
 		}
 		if v.Issue == "" {
+			v.Snapshot.Connection, v.Snapshot.Alias = s.Snapshot.Connection, s.Snapshot.Alias
 			d.Sources[i].Snapshot = *v.Snapshot
 			d.Sources[i].Digest = v.Digest
 		}

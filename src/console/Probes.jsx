@@ -269,7 +269,7 @@ export function Probes({ catalog, data, request, query, go, Modal, reload }) {
       ) : (
         <div className="empty">
           <h3>尚未接入独立探针</h3>
-          <p>先通过网址接入或 VPS 发现确认公网目标，再从另一网络接入探针。</p>
+          <p>当前缺少其他网络的独立对照。先通过网址接入或 VPS 发现确认公网目标，再从另一网络接入探针。</p>
         </div>
       )}
       {!!probes.length && (

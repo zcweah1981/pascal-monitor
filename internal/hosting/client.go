@@ -19,6 +19,7 @@ import (
 type Access struct{ Provider, Scope, Token string }
 type Choice struct{ ID, Name, Env, Label, Project string }
 type Snapshot struct {
+	Connection, Alias string `json:",omitempty"`
 	Choice
 	Deployment, State, Created string
 	Domains                    []string

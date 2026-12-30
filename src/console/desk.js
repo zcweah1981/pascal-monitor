@@ -1,3 +1,4 @@
+export const pendingReview = n => ['待核对', '项目建议', '共享资源'].includes(n.bucket)
 import { classifyBusinesses } from './business.js'
 import { inventoryHint } from './topologyHealth.js'
 import { additions, matchEndpoints } from './findings.js'

@@ -7,10 +7,10 @@ import { additions } from './findings.js'
 import { Review } from './Review.jsx'
 
 import { Desk } from './Desk.jsx'
-import { savedSources } from './desk.js'
+import { savedSources, deskRows, pendingReview } from './desk.js'
 
 export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, data, request, go, add, reload, schedule, stacks, children, Modal }) {
-  const [mode, show] = useState('')
+  const [mode, show] = useState(initial==='@website' ? '网站' : '')
   const [busy, lock] = useState(false)
   const [input, edit] = useState('')
   const [url, change] = useState('')
@@ -26,7 +26,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
   const [failure, fail] = useState(false)
   const checkKind = ({ '域名与 DNS': 'domain', 'SSL 证书': 'certificate' })[mode]
   const cloud = initial === '@sources'
-  const manualPage = initial === '@manual'
+  const manualPage = initial === '@manual' || initial === '@website'
   const home = page === 'daily'
   const [tab, selectHost] = useState(initial.startsWith('@agent/') ? initial.slice(7) : initial === '@results' ? '@results' : '')
   const device = active.find(d => d.Host === tab)
@@ -53,6 +53,10 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
     }
   }, [data, request])
   const sources = savedSources(desk)
+  const hostPending = new Map()
+  if (desk && !home && !manualPage && !cloud)
+    for (const n of deskRows(catalog,scans,sources,desk))
+      if (n.host && pendingReview(n)) hostPending.set(n.host,(hostPending.get(n.host)||0)+1)
   const hasSources = sources.length > 0 || active.length > 0
   const pending = sources.filter((s) => !s.stale)
   const fresh = additions(catalog, pending)
@@ -82,18 +86,21 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
     if (!failed.length) open('')
     return failed
   }
-  const created = catalog.projects.find((p) => p.title === result)
+  const [independent, standalone] = useState('')
+  const created = !independent && catalog.projects.find((p) => p.title === result)
   function open(next) {
     if (next) setSaved('')
     show(next)
     change('')
     choose('')
     edit('')
+    standalone('')
     finish('')
     warn('')
   }
-  function done(name) {
+  function done(name,key) {
     open('')
+    standalone(key || '')
     finish(name)
     reload()
   }
@@ -154,7 +161,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
         <div className="row">
           <button className="primary" onClick={() => go('discovery')}>安装 Agent</button>
           <button className="border" onClick={() => go('discovery','@sources')}>连接外部平台</button>
-          <button className="border" onClick={() => go('discovery','@manual')}>手动接入</button>
+          <button className="border" onClick={() => go('discovery','@website')}>直接监控网址</button>
           {hasSources && <button onClick={() => go('discovery','@results')}>继续核对发现结果</button>}
         </div>
       </section>}
@@ -163,10 +170,11 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             <div className="taskSummary" role="status">
               <b>已确认 · {result}</b>
               <small>
-                {created && !catalog.resources.some((n) => n.projects.includes(created.title))
+                {independent ? '在资源详情查看首次检查结果。' : created && !catalog.resources.some((n) => n.projects.includes(created.title))
                   ? '空项目尚未开启监控。'
                   : '在项目拓扑中查看首检结果。没有读数的检查会显示待验证。'}
               </small>
+              {independent && <button className="primary" onClick={()=>go('resources',independent)}>查看资源</button>}
               {created && (
                 <div className="row">
                   <button className="primary" onClick={() => go('projects', created.id)}>查看项目拓扑</button>
@@ -179,7 +187,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
           {[
             ['公网检查 · 输入网址或域名即可', ['网站','API 接口','域名与 DNS','SSL 证书'],
               ['首页能否打开、响应速度','接口状态码与耗时','解析是否正常、注册到期','HTTPS 有效性与到期']],
-            ['服务与任务 · 选择已有项目，按提示配置检查或回执', Object.keys(jobs),
+            ['服务与任务 · 可独立监控，按提示配置观察器或回执', Object.keys(jobs),
               ['检查 TCP 端口或 HTTP 路径','只读检查连接与队列','任务有没有按时完成','接收助手的执行结果']]
           ].map(([title,names,tips]) => <section key={title}>
             <h2>{title}</h2>
@@ -208,6 +216,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
             <button aria-pressed={!tab} onClick={() => selectHost('')}>＋ 安装 Agent</button>
             {active.map(d => <button key={d.Host} aria-pressed={d.Host === tab} onClick={() => selectHost(d.Host)}>
               {d.Host} · {d.State === 'online' ? '在线' : d.State === 'pending' ? '待配对' : d.State === 'paired' ? '等待心跳' : '离线'}
+              {hostPending.has(d.Host) && <b className="warn"> · 待确认 {hostPending.get(d.Host)}</b>}
             </button>)}
           </div>
           {!tab && <>
@@ -282,7 +291,7 @@ export function Entry({ page, initial, sourceNotice, scans, rescan, catalog, dat
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
-            <small>{checkKind === 'domain' ? '只检查 DNS 解析和可查询的注册到期时间。' : checkKind ? '只检查 HTTPS 证书及其有效期。' : '检查 DNS 与网页响应，HTTPS 入口同时检查证书。'}</small>
+            <small>{checkKind === 'domain' ? '只检查 DNS 解析和可查询的注册到期时间。' : checkKind ? '只检查 HTTPS 证书及其有效期。' : mode==='API 接口' ? '输入允许公开访问的接口路径，检查响应。请勿在网址中包含令牌。' : '检查 DNS 与网页响应，HTTPS 入口同时检查证书。'}</small>
             {!checkKind && <small>输入有权监控的公网网址。省略协议时使用 HTTPS。保留具体路径，确认后首次检测。</small>}
             {error && (
               <p role="alert" className="red">

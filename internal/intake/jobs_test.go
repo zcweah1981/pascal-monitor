@@ -254,3 +254,41 @@ func TestJobWithNewProject(t *testing.T) {
 		t.Fatal("inconsistent catalog", err)
 	}
 }
+
+func TestIndependentJob(t *testing.T) {
+	db := fleetStore(t)
+	in := input{Space: "a", Title: "Independent", Operation: "worker", Revision: 300, Cursor: 30, Standalone: true}
+	catalog := func() *catalog {
+		o, err := db.manage("catalog", "admin", input{Space: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.Catalog
+	}
+	in.Generation = catalog().Generation
+	if _, err := db.manage("job-create", "viewer", in); err == nil {
+		t.Fatal("viewer")
+	}
+	in.NewProject = "conflict"
+	if _, err := db.manage("job-create", "admin", in); err == nil {
+		t.Fatal("conflicting membership")
+	}
+	in.NewProject = ""
+	if _, err := db.manage("job-create", "admin", in); err != nil {
+		t.Fatal(err)
+	}
+	c := catalog()
+	if len(c.Projects) != 0 || len(c.Resources) != 1 || len(c.Resources[0].Checks) != 1 || c.Resources[0].Job == nil {
+		t.Fatal("independent job missing")
+	}
+	scanCount(t, db, 0, "SELECT count(*) FROM project_resources")
+	if _, err := db.manage("project-create", "admin", input{Space: "a", Title: "Later", Generation: c.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	after := catalog()
+	if _, err := db.manage("share", "admin", input{Space: "a", Name: after.Projects[0].ID, Target: c.Resources[0].Key, Generation: after.Generation}); err != nil {
+		t.Fatal(err)
+	}
+	scanCount(t, db, 1, "SELECT count(*) FROM project_resources")
+	scanCount(t, db, 1, "SELECT count(*) FROM job_monitors")
+}

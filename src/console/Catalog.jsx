@@ -376,7 +376,7 @@ function DiscoveredProjects({ catalog, data, request, start, query, go, rescan, 
   </>
 }
 
-function Library({ rescan, startReview, catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
+function Library({ workbench, rescan, startReview, catalog, data, query, page, request, go, reload, reloadDevices, initial, Modal }) {
   const { resources, projects, edges, generation, inactive = [] } = catalog
   const link = page === 'projects' && /^@impact\/([^/]+)\/(.+)$/.exec(initial)
   const linkedProject = link && projects.find(p => p.id === link[1])
@@ -401,7 +401,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   const id = start?.id || ''
   const [host, filter] = useState(page === 'resources' ? focus?.host || initial : '')
   const [key, select] = useState(focus?.key || '')
-  const [view, switchView] = useState(page === 'projects' ? '拓扑图' : '明细表')
+  const [view, switchView] = useState(page === 'projects' ? (!focus && id && workbench.view || '拓扑图') : '明细表')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
   const [coverage, setCoverage] = useState(initial === '@coverage/gaps' ? '监控盲区' : '')
@@ -421,6 +421,8 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
       if (next === '明细表') filter(n.host)
     }
     if (next === '拓扑图') filter('')
+    if (page==='projects') workbench.view = next==='回放' ? '拓扑图' : next
+    if (!n && next==='性能') select('')
     switchView(next)
   }
   const [op, action] = useState('')
@@ -507,7 +509,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
       const all = test ? resources.filter(n => n.projects.includes(p.title) || n.projects.includes(test.title)) : members(p)
       return [
         p.title,
-        all.some((n) => n.kind === 'site') ? '含网站入口' : '无网站入口',
+        all.find(n=>n.kind==='site')?.name || '无网站入口',
         new Set(all.map((n) => n.host).filter(Boolean)).size,
         all.length,
         all.filter((n) => n.projects.length > 1).length,
@@ -520,7 +522,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
         <Table
           key={query}
           items={projects.filter((p) => !p.parent && matches([...projectRow(p), ...projects.filter(t => t.parent === p.id).map(t => t.title)], query))}
-          columns={['项目名称', '入口类型', '主机', '资源', '共享资源', '监控状态']}
+          columns={['项目名称', '网站入口', '主机', '资源', '共享资源', '监控状态']}
           pageSize={20} values={projectRow}
           select={choose}
         />
@@ -538,7 +540,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     first,
     n.projects.join('、') || (n.kind === 'host' ? '独立主机' : n.checks.length ? '尚未关联项目' : '独立基础设施'),
     second,
-    n.checks.length ? describe(n) : '仅登记 · ' + coverageByKey.get(n.key).hint.title,
+    n.checks.length ? (profile && ['site','host','certificate'].includes(category) && n.latest?.State==='ok' ? summary([n]) : describe(n)) : '仅登记 · ' + coverageByKey.get(n.key).hint.title,
     [schedule(n.checks), coverageByKey.get(n.key)?.depth?.label].filter(Boolean).join(' · '),
     n.latest?.At ? new Date(n.latest.At * 1000).toLocaleString('zh-CN', { hour12: false }) : '—',
   ]
@@ -565,6 +567,10 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
     (!coverage || coverageLabels(n).has(coverage)) &&
     matches(values(n), query),
   )
+  if (!archived && category==='certificate') {
+    const days=n=>n.latest?.State==='unknown' ? Infinity : n.latest?.Days ?? Infinity
+    visible.sort((a,b)=>days(a)-days(b))
+  }
   const totals = {}
   if (!archived && view === '明细表') {
     for (const n of model.nodes) {
@@ -573,7 +579,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
   }
   const selected = visible.find((n) => n.key === key)
   const activeEvent = selected && catalog.events?.find(e=>e.Key===selected.key && !e.Ended)
-  const statuses = ['正常', '异常', '外部异常', '有风险', '状态未知', '待验证', '按需等待', '仅登记']
+  const statuses = ['正常', '访问偏慢', '超出参考范围', '异常', '外部异常', '有风险', '状态未知', '待验证', '按需等待', '仅登记']
   const asset = selected && (
     <Asset key={selected.key} node={selected} {...{ data, catalog, go, request, reload }} close={() => select('')}
       locate={project ? () => openView('拓扑图', selected) : null} schedule={schedule(selected.checks)}>
@@ -636,6 +642,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
             <p>{profile[3]}</p>
             {category === 'host' && <button className="border" onClick={() => go('devices')}>设备管理</button>}
           </div>}
+          <details open={stage!=='active'}><summary>资源范围 · {({active:'在管',dormant:'待核对',archived:'已归档',removed:'已移除'})[stage]} {groups[stage].length}</summary>
           <div className="scanTabs" role="group" aria-label="资源生命周期">
             {Object.entries({ active: '在管', dormant: '待核对', archived: '已归档', removed: '已移除' }).map(([k, label]) => (
               <button key={k} aria-pressed={k === stage} onClick={() => { showStage(k); select(''); filter(''); resetFilters() }}>
@@ -643,6 +650,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
               </button>
             ))}
           </div>
+          </details>
           {stage === 'dormant' && <p>这些资源的设备已撤销或至少 24 小时未上报心跳。请核对设备状态，独立探测仍按自身结果判断。</p>}
           {archived && <p>检查已停用。打开资源可查看保留的历史与重新纳管条件。</p>}
         </>
@@ -651,14 +659,14 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
         <div className="between scanGroups">
           <div className="row">
             <button onClick={() => choose()}>全部项目</button>
-            <select aria-label="切换项目" value={project.parent || project.id} onChange={e => go('projects', e.target.value)}>
+            <select className="projectHeading" aria-label="切换项目" value={project.parent || project.id} onChange={e => go('projects', e.target.value)}>
               {projects.filter(p => !p.parent).map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
             </select>
             <Environments {...{ project, catalog, data, choose, request, reload, Modal }} />
             <small>{hosts.length > 0 && hosts.length + ' 台主机 · '}{list.length} 项资源</small>
           </div>
           {data.Role !== 'viewer' && (
-            <div className="row">
+            <details><summary>项目管理</summary><div className="row">
               {data.Role === 'owner' && !project.stage && list.length > 0 && list.every(n => n.kind === 'host') &&
                 <button disabled={busy} onClick={() => { action('project-release-hosts'); edit(project.title); warn('') }}>转为独立主机</button>}
               {['project-rename', 'project-merge'].map((k, i) => (
@@ -675,7 +683,7 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
                   {i ? '合并项目' : '重命名'}
                 </button>
               ))}
-            </div>
+            </div></details>
           )}
         </div>
       )}
@@ -723,14 +731,15 @@ function Library({ rescan, startReview, catalog, data, query, page, request, go,
       )}
       {project && (
         <Workbench
-          key={id}
-          focus={key}
+          key={id+(view==='性能' && key ? key : '')}
+          workbench={workbench} focus={key}
           {...{ project, list, catalog, data, query, view, openView, request, go, reload }}
         />
       )}
-      {project && view === '明细表' && !!list.length && <Deployments list={list} query={query} show={n => openView('明细表', n)} />}
+      {project && view==='明细表' && !!list.length && <details><summary>部署、任务与平台授权</summary>
+      <Deployments list={list} query={query} show={n => openView('明细表', n)} />
       {project && view === '明细表' && <JobStatus {...{ catalog, project, data, request, reload }} />}
-      {project && view === '明细表' && <Hosted {...{ catalog, data, project, go }} />}
+      <Hosted {...{ catalog, data, project, go }} /></details>}
       {(graph || view === '明细表') && (
         <>
           {graph && node && (

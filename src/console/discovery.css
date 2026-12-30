@@ -722,3 +722,7 @@
 .siteMap > svg > path[data-type="承载"][data-active=false] {opacity:.18}
 .siteMap > svg > path[data-type="跳转"] {stroke:var(--accent); opacity:1}
 .desk .quickOwner {display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding-block:10px}
+
+.reference .readingHelp {display:none}
+.reference:is(:focus,:hover) .readingHelp {display:block;position:absolute;z-index:4;background:var(--bg);border:1px solid currentColor;padding:10px;max-width:min(250px,65vw);transform:translateY(-100%);white-space:normal}
+.projectHeading {font-size:1.3rem;font-weight:700;max-width:100%}

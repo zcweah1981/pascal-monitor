@@ -331,6 +331,19 @@ export function WebsiteRule({ node, data, generation, request, reload }) {
 }
 
 export function Asset({ node: n, data, catalog, go, request, reload, close, locate, schedule, children }) {
+  const [linking, link] = useState(false)
+  const [problem, report] = useState('')
+  async function attach(e) {
+    e.preventDefault()
+    const name = new FormData(e.currentTarget).get('project')
+    link(true)
+    report('')
+    try {
+      await request('share',{space:data.Space,name,target:n.key,generation:catalog.generation})
+      reload()
+    } catch (err) { report(err.message) }
+    finally { link(false) }
+  }
   const [info, set] = useState(n.detail?.Asset || null)
   const [recent, setRecent] = useState(n.detail?.History || null)
   const [history, expand] = useState(false)
@@ -387,6 +400,13 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
         {locate && !n.lifecycle && !!n.projects.length && <button onClick={locate}>定位拓扑</button>}
         {n.lifecycle && !n.projects.length && <span>已解除归属</span>}
       </div>
+      {!n.lifecycle && (n.kind==='job'||n.evidence==='public-url') && !n.projects.length && data.Role!=='viewer' && !!catalog.projects.length &&
+        <form className="row" onSubmit={attach}>
+          <select name="project" aria-label="关联项目" required defaultValue=""><option value="">选择项目和环境</option>
+            {catalog.projects.map(p=><option value={p.id} key={p.id}>{p.title}</option>)}
+          </select><button disabled={linking} className="border">关联项目</button>
+          {problem && <span role="alert">{problem}</span>}
+        </form>}
       {children}
       {failed && (
         <p className="red" role="alert">

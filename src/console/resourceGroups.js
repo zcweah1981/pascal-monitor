@@ -33,7 +33,7 @@ export function profileColumns(n, format) {
     case 'container': return [source ? source.replace('health_', '').toUpperCase() + ' 探针' :
       n.kind === 'systemd' ? '系统服务' : '容器', n.host || '未关联']
     case 'platform': return [n.provider || '未知', n.environment || '未标明']
-    case 'database': return [n.provider || source || n.host || '未标明', source ? date(n.job.LastSuccess) : metric(v.MS,' ms')]
+    case 'database': return [({postgres:'PostgreSQL 只读查询',redis:'Redis 响应'})[source] || n.provider || n.host || '未标明', source ? date(n.job.LastSuccess) : metric(v.MS,' ms')]
     case 'job': return [date(n.job?.LastSuccess), date(n.job?.Due || v.Task?.next)]
     default: return ['—','—']
   }

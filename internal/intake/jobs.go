@@ -61,7 +61,11 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 	if in.Operation == "health_udp" && (in.Target == "" || in.Cursor != 1) {
 		return badBody
 	}
-	if in.NewProject != "" {
+	if in.Standalone {
+		if in.Name != "" || in.NewProject != "" || in.Target != "" {
+			return badBody
+		}
+	} else if in.NewProject != "" {
 		if in.Target != "" || in.Name != "" {
 			return badBody
 		}
@@ -123,8 +127,10 @@ func (o *overview) createJob(tx *sql.Tx, in input, now int64) error {
 		if _, err := tx.Exec("INSERT INTO dependencies VALUES(?,?,?,?)", o.Space, in.Target, key, in.Operation); err != nil {
 			return err
 		}
-	} else if _, err := tx.Exec("INSERT INTO project_resources VALUES(?,?,?)", o.Space, in.Name, key); err != nil {
-		return err
+	} else if !in.Standalone {
+		if _, err := tx.Exec("INSERT INTO project_resources VALUES(?,?,?)", o.Space, in.Name, key); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec("INSERT INTO checks(space,resource,kind,seconds,since) VALUES(?,?,'job',?,?)", o.Space, key, in.Revision, now); err != nil {
 		return err

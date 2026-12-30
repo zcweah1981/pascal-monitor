@@ -99,6 +99,7 @@ func (db *Store) renewalTarget(tx *sql.Tx, in *input) error {
 	if a.Provider != in.Access.Provider || json.Unmarshal(raw, &snap) != nil {
 		return conflict
 	}
+	in.Group = snap.Alias
 	a.Token = in.Access.Token
 	in.Access = &a
 	in.Source, in.Target, in.Operation = in.Target, snap.ID, snap.Env
@@ -197,6 +198,7 @@ func (db *Store) bindHosted(tx *sql.Tx, o *overview, op string, in input, v *hos
 	id := secret()[:24]
 	if op == "hosted-renew" {
 		id = in.Source
+		v.Snapshot.Alias = in.Group
 		if a.Provider == "supabase_public" && v.Snapshot.State != "HEALTHY" && v.Snapshot.State != "AUTH_ONLY" {
 			v.Issue = "unavailable"
 			if v.Snapshot.State == "RESTRICTED" {
@@ -314,6 +316,7 @@ func (db *Store) pollHosted(ctx context.Context) {
 			cancel()
 			e = err
 			if e == nil {
+				snap.Connection, snap.Alias = previous.Connection, previous.Alias
 				raw, _ = json.Marshal(snap)
 			}
 		}

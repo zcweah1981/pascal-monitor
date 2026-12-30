@@ -3,7 +3,7 @@ import { ArrowRight } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import { Topology } from './Discovery.jsx'
 import { describe, kinds, routes } from './discovery.js'
-import { IncidentBody, Reference, Trend, summary, when } from './Monitor.jsx'
+import { IncidentBody, Reference, referenceGrade, Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
 
@@ -420,15 +420,17 @@ function Replay({ board, list, request, space, project, hours, query, openView, 
   )
 }
 
-export function Workbench({ project, list, catalog, data, query, view, openView, request, go, reload, focus }) {
-  const [hours, range] = useState(24)
+export function Workbench({ workbench, project, list, catalog, data, query, view, openView, request, go, reload, focus }) {
+  const [hours, range] = useState(workbench.hours ?? 24)
   const [board, set] = useState(null)
   const [failed, warn] = useState(false)
   const [policy, edit] = useState(false)
   const [initial, jump] = useState(null)
-  const [metric, pick] = useState('')
+  const [metric, pick] = useState(view==='性能' && focus ? focus : null)
   const [against, compare] = useState('')
-  const [period, changePeriod] = useState(24)
+  const [period, changePeriod] = useState(workbench.period ?? 24)
+  const [resolution,precision] = useState(workbench.resolution || '')
+  useEffect(()=>{ Object.assign(workbench,{period,hours,resolution}) },[period,hours,resolution,workbench])
   const space = data.Space
   const replay = view === '回放'
   const gen = catalog.generation
@@ -456,6 +458,12 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
   const waiting = services.filter(n => !n.latest?.At)
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
+  const outside = incidents.filter(e=>!board?.Timeline?.some(t=>t.ID===e.ID))
+  function priority(n) {
+    if (incidents.some(e=>e.Key===n.key) || n.latest?.State==='bad') return 6
+    if (n.latest?.State==='warn') return 5
+    return (referenceGrade(n)?.grade || 0)*2 || (n.kind==='site' ? 1 : 0)
+  }
   const resource = monitored.find(n => n.key === (metric || focus)) || services[0] || monitored[0]
   const peer = monitored.find(n => n.key === against && n.key !== resource?.key)
   const valid = board != null
@@ -468,7 +476,8 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
             aria-pressed={t === (replay ? '拓扑图' : view)}
             onClick={() => {
               jump(null)
-              pick('')
+              pick(null)
+              compare('')
               openView(t)
             }}
           >
@@ -523,9 +532,9 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
           )}
           {view === '事件记录' && (
             <div className="dailyMonitor">
-              {incidents.length > 0 && <section>
-                <h3>仍在处理 · {incidents.length}</h3>
-                {incidents.map(e => <button className="item between" key={e.ID} onClick={() => go('events',e.ID)}>
+              {outside.length > 0 && <section>
+                <h3>其他仍在处理的告警 · {outside.length}</h3>
+                {outside.map(e => <button className="item between" key={e.ID} onClick={() => go('events',e.ID)}>
                   {index.get(e.Key).name} · {e.Message} <ArrowRight />
                 </button>)}
               </section>}
@@ -541,10 +550,10 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
           {view === '性能' &&
             (resource ? (
               <section className="event">
-                {monitored.map(n => <React.Fragment key={n.key}>
+                {[...monitored].sort((a,b)=>priority(b)-priority(a)).map(n => <React.Fragment key={n.key}>
                 <button className="item between" aria-expanded={n === resource && metric !== null}
                   onClick={() => {pick(n === resource && metric !== null ? null : n.key); compare('')}}>
-                  <b>{n.name}</b> <Reference node={n}/> <span>{kinds[n.kind]} · {describe(n)} {n === resource && metric !== null ? '▴' : '▾'}</span>
+                  <b>{n.name}</b> <Reference node={n}/> <span>{kinds[n.kind]} · {referenceGrade(n) ? summary([n]) : describe(n)} {n === resource && metric !== null ? '▴' : '▾'}</span>
                 </button>
                 {n === resource && metric !== null && <div className="metricBody">
                 {monitored.length > 1 && <div className="row">
@@ -553,11 +562,11 @@ export function Workbench({ project, list, catalog, data, query, view, openView,
                   <small>同一时段对照各自的单位与峰值。同步波动只是排查线索。</small>
                 </div>}
                 <Trend key={resource.key} policy={board.Effective?.[resource.key]} {...{ resource, space, request }} expanded
-                  shared={peer ? {period, changePeriod} : null} />
+                  shared={{period, changePeriod,resolution,precision}} />
                 {peer && <>
                   <h3>{peer.name} · {kinds[peer.kind]}</h3>
                   <Trend key={'peer:'+peer.key} resource={peer} policy={board.Effective?.[peer.key]} {...{ space, request }} expanded
-                    shared={{period, changePeriod}} />
+                    shared={{period, changePeriod,resolution,precision}} />
                 </>}
                 </div>}
                 </React.Fragment>)}

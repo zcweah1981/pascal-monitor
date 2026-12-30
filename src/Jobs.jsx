@@ -236,7 +236,7 @@ export function ContainerProbes({ node, catalog, data, request, reload, go }) {
 export function JobEntry({ catalog, data, request, reload, current, demo, node, available, title }) {
   const [selected, choose] = useState(available?.[0] || 'worker')
   const [choice, assign] = useState(null)
-  const project = choice ?? current?.id ?? ''
+  const project = choice ?? (title ? '@standalone' : current?.id ?? '')
   const [unit, setUnit] = useState(60)
   const [draft, remember] = useState({})
   const [plan, set] = useState(null)
@@ -256,7 +256,7 @@ export function JobEntry({ catalog, data, request, reload, current, demo, node, 
       const minutes = Number(f.get('minutes'))
       if (!node && !project && !f.get('newProject').trim()) return warn('请填写项目名称。')
       if (minutes && minutes * 60 < Math.max(900, Number(f.get('interval')))) return warn('成功间隔至少 15 分钟，且不能短于采样期限。')
-      set({ space: data.Space, generation: catalog.generation, ...(node ? {target:node.key} : project ? {name:project} : {newProject:f.get('newProject').trim()}), title: f.get('task').trim(),
+      set({ space: data.Space, generation: catalog.generation, ...(node ? {target:node.key} : project === '@standalone' ? {standalone:true} : project ? {name:project} : {newProject:f.get('newProject').trim()}), title: f.get('task').trim(),
         expected: minutes * 60, operation: f.get('source'), revision: Number(f.get('interval')) * (measure ? 1 : unit), cursor: Number(f.get('timeout')) })
       return
     }
@@ -295,9 +295,9 @@ export function JobEntry({ catalog, data, request, reload, current, demo, node, 
                 return options.length ? <optgroup key={label} label={label}>{options.map(([k,v]) => <option key={k} value={k}>{v}</option>)}</optgroup> : null
               })}
             </select></label>
-            {node ? <small>{node.host} · {node.name} · {node.projects.join('、') || '独立资源'}。沿用当前归属。需在容器所在网络运行观察器，只填写已确认的端口和健康路径。</small> : <><label>所属项目<select name="project" value={project} onChange={e => assign(e.target.value)}>{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}<option value="">新建项目</option></select></label>
+            {node ? <small>{node.host} · {node.name} · {node.projects.join('、') || '独立资源'}。沿用当前归属。需在容器所在网络运行观察器，只填写已确认的端口和健康路径。</small> : <><label>所属项目<select name="project" value={project} onChange={e => assign(e.target.value)}>{title && <option value="@standalone">独立监控 · 稍后可关联项目</option>}{catalog.projects.map(p => <option key={p.id} value={p.id}>{scopeLabel(p)}</option>)}<option value="">新建项目</option></select></label>
               {!project && <label>新项目名称<input name="newProject" required pattern=".*\S.*" maxLength={48} defaultValue={draft.newProject} /><small>确认接入时与任务一起创建。</small></label>}</>}
-            <label>{node ? '探针名称' : '任务名称'}<input key={node ? source : ''} name="task" defaultValue={node ? node.name.slice(0,30) + (udp ? ' UDP' : source === 'health_http' ? ' HTTP' : ' TCP') : draft.task || ''} required maxLength={48} /></label>
+            <label>{node ? '探针名称' : title ? title+'名称' : '任务名称'}<input key={node ? source : ''} name="task" defaultValue={node ? node.name.slice(0,30) + (udp ? ' UDP' : source === 'health_http' ? ' HTTP' : ' TCP') : draft.task || ''} required maxLength={48} /></label>
             <label key={source + unit}>{measure ? '采样超时（秒）' : '最迟多久应开始'}
               <input type="number" name="interval" required min={measure ? (source.startsWith('health_') ? 30 : 10) : Math.ceil(10/unit)}
                 max={2592000/(measure ? 1 : unit)} defaultValue={draft.source === source && (measure || draft.unit === String(unit)) ? draft.interval : measure ? 180 : Math.ceil(3900/unit)} />
@@ -307,14 +307,14 @@ export function JobEntry({ catalog, data, request, reload, current, demo, node, 
             </select></label>}
             {source === 'pg_worker' && <label>最长成功间隔（分钟，0 表示按需）<input name="minutes" type="number" required min={0} max={129600} defaultValue={draft.minutes || 0} /></label>}
             {udp ? <input type="hidden" name="timeout" value="1"/> : <label key={'limit-' + source}>{measure || '执行超时（秒）'}<input type="number" name="timeout" required min={measure ? 1 : 5} max={604800} defaultValue={draft.source === source ? draft.timeout : measure ? ({health_http: 500, health_tcp: 500, redis: 500, postgres: 500, pg_worker: 1, pg_sync: 900}[source] ?? 100) : 300} /></label>}
-            {udp ? <small>只检查同一网络命名空间的 UDP 端口是否已绑定，不发送数据。目标重建后请重新绑定观察器。</small> : source.startsWith('health_') ? <small>目标仅在观察器主机配置。{source === 'health_http' ? 'GET 健康路径，仅 2xx 通过，不跟随跳转。' : '仅验证能否建立 TCP 连接。'}无需连接业务数据库。</small> : measure ? <small>通过独立只读采集器上报，达到阈值后按环境策略判断告警。队列仅核对已确认的待处理集合。Worker 统计最近 15 分钟，失败和积压分别判断。</small> : <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>}
+            {udp ? <small>只检查同一网络命名空间的 UDP 端口是否已绑定，不发送数据。目标重建后请重新绑定观察器。</small> : source.startsWith('health_') ? <small>目标仅在观察器主机配置。{source === 'health_http' ? 'GET 健康路径，仅 2xx 通过，不跟随跳转。' : '仅验证能否建立 TCP 连接。'}无需连接业务数据库。</small> : measure ? <small>通过独立只读采集器上报，达到阈值后按环境策略判断告警。{source.startsWith('worker') ? 'Worker 统计最近 15 分钟。' : '收到首次上报后显示检查结果。'}</small> : <small>通用回执，需在任务中配置上报。首次从创建计时，之后从上次结束计时，请预留调度余量。每个任务仅支持串行执行。</small>}
             {error && <span role="alert">{error}</span>}
-            <button className="border">{node ? '预览探针' : '预览任务'}</button>
+            <button className="border">{node ? '预览探针' : title ? '预览监控' : '预览任务'}</button>
           </> : <>
-            <b>{node ? node.host + ' · ' + node.name : plan.newProject ? '新建项目 · ' + plan.newProject : catalog.projects.find(p => p.id === plan.name)?.title} · {plan.title} · {sources[plan.operation]}</b>
+            <b>{node ? node.host + ' · ' + node.name : plan.standalone ? '独立监控' : plan.newProject ? '新建项目 · ' + plan.newProject : catalog.projects.find(p => p.id === plan.name)?.title} · {plan.title} · {sources[plan.operation]}</b>
             {plan.operation === 'pg_worker' && <small>{plan.expected ? '最长成功间隔 ' + plan.expected / 60 + ' 分钟' : '按需任务 · 空闲不告警'}</small>}
             {udp ? <span>检查 UDP 端口绑定。确认后 {plan.revision} 秒未上报将告警，无法据此判断公网可达性。</span> : measure ? <span>确认后 {plan.revision} 秒未上报将告警。{measure}达到 {plan.cursor} 时按策略检查。</span> : <span>确认后 {plan.revision / unit} {({1:'秒',60:'分钟',3600:'小时',86400:'天'})[unit]}内应开始，执行达到 {plan.cursor} 秒未结束将告警。只接收状态，不提交对话和输出。</span>}
-            <div className="row"><button type="button" className="border" onClick={() => set(null)}>返回</button><button className="primary">{node ? '确认接入探针' : '确认接入任务'}</button></div>
+            <div className="row"><button type="button" className="border" onClick={() => set(null)}>返回</button><button className="primary">{node ? '确认接入探针' : title ? '确认监控' : '确认接入任务'}</button></div>
           </>}
         </fieldset>
       </form>}

@@ -3,7 +3,7 @@ import { TreeStructure } from '@phosphor-icons/react'
 import { Requests } from './Requests.jsx'
 import { checkAdvice } from './checkAdvice.js'
 import { bindingProofs, scopeLabel } from './business.js'
-import { deskRows, deploymentGroups, signature, stamp, recommendedDraft, previewCoverage, reviseDraft } from './desk.js'
+import { pendingReview, deskRows, deploymentGroups, signature, stamp, recommendedDraft, previewCoverage, reviseDraft } from './desk.js'
 import { describe as resourceStatus, kinds, routes } from './discovery.js'
 import { Table, Topology } from './Discovery.jsx'
 
@@ -265,7 +265,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const hashes = baseline?.signatures === signatures ? baseline.values : null
   const known = new Set(desk.Seen)
   const soak = rows.filter(n=>n.bucket==='长测资源')
-  const pending = rows.filter((n) => ['待核对', '项目建议', '共享资源'].includes(n.bucket))
+  const pending = rows.filter(pendingReview)
   const reusable = rows.filter(n => n.bucket === '可复用检查')
   const dnsOnly = rows.filter(n => n.bucket === '仅解析记录')
   const uncertain = pending.filter(n => n.bucket === '待核对')
@@ -473,7 +473,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
             {sources.map((s) => (
               <div className="between" key={s.ID}>
                 <span>
-                  {s.label} · {s.domains.length} 个域名 · {new Date(s.Checked * 1000).toLocaleString()}{' '}
+                  {s.Snapshot.Alias || '连接'} #{(s.Snapshot.Connection || s.ID).slice(-8)} · {s.label} · {s.domains.length} 个域名 · {new Date(s.Checked * 1000).toLocaleString()}{' '}
                   {s.Issue ? '读取失败' : s.stale ? '需要更新' : ''}
                 </span>
                 <div className="row">
@@ -555,7 +555,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
             {Object.keys(suggested.Parents).length > 0 && ` · ${Object.keys(suggested.Parents).length} 组生产与测试环境`}
           </small>}
           <div className="row">
-            {uncertain.length > 0 && <button className="border" disabled={busy} onClick={() => {
+            {uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
               if (!picks.length && !tooMany && suggested.Picks.length) change(suggested)
               focus('待核对')
               search('')
@@ -617,7 +617,9 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
               {trial && <p className="warn">预览已失效，请重新预览。</p>}
               <div className={'reviewFlow'+(perHost?' hostReview':'')}>
                 <div className="row">
-                  <select aria-label="筛选候选" value={scope} onChange={(e) => focus(e.target.value)}>
+                  {perHost && scope==='待处理' && !filter && !!pending.length && <b>{pending.length} 项资源分 {groups.size} 组待确认</b>}
+                  <details><summary>筛选与发现记录 · {scope}</summary>
+                  <select aria-label="筛选候选"  value={scope} onChange={(e) => focus(e.target.value)}>
                     {Array.from(new Set([...categories.keys(), scope])).map((k) => (
                       <option key={k} value={k}>
                         {k} · {categories.get(k)?.length || 0}
@@ -632,7 +634,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   </small>
                   <button disabled={busy || !hashes || !inventory.length || inventory.length > 2048} onClick={() => run('seen')}>
                     记下所有来源 {inventory.length} 项
-                  </button></details>
+                  </button></details></details>
                 </div>
                 <small>
                   {scope === '仅解析记录' ? '解析记录可能指向内部服务。仅勾选允许公开检查的网址，再选择所属项目。'
@@ -686,13 +688,14 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                             {problem && <small>{problem}</small>}
                           </summary>
                           <div className="row">
+                            {chosen.length>0 && perHost && !invalid && <button className="primary" disabled={busy} onClick={()=>run('preview')}>预览已选 {picks.length} 项</button>}
                             {quick && catalog.projects.length>0 && <label className="quickOwner">
-                              {items.length>1 ? '一起归入' : '归入项目'}
+                              选择归属
                               <select value="" disabled={busy} onChange={e=>{if(e.target.value)choose(items,true,e.target.value)}}>
                                 <option value="">选择已有项目和环境</option>
                                 {catalog.projects.map(p=><option key={p.id} value={p.title}>{p.title}{p.stage==='production'?' · 生产':p.stage==='testing'?' · 测试':''}</option>)}
                               </select>
-                              <small>仅加入预览，确认后才开始监控。也可在下方逐项勾选。</small>
+                              <small>选择后可预览拓扑。暂不选择会保留待确认状态。</small>
                             </label>}
                             {chosen.length > 0 && items.length>1 && (
                               <form

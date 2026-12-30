@@ -52,7 +52,7 @@ export function PreviewPaths({ plan, schedule, cloud }) {
           <span>
             {row.reactivate ? '重新纳管' : row.reused ? '复用已有资源' : '新增'} · {schedule(row.checks)}
           </span>
-          <small>项目归属 · {row.projects.join('、')}</small>
+          <small>项目归属 · {row.projects.join('、') || '独立监控'}</small>
         </div>
       )}
       {cloud && (
@@ -103,6 +103,7 @@ export function Review({
   const [sync, toggle] = useState(false)
   const prior = catalog.projects.find((p) => p.id === project)
   const save = cloud || (sync && prior)
+  const standalone = project==='@standalone' && !!url && !snap && !owner
   const fresh = project === '+'
   const chosen = rows.filter((r) => selection.includes(r.domain) || url)
   const matches = chosen.length ? chosen : cloud ? rows : []
@@ -112,7 +113,7 @@ export function Review({
   const valid =
     (fresh
       ? title.trim() && !infrastructureName(title) && !catalog.projects.some((p) => p.title === title.trim())
-      : prior) &&
+      : standalone || prior) &&
     (url || selection.length || save)
   const expired = !!snap && Date.now() - loaded >= 600000
   const stale =
@@ -129,14 +130,14 @@ export function Review({
         if (review.plan) await request('web-cancel', { space, previewId: review.plan.id })
         preview(null)
       } else if (!review) {
-        const target = fresh ? { title: title.trim() } : { name: prior.id }
+        const target = standalone ? {} : fresh ? { title: title.trim() } : { name: prior.id }
         const generation = catalog.generation
         const sites = (url ? [url] : selection.map((d) => 'https://' + d)).map((targetURL) => ({
           ...target,
           target: targetURL,
         }))
-        const plan = sites.length ? (await request('web-preview', { space, generation, sites, operation })).Plan : null
-        preview({ plan, generation, target, name: prior?.title || title.trim() })
+        const plan = sites.length ? (await request('web-preview', { space, generation, sites, operation, standalone })).Plan : null
+        preview({ plan, generation, target, name: standalone ? '独立监控' : prior?.title || title.trim() })
       } else {
         const previewId = review.plan?.id
         if (save) {
@@ -152,7 +153,7 @@ export function Review({
             ? '平台响应超时，尚未更改监控。请重试确认，无需先换令牌。'
             : '平台暂时无法验证，请返回核对授权。未变更监控。')
         } else await request('web-confirm', { space, previewId })
-        done(review.name)
+        done(review.name,standalone ? (review.plan.rows.find((_,i)=>review.plan.web[i].kind==="site") || review.plan.rows[0]).key : '')
       }
     } catch (e) {
       if (e.status === 409) preview(null)
@@ -176,7 +177,7 @@ export function Review({
       {review ? (
         <>
           <small>
-            {review.target.title ? '确认后创建项目' : '加入已有项目'} ·{' '}
+            {standalone ? '不新建项目，保留已有归属' : review.target.title ? '确认后创建项目' : '加入已有项目'} ·{' '}
             {review.plan?.rows.filter((r) => !r.reused).length || 0} 项新资源 ·{' '}
             {review.plan?.rows.filter((r) => r.reused).length || 0} 项复用{save && ' · 同步平台并加密保存令牌'}
           </small>
@@ -317,6 +318,7 @@ export function Review({
               }}
             >
               <option value="">选择归属</option>
+              {!!url && !snap && !owner && <option value="@standalone">独立监控 · 保留已有归属</option>}
               <option value="+">确认时创建新项目</option>
               {catalog.projects.map((p) => (
                 <option key={p.id} value={p.id}>

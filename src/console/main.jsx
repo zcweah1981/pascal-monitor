@@ -667,6 +667,7 @@ function App() {
   const [modal, open] = useState(null)
   const [drawer, expand] = useState(false)
   const [branch, unfold] = useState('')
+  const workbench = useRef({})
   const profile = useRef(null)
   const [shortcuts, setShortcuts] = useState([])
   useEffect(() => {
@@ -688,6 +689,12 @@ function App() {
   }
   const [sourceNotice, setSourceNotice] = useState('')
   function go(p, focus = '', record = true, notice = '') {
+    if (record && page==='projects' && target && data?.Space)
+      history.replaceState({workbench:{...workbench.current}},'')
+    if (p!=='projects' || !focus || focus.startsWith('@impact/') || workbench.current.space!==data?.Space)
+      workbench.current={space:data?.Space}
+    if (!record && p==='projects' && history.state?.workbench?.space===data?.Space && data?.Space)
+      workbench.current={...history.state.workbench}
     setSourceNotice(notice)
     if (record) {
       const hash = data?.Space && focus && ['projects', 'resources', 'events', 'notifications', 'discovery'].includes(p)
@@ -833,7 +840,7 @@ function App() {
   const ready = !!data?.Role
   const manage = data?.Role !== 'viewer'
   function link(id, label = pages[id][0], focus = '', Icon = pages[id][1]) {
-    const section = ['@sources', '@manual'].includes(target) ? target : ''
+    const section = target === '@website' ? '@manual' : ['@sources', '@manual'].includes(target) ? target : ''
     const selected = page === 'devices' && focus === '@group/host' ||
       page === id && (id === 'discovery' ? section === focus :
         id === 'projects' ? !target : id !== 'resources' || (focus ? target === focus : !target.startsWith('@group/')))
@@ -975,7 +982,7 @@ function App() {
           <main className="content adminPage">
             <section className="between heading">
               <div>
-                <h1>{page === 'discovery' ? (!manage ? '发现结果' : target === '@sources' ? '外部平台' : target === '@manual' ? '手动接入' : target && !target.startsWith('@') ? '发现快照' : 'Agent 接入') : page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
+                <h1 hidden={page==='projects' && !!target}>{page === 'discovery' ? (!manage ? '发现结果' : target === '@sources' ? '外部平台' : target === '@website' ? '监控网址' : target === '@manual' ? '手动接入' : target && !target.startsWith('@') ? '发现快照' : 'Agent 接入') : page === 'resources' && target.startsWith('@group/') ? resourceGroups[target.slice(7)]?.[0] || '资源' : pages[page][0]}</h1>
                 {!['daily','discovery','projects'].includes(page) && <p>
                   {space.Title} ·{' '}
                   {
@@ -1020,7 +1027,7 @@ function App() {
             {['daily', 'events', 'policy', 'notifications', 'discovery', 'projects', 'resources', 'probes'].includes(
               page,
             ) ? (
-              <CatalogPage
+              <CatalogPage workbench={workbench.current}
                 setShortcuts={setShortcuts}
                 reloadDevices={() => refresh(data.Space)}
                 rescan={rescan}
