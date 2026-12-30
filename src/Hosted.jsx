@@ -16,6 +16,12 @@ const platforms = {
   digitalocean: ['DigitalOcean DNS', '区域域名', '填写托管区域的根域名，使用仅有 domain:read 权限的令牌。读取前 200 条记录。', 'https://cloud.digitalocean.com/account/api/tokens'],
   dns: ['Cloudflare DNS', 'Zone ID', '限定站点，选择 Zone · Read 和 DNS · Read。读取前 100 条记录，仅使用 A、AAAA 和 CNAME 主机名。', cf],
 }
+export function providerGroup(provider) {
+  if (['dns','digitalocean'].includes(provider)) return 'DNS'
+  if (['supabase','supabase_public','database'].includes(provider)) return '数据服务'
+  return '云部署'
+}
+
 export function expiry(app) {
   const end = app.Snapshot.TokenExpires
   if (!end || app.Issue === 'denied') return ''
@@ -150,12 +156,13 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   const editable = data.Role !== 'viewer'
   const [team,setTeam]=useState(false)
   const [alias,note]=useState('')
-  const [group,filterGroup]=useState('全部')
+  const [localGroup,setLocalGroup]=useState('全部')
+  const group=connect?.group || localGroup, filterGroup=connect?.filterGroup || setLocalGroup
   const [match,search]=useState('')
   const apps = (catalog.hosted || []).filter(a => !project || a.Project === project.id)
   const connections=new Map()
   for (const a of apps) {
-    const kind=['dns','digitalocean','dnspod','alidns'].includes(a.Provider)?'DNS':['supabase','supabase_public','database'].includes(a.Provider)?'数据服务':'云部署'
+    const kind=providerGroup(a.Provider)
     if (!project && group!=='全部' && group!==kind) continue
     const id=a.Snapshot.Connection || a.ID
     if (!project && ![platforms[a.Provider][0],id,a.Snapshot.Alias,a.Snapshot.Name,a.Snapshot.Label,catalog.projects.find(p=>p.id===a.Project)?.title].join(' ').toLowerCase().includes(match.trim().toLowerCase())) continue
@@ -217,7 +224,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       </div>
       {step === 1 && <>
         <label>来源平台<select value={provider} onChange={e => {pick(e.target.value); reset(1)}}>
-          {Object.entries(platforms).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
+          {Object.entries(platforms).filter(([id])=>!connect?.group || group==='全部' || providerGroup(id)===group).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
         </select></label>
         {connect && <label>账号备注（可选，空间成员可见）<input maxLength={48} placeholder="例如：工作室，勿填写密钥" value={alias} onChange={e=>note(e.target.value)}/></label>}
         {provider === 'database' ? <p><ShieldCheck /> {guide}</p> : <>
@@ -293,14 +300,15 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
-        <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || platforms[app.Provider][0]+' · 连接 #'+id.slice(-8)}</b>
-          <small>{platforms[app.Provider][0]} · {app.Snapshot.Label}</small></span><span>{app.Snapshot.Name}</span>
-          <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)||'已连接'}</strong></summary>
-        <small>连接 #{id.slice(-8)} · {platforms[app.Provider][0]}</small>
+        <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || app.Snapshot.Name || owner?.title || platforms[app.Provider][0]}</b>
+          <small>{platforms[app.Provider][0]} · {app.Snapshot.Label}</small></span><span>{app.Snapshot.Alias ? app.Snapshot.Name : owner?.title || app.Snapshot.Domains?.[0]}</span>
+          <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'同步正常':'等待同步')}</strong></summary>
+        <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':'已连接'} · {platforms[app.Provider][0]} · 连接 #{id.slice(-8)}</small>
+        {items.length>1 && <small>此连接包含 {items.length} 项服务 · {items.map(a=>a.Snapshot.Name).join('、')}</small>}
         <small>已接入范围 · {app.Snapshot.ScopeLabel && app.Snapshot.ScopeLabel+' · '}{app.Snapshot.Name} · {app.Snapshot.Label}</small>
         {app.Provider!=='database' && <small>授权期限 · {app.Snapshot.TokenExpires ? date(app.Snapshot.TokenExpires*1000) : '平台未提供可核实的到期时间'}</small>}
         <div className="hostedBody">
-          <small>{owner?.title} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
+          <small>{owner?.title} · 同步状态与网站健康分别检查 · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
             {app.Issue === 'limited' && app.Attempted > 0 && <small>最近尝试 {date(app.Attempted*1000)} · 最早重试 {date((app.Attempted+900)*1000)}</small>}</span>}
           {!project && !demo && editable && !step && !removing && app.Provider !== 'database' &&
@@ -315,7 +323,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       </details>
       })
       return items.length===1 ? rows : <details key={id}>
-        <summary>{platforms[first.Provider][0]} · {first.Snapshot.Alias || '连接'} #{id.slice(-8)} · {items.length} 项服务 · {items.filter(a=>a.Issue||expiry(a)).length} 项需核对</summary>{rows}
+        <summary>{platforms[first.Provider][0]} · {first.Snapshot.Alias || first.Snapshot.Name} · {items.length} 项服务 · {items.filter(a=>a.Issue||expiry(a)).length} 项需核对</summary>{rows}
       </details>
     })}
   </section>

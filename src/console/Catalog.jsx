@@ -785,7 +785,7 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
               query={query}
               node={node}
               set={select}
-              siteFocus={siteFocus} siteMap={!!project} coverage={coverageByKey}
+              events={catalog.events} siteFocus={siteFocus} siteMap={!!project} coverage={coverageByKey}
               proofs={proofs}
               detail={() => { select(node.key); openView('明细表', node) }}
             >

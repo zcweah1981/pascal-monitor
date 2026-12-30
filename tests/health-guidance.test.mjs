@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { observing, registrarLabel } from '../src/console/projectHealth.js'
 import { describe } from '../src/console/discovery.js'
 import { projectEffects, coverageMap, nodeImpact } from '../src/console/topologyHealth.js'
 import { checkAdvice, planScope, pressurePeers, explainIssue } from '../src/console/checkAdvice.js'
@@ -69,4 +70,21 @@ test('异常只列同机同期有效 CPU 样本，恢复事件不套当前指标
   assert.deepEqual(pressurePeers(host,catalog,{Ended:12}),[])
   assert.match(explainIssue({...host,latest:{Text:'根分区 等待回落至 85% 或以下',State:'warn',Disk:87}}),/回落.*镜像/)
   assert.match(explainIssue({...a,kind:'site',latest:{State:'bad',Code:503}}),/上游/)
+})
+
+test('恢复观察只接受同一检查告警之后的新鲜成功采样',()=>{
+  const n=res('api','site'), e={Rule:'check',Key:'api',Opened:99}
+  assert.equal(observing(e,n),true)
+  for(const patch of [{Ended:101},{Key:'other'},{Opened:100},{Rule:'memory'}])
+    assert.equal(observing({...e,...patch},n),false)
+  for(const patch of [{Replayed:true},{State:'offline'},{At:98}])
+    assert.equal(observing(e,{...n,latest:{...n.latest,...patch}}),false)
+  assert.equal(observing(e,{...n,firstPending:true}),false)
+})
+
+test('注册商缺失时区分等待查询、未核实与平台子域名',()=>{
+  assert.equal(registrarLabel({}),'等待注册信息查询')
+  assert.equal(registrarLabel({registration:{Checked:1,State:'unknown'}}),'注册信息未核实')
+  assert.equal(registrarLabel({registration:{Source:'provider'}}),'平台托管子域名')
+  assert.equal(registrarLabel({public:{registrar:'Example'}}),'Example')
 })

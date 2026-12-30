@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { TreeStructure, Planet, Code, Globe, LockKey, Plugs, Database, Clock, Robot, CheckCircle, TerminalWindow } from '@phosphor-icons/react'
 import { JobEntry } from '../Jobs'
-import { Hosted } from '../Hosted'
+import { Hosted, providerGroup } from '../Hosted'
 import { infrastructureName } from './discovery.js'
 import { additions } from './findings.js'
 import { Review } from './Review.jsx'
@@ -53,7 +53,12 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
       live = false
     }
   }, [data, request])
+  const [group,filterGroup]=useState('全部')
+  const category=cloud?group:'全部'
+  const matchesGroup=a=>category==='全部' || providerGroup(a.Provider)===category
   const sources = savedSources(desk)
+  const scopedApps=(catalog.hosted || []).filter(matchesGroup)
+  const scopedSources=sources.filter(matchesGroup)
   const hostPending = new Map()
   if (desk && !home && !manualPage && !cloud)
     for (const n of deskRows(catalog,scans,sources,desk))
@@ -78,7 +83,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   },[tab,choice,desk,scans.length])
   const hasSources = sources.length > 0 || active.length > 0
   const pending = sources.filter((s) => !s.stale)
-  const fresh = additions(catalog, pending)
+  const fresh = additions({...catalog,hosted:scopedApps}, pending.filter(matchesGroup))
   async function collect(binding, digest, targets) {
     if (!desk) throw Error('请先刷新工作台。')
     let current = desk
@@ -131,9 +136,9 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
     <Review {...{ catalog, data, request, schedule, stacks, done, pending, collect }} {...props} />
   )
   const connect = {
-    review, collect,
+    review, collect, group:category, filterGroup,
     provider: ['database', 'dns', 'digitalocean', 'vercel', 'railway', 'supabase', 'pages'].includes(mode) ? mode : '',
-    open: () => open('vercel'),
+    open: () => open(category==='DNS'?'dns':category==='数据服务'?'supabase':'vercel'),
     close: () => open(''),
   }
   function attach(id, domain) {
@@ -225,7 +230,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
           <details><summary>其他方式</summary><button onClick={() => open('manual')}>手动创建空项目</button></details>
         </> : cloud ? <>
           <div className="addSource">
-            <button className="primary" onClick={() => open('vercel')}>＋ 新增</button>
+            <button className="primary" onClick={connect.open}>＋ 新增</button>
           </div>
           {!sources.length && !catalog.hosted?.length && <p>还没有连接云平台或 DNS 账号。</p>}
           {!!catalog.hosted?.length && <Hosted {...{ catalog, data, request, reload, go, attach, connect }} />}
@@ -288,8 +293,8 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
             查看项目拓扑 · {p.title}
           </button>)}
         </section>}
-        {desk ? (cloud ? !!sources.length || !!fresh.length : hasSources) && (
-          <Desk sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
+        {desk ? (cloud ? !!sources.length || !!fresh.length || category!=='全部' : hasSources) && (
+          <Desk platformScope={category==='全部'?null:{category,sources:scopedSources,domains:new Set(fresh.map(r=>r.domain))}} sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}

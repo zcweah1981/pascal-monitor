@@ -1,4 +1,5 @@
 import { JobEvidence, ReceiptHealth } from '../Jobs'
+import { registrarLabel } from './projectHealth.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { resourceCategory, resourceGroups } from './resourceGroups.js'
 import { origin, describe, evidence, impactPaths, kinds } from './discovery.js'
@@ -14,6 +15,7 @@ const phases = { open: '待处理', ack: '已确认', resolved: '已恢复', dis
 function readings(n, device) {
   const scope={health_udp:'本地 UDP 绑定不代表远端可达',health_http:'仅指定 HTTP 路径',health_tcp:'仅 TCP 连接，不代表应用或数据库查询正常',postgres:'只读查询响应'}[n.job?.Source]
   const cert=n.latest?.Certificate
+  const tlsPending=n.latest?.State==='ok' && !cert ? '等待下次证书检查补充' : '暂无验证信息'
   const options=n.public?.options
   const dns=n.dns
   const providers=n.dnsHosts?.map(p=>p==='dns'?'Cloudflare':'DigitalOcean') || []
@@ -93,11 +95,12 @@ function readings(n, device) {
       return [
         ['验证域名', n.name.split(':')[0]],
         ['TLS 端口',options?.port || 443],
-        ['域名匹配',cert?'匹配':v.Text || '待验证'],
+        ...(v.Seconds ? [['检查频率',v.Seconds===86400?'每天':'每 '+v.Seconds+' 秒']] : []),
+        ['域名匹配',cert?'匹配':v.State==='bad'?v.Text || '验证失败':tlsPending],
         ['证书剩余', unit(v.Days, ' 天')],
-        ['签发机构',cert?.Issuer || '暂无验证信息'],
-        ['覆盖域名',cert?.Names?.length ? cert.Names.join('、')+(cert.More?' 等，另有 '+cert.More+' 个':'') : '暂无验证信息'],
-        ['协议',cert?.Protocol || '待验证'],
+        ['签发机构',cert?.Issuer || (cert?'证书未提供':tlsPending)],
+        ['覆盖域名',cert?.Names?.length ? cert.Names.join('、')+(cert.More?' 等，另有 '+cert.More+' 个':'') : tlsPending],
+        ['协议',cert?.Protocol || tlsPending],
         ...(cert?.From ? [['生效时间',when(cert.From)]] : []),
         ...(v.ChangedAt ? [['检测到证书变化',when(v.ChangedAt)]] : []),
         ['证书到期（UTC）', v.TLSExpires ? new Date(v.TLSExpires * 1000).toISOString().slice(0, 16).replace('T', ' ') : '未知'],
@@ -105,11 +108,12 @@ function readings(n, device) {
       ]
     case 'domain':
       return [
-        ['注册商',n.public?.registrar || (n.registration?.Source==='provider'?'平台托管子域名':'注册局未提供')],
+        ['注册商',registrarLabel(n)],
         ...(n.public?.registered ? [['注册日期',when(n.public.registered)]] : []),
         ['DNS 授权来源', providers.length ? providers.join('、')+' · 同名记录' : '未核实'],
-        ['记录类型',options?.record || '自动 · A / AAAA'],
-        ['解析目标',dns?.Answers?.length ? dns.Answers.join('、')+(dns.Extra?' 等，另有 '+dns.Extra+' 个':'') : '暂无有效结果'],
+        ['检查方式',options?.record ? '指定 '+options.record : '自动 · A / AAAA'],
+        ['记录类型',dns?.Answers?.length ? options?.record || [...new Set(dns.Answers.map(x=>x.includes(':')?'AAAA':'A'))].sort().join('、') : '尚无记录详情'],
+        ['解析目标',dns?.Answers?.length ? dns.Answers.join('、')+(dns.Extra?' 等，另有 '+dns.Extra+' 个':'') : dns?.State==='ok'?'解析正常，等待下一次采样补充地址':dns?.Text || '等待首次解析'],
         ...(options?.expected ? [['预期包含',options.expected]] : []),
         ...(dns?.ChangedAt ? [['检测到解析变化',when(dns.ChangedAt)]] : []),
         ['DNS 检查', n.dns?.Text || '待验证'],

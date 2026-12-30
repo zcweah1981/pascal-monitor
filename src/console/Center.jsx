@@ -445,7 +445,7 @@ function ExplainIncident({ event, target, projects, entries, go }) {
   </div>
 }
 
-export function Impact({ event, catalog, go }) {
+export function Impact({ event, catalog, go, embedded, located }) {
   const nodes = new Map(catalog.resources.map((n) => [n.key, n]))
   const { incoming, target, context, impacted, projects, entries, compare } = incidentScope(event, catalog, nodes)
   const signals = [...context, event.Key].map(k => nodes.get(k)).filter(Boolean)
@@ -462,8 +462,8 @@ export function Impact({ event, catalog, go }) {
   return (
     <section className="event impactPanel">
       <div className="between">
-        <h2>故障影响分析</h2>
-        {!!target?.projects.length && <button className="border" onClick={() => go('projects', event.Key)}>
+        {!embedded && <h2>故障影响分析</h2>}
+        {!located && !!target?.projects.length && <button className="border" onClick={() => go('projects', event.Key)}>
           定位拓扑
         </button>}
       </div>

@@ -819,6 +819,14 @@ async function flow(browser) {
       access:{Provider:'vercel',Scope:'team',Token:'test-fixture'},generation:c.generation})
     const original = (await catalog()).hosted[0].ID
     await nav(page,'外部平台')
+    const group = name=>page.locator('.platformSearch').getByRole('button',{name,exact:true})
+    await group('DNS').click()
+    await page.getByText('没有匹配的授权').waitFor()
+    assert.equal(await page.locator('.desk:visible').count(),0)
+    await click('＋ 新增')
+    assert.equal(await page.getByLabel('来源平台').inputValue(),'dns')
+    await page.locator('.hosted').getByRole('button',{name:'取消',exact:true}).first().click()
+    await group('全部').click()
     for (const [name,providers] of [['Cloudflare DNS',['dns','digitalocean']],['Vercel',['vercel','railway','pages','workers','supabase']]]) {
       await click('＋ 新增')
       const choice = page.getByLabel('来源平台')
@@ -911,12 +919,14 @@ async function flow(browser) {
         const incident = page.locator('.incidentSteps').first()
         await incident.locator('summary').first().click()
         await button(incident,'性能变化').click()
+        await incident.getByText('影响分析',{exact:true}).click()
         await incident.locator('.impactPanel').waitFor()
         await button(incident,'确认告警').click()
         await button(incident,'确认告警').waitFor({state:'hidden'})
         return
       }
       await page.locator('.briefIssues .issueLine').first().click()
+      await page.locator('.incidentSteps[open] summary').filter({hasText:'影响分析'}).click()
       await page.locator('.incidentSteps .impactPanel').waitFor()
       await click('处理与投递记录')
       const panel = page.locator('.impactPanel')
@@ -1281,6 +1291,7 @@ async function flow(browser) {
       await layout(page)
       await click('上一页')
       await page.locator('.briefIssues .issueLine').first().click()
+      await page.locator('.incidentSteps[open] summary').filter({hasText:'影响分析'}).click()
       await page.locator('.incidentSteps .impactPanel').waitFor()
       await click('处理与投递记录')
       await page.locator('.impactPanel').waitFor()
@@ -1301,6 +1312,7 @@ async function flow(browser) {
     await nav(page,'今日简报')
     stage = 'event drilldown'
     await page.locator('.briefIssues .issueLine').first().click()
+    await page.locator('.incidentSteps[open] summary').filter({hasText:'影响分析'}).click()
     await page.locator('.incidentSteps .impactPanel').waitFor()
     await click('处理与投递记录')
     await page.locator('.impactPanel').waitFor()

@@ -258,7 +258,22 @@ function Trial({ existing, catalog, titles, sources, pending, options, rows, dra
   )
 }
 
-export function Desk({ sourceHost, desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page, finish }) {
+function CandidateMap({items, scans, selected}) {
+  const [key,pick]=useState('')
+  const candidates=items.map(n=>({...n,projects:selected.get(n.key)?.Projects || n.titles || []}))
+  const keys=new Set(items.map(n=>n.key))
+  const edges=scans.flatMap(({scan})=>scan.graph.edges || []).filter(e=>keys.has(e.from) && keys.has(e.to))
+  const graph={candidates,edges}
+  const node=candidates.find(n=>n.key===key) || candidates.find(n=>n.kind==='site') || candidates[0]
+  return <>
+    <small>来源 · {unique(items.map(n=>n.source)).join('、')}</small>
+    {items.length>1 && <><b>候选拓扑</b><small>仅显示本组发现的资源与已有连线，勾选后预览实际监控范围。</small>
+      <Topology scan={{graph,trial:true,states:{}}} model={routes(graph)} node={node} query="" set={pick}/>
+    </>}
+  </>
+}
+
+export function Desk({ platformScope, sourceHost, desk, update, sources, scans, data, request, catalog, reload, go, rescan, collected, page, finish }) {
   const heading = React.useRef(null)
   useEffect(() => {
     if (collected) heading.current?.scrollIntoView({block: 'center'})
@@ -270,7 +285,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
     focus('待处理')
     search('')
     preview(null)
-  }, [sourceHost])
+  }, [sourceHost,platformScope?.category])
   const [local, set] = useState(null)
   const [editing, baseVersion] = useState(null)
   const [trial, preview] = useState(null)
@@ -278,13 +293,15 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const [error, warn] = useState('')
   const [notice, tell] = useState('')
   const [filter, search] = useState('')
+  const [expanded,expand]=useState('')
   const [link, edit] = useState({})
   const [forget, ask] = useState('')
   const [scope, focus] = useState('待处理')
   const [baseline, mark] = useState(null)
   const inventory = deskRows(catalog, scans, sources, desk)
   const scoped = sourceHost && sourceHost !== '@results'
-  const visible = n => !scoped || all || (sourceHost === '@sources' ? !n.host : n.host === sourceHost)
+  const visible = n => !scoped || all || (sourceHost === '@sources' ? !n.host && (!platformScope ||
+    (n.kind==='platform' ? platformScope.sources.some(s=>'cloud:'+s.ID===n.key) : platformScope.domains.has(n.name))) : n.host === sourceHost)
   const rows = inventory.filter(visible)
   const signatures = JSON.stringify(inventory.map(signature))
   useEffect(() => {
@@ -314,7 +331,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   const tooMany = suggested.Picks.length > 512 || suggested.Picks.filter(p => p.Key.startsWith('https://')).length > 32 ||
     unique(suggested.Picks.map(p => p.Host)).length > 32
   const useRecommended = sourceHost && sourceHost!=='@sources' && !all && !trial && !local &&
-    !desk.Draft.Picks?.length && !tooMany && !!suggested.Picks.length && scope==='待处理' && !filter
+    !desk.Draft.Picks?.length && !tooMany && !!suggested.Picks.length
   const draft = useRecommended ? suggested : local || desk.Draft
   const picks = draft.Picks || [],
     parents = draft.Parents || {},
@@ -501,12 +518,16 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
     if (items.every(n=>!n.stale && !n.problem && n.titles.length && !n.changed)) return 0
     return redirectOwner(items,catalog.projects) ? 1 : 2
   }
+  const shownKeys=new Set([...groups.values()].flat().map(n=>n.key))
+  const hiddenPicks=picks.filter(p=>!shownKeys.has(p.Key)).length
+  const emptyHost=perHost && scope==='待处理' && !pending.length && !picks.length && !filter
   const remaining = pending.filter(n=>!selected.has(n.key)).length
   const monitored = perHost ? catalog.resources.filter(n => n.host === sourceHost && n.checks?.length && !n.lifecycle) : []
   const hostTabs = perHost && <div className="scanTabs" aria-label="发现状态">
     {[['待处理', '待确认', pending], ['已纳入监控', '已纳入监控', monitored], ['已暂缓', '已暂缓', deferred]].map(([id, title, items]) =>
       <button key={id} aria-pressed={scope === id} onClick={() => { focus(id); search('') }}>{title} · {items.length} 项</button>)}
   </div>
+  if (platformScope && !all && !platformScope.sources.length && !platformScope.domains.size) return null
   if (perHost && scope === '已纳入监控') return <section className="desk">
     {hostTabs}
     <input type="search" aria-label="搜索已监控资源" placeholder="搜索资源或项目" value={filter} onChange={e => search(e.target.value)} />
@@ -517,12 +538,12 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
   </section>
   return (
     <section className="desk">
-      {sourceHost === '@sources' && !!sources.length && !validTrial && (
+      {sourceHost === '@sources' && !!(platformScope && !all ? platformScope.sources : sources).length && !validTrial && (
           <section className="taskSummary">
             <h2>来源与增量更新</h2>
             {notice && <p role="status">{notice}</p>}
             {error && <p role="alert" className="red">{error} <button onClick={() => run('load')}>重新读取</button></p>}
-            {sources.map((s) => (
+            {(platformScope && !all ? platformScope.sources : sources).map((s) => (
               <div className="between" key={s.ID}>
                 <span>
                   {s.Snapshot.Alias || '连接'} #{(s.Snapshot.Connection || s.ID).slice(-8)} · {s.label} · {s.domains.length} 个域名 · {new Date(s.Checked * 1000).toLocaleString()}{' '}
@@ -556,14 +577,15 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
         {perHost ? hostTabs : <h2 ref={heading}>
           <TreeStructure /> {(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
         </h2>}
-        {scoped && !validTrial && <button className="border" onClick={() => { if (useRecommended) change(suggested); showAll(!all); focus('待处理'); search('') }}>
+        {scoped && !validTrial && !emptyHost && <button className="border" onClick={() => { if (useRecommended) change(suggested); showAll(!all); focus('待处理'); search('') }}>
           {all ? '仅看当前来源' : '合并核对所有来源'}
         </button>}
       </div>
       {!validTrial && outside &&
         <p role="status">草稿包含其他来源的资源。请合并核对所有来源后再预览。</p>}
       {collected && !notice && !validTrial && <small role="status">{collected}</small>}
-      {!validTrial && !!(!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
+      {!validTrial && !outside && !!hiddenPicks && <small role="status" className="warn">筛选外已选 {hiddenPicks} 项。预览包含全部 {picks.length} 项选择。 <button onClick={()=>{focus('待处理');search('')}}>返回待确认</button></small>}
+      {!emptyHost && !validTrial && !!(!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
         <div className={perHost?'hostHints':'taskSummary'}>
           {!perHost && <div className="between">
             <b>{pending.length
@@ -595,7 +617,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
             </details>
           })}
           {!!picks.length && (!perHost || canSwitch) && <div className="row">
-            {!perHost && <button className="primary" disabled={busy || !!invalid} onClick={()=>run('preview',useRecommended?{proposal:suggested}:{})}>预览已选项目</button>}
+            {!perHost && <button className="primary" disabled={busy || !!invalid || outside} onClick={()=>run('preview',useRecommended?{proposal:suggested}:{})}>预览已选项目</button>}
             {!perHost && <small>待确认中还有 {remaining} 项未选，可展开调整。</small>}
             {!!canSwitch && <button disabled={busy} onClick={()=>{
               const withTests = matchesDraft(recommend(false))
@@ -609,7 +631,6 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
           </small>}
           <div className="row">
             {uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
-              if (useRecommended) change(suggested)
               focus('待核对')
               search('')
             }}>只看待核对 · {uncertain.length}</button>}
@@ -649,7 +670,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
               <div className={'reviewFlow'+(perHost?' hostReview':'')}>
                 <div className="row">
                   {perHost && scope==='待处理' && !filter && !!pending.length && <b>{groups.size} 组待确认{useRecommended && ` · 按推荐预选 ${picks.length} 项`}</b>}
-                  <details><summary>筛选与发现记录 · {scope}{failedRuns.length>0 && <span className="warn"> · 快照中 {failedRuns.length} 项任务失败（非实时）</span>}</summary>
+                  <details><summary>筛选与发现记录 · {scope}</summary>{failedRuns.length>0 && <span className="warn"> · 快照中 {failedRuns.length} 项任务失败（非实时）</span>}
                   <div className="row">
                     {desk.Reviewed>0 && !!changes.length && <button onClick={()=>focus('新增或变更')}>查看 {changes.length} 项新增或变更</button>}
                     {!!failedRuns.length && <button onClick={()=>{focus('任务失败');search('')}}>查看失败任务</button>}
@@ -671,14 +692,14 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                     记下所有来源 {inventory.length} 项
                   </button></details></details>
                 </div>
-                <small>
+                {!emptyHost && <small>
                   {scope === '仅解析记录' ? '解析记录可能指向内部服务。仅勾选允许公开检查的网址，再选择所属项目。'
                     : scope === '任务失败' || scope === '单次任务'
                     ? '这里显示发现时的执行结果。勾选任务并确认项目后，才会持续检查失败和恢复。漏跑判断需另外配置预期周期。'
                     : scope === '待处理' && pending.length && uncertain.length === pending.length
                     ? '展开核对归属。未选择的资源保留在这里，不会开启监控。'
                     : '展开项目核对资源，勾选后可一起预览拓扑。'}
-                </small>
+                </small>}
                 {(!perHost || groups.size>5 || filter) && <input
                   type="search"
                   placeholder="筛选项目、主机、域名或类型"
@@ -691,7 +712,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   ))}
                 </datalist>
                 <div className="reviewList">
-                  {!groups.size && <p>暂无匹配的新增资源。可检查来源状态，或继续接入。</p>}
+                  {!groups.size && <p>{emptyHost?'本次没有发现需要确认的新资源。':'暂无匹配的新增资源。可检查来源状态，或继续接入。'}</p>}
                   {[...groups]
                     .sort(
                       ([a, left], [b, right]) =>
@@ -716,7 +737,12 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                       return (
                         <React.Fragment key={scope + name}>
                         {heading && <h4>{['已有归属','有跳转依据，建议确认','需要你判断'][tier(items)]}</h4>}
-                        <details name="candidate-project" className={perHost?'candidateCard':''}>
+                        <details name="candidate-project" onToggle={e=>{
+                          if (e.target!==e.currentTarget) return
+                          const id=scope+name
+                          if (e.currentTarget.open) expand(id)
+                          else expand(old=>old===id?'':old)
+                        }} className={perHost?'candidateCard':''}>
                           <summary>
                             {!name.startsWith('待确认归属') && !!eligible.length && <input type="checkbox" aria-label={'选择 ' + name} disabled={busy}
                               checked={eligible.length > 0 && eligible.every(n => selected.has(n.key))}
@@ -734,6 +760,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                               {problem && <small>{problem}</small>}
                             </>}
                           </summary>
+                          {expanded===scope+name && scope==='待处理' && !items[0].batch && <CandidateMap {...{items,scans,selected}}/>}
                           {perHost && problem && <small>{problem}</small>}
                           <div className="row">
                             {quick && <OwnerChoice {...{items,chosen,assigned,choose,busy}} projects={catalog.projects}/>}
@@ -957,7 +984,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                     ))}
                   </details>
                 )}
-                <div className={perHost?'row decisionBar':'row'}>
+                {!emptyHost && <div className={perHost?'row decisionBar':'row'}>
                   {perHost && <div><b>{useRecommended?'按推荐预选 '+suggested.Picks.length:'已选 '+picks.length} 项{picks.length>0 && ' · '+titles.length+' 个项目范围'}</b>
                     <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
                       {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
@@ -965,7 +992,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                   <button hidden={perHost && !local} disabled={busy || !local} onClick={() => run('save')}>
                     保存草稿
                   </button>
-                  <button className="primary" disabled={busy || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
+                  <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
                     {perHost?'预览并确认':'批量预览拓扑'}
                   </button>
                   <small>
@@ -975,7 +1002,7 @@ export function Desk({ sourceHost, desk, update, sources, scans, data, request, 
                         ? '直接预览即可，稍后继续可保存草稿。'
                         : '确认前不会开启监控。'}
                   </small>
-                </div>
+                </div>}
               </div>
             </>
           )}

@@ -3,7 +3,7 @@ import { ArrowRight } from '@phosphor-icons/react'
 import { useTable } from '../prototype/Table.jsx'
 import { Topology } from './Discovery.jsx'
 import { kinds, routes, siteBranches } from './discovery.js'
-import { projectReadings, referenceGrade, siteReading } from './projectHealth.js'
+import { observing, projectReadings, referenceGrade, siteReading } from './projectHealth.js'
 import { IncidentBody, MetricCells, Trend, summary, when } from './Monitor.jsx'
 import { groups, local, Candidates } from './Center.jsx'
 import { JobEvidence } from '../Jobs'
@@ -256,14 +256,14 @@ function Timeline({ workbench, backToTrend, focus, board, list, query, jump, cat
       }
       return <details className="incidentSteps" key={last.ID} name="incident" open={active===last.ID}
         onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
-        <summary className="focusIncident"><span><b>{title}</b><small>{last.Name || node?.name || '历史资源'} · {when(steps.at(-1).At)} — {when(last.At)}</small></span><b className={last.Action.includes('恢复')?'good':'warn'}>{last.Action}</b></summary>
+        <summary className="focusIncident"><span><b>{title}</b><small>{last.Name || node?.name || '历史资源'} · {when(steps.at(-1).At)} — {event && !event.Ended?'至今':when(last.At)}</small></span><b className={last.Action.includes('恢复')?'good':'warn'}>{observing(event,node)?'恢复观察中':last.Action}</b></summary>
       {title==='网站跳转检查失败' && <p>跳转未得到预期结果。仅凭这次检查无法认定数据库或其他入口故障。</p>}
       {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit,reload}}>{tree}</IncidentBody> : tree()}
       </details>
       }
       const last=batch[0][0]
       return batch.length===1 ? episode(batch[0]) : <details key={last.ID} open={batch.some(steps=>steps[0].ID===active)}>
-        <summary>{last.Name || nodes.get(last.Key)?.name} · {batch[0].at(-1).Message || rules[last.Rule]} · {batch.length} 次 · 最近{last.Action} {when(last.At)}</summary>
+        <summary>{last.Name || nodes.get(last.Key)?.name} · {batch[0].at(-1).Message || rules[last.Rule]} · 所选时段内反复发生 {batch.length} 次 · 最近{last.Action} {when(last.At)}</summary>
         {batch.map(episode)}
       </details>
     })}
@@ -533,6 +533,8 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
   const waiting = services.filter(n => !n.latest?.At)
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
+  const watched = incidents.filter(e=>observing(e,index.get(e.Key)))
+  const focusedEvent = incidents.find(e=>e.Key===focus)
   const outside = incidents.filter(e=>(!focus || e.Key===focus) && !board?.Timeline?.some(t=>t.ID===e.ID))
   function priority(n) {
     if (incidents.some(e=>e.Key===n.key) || ['异常','外部异常'].includes(summary([n]))) return 6
@@ -576,7 +578,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
               jump(null)
               collapse('')
               compare('')
-              openView(t,t==='事件记录'?undefined:index.get(focus))
+              openView(t,index.get(focus))
             }}
           >
             {tabs[t]}
@@ -603,11 +605,12 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
           {view === '拓扑图' && <div className="between scanGroups">
             <div>
               {!!services.length && <strong>公网入口 · {status==='访问偏慢'?services.length+' 个均可访问，'+slowCount+' 个偏慢':status} </strong>}
-              {!!inside.length && <strong>内部服务 · {internal}</strong>}
+              {!!inside.length && <strong>内部服务 · {internal==='正常' && watched.some(e=>inside.includes(index.get(e.Key)))?'恢复观察中':internal}</strong>}
               {!services.length && !inside.length && <strong>{recent.length} / {monitored.length} 项检查有读数</strong>}
+              {focusedEvent && <p className="warn">{index.get(focus).name} · {focusedEvent.Message} · {observing(focusedEvent,index.get(focus))?'当前读数已回落，等待连续检查确认恢复':'有活动告警'}</p>}
               {!!waiting.length && <p role="status">已接入，等待首次网站检测 · {waiting.map(n => n.name).join('、')}。解析、证书和访问结果分别更新。</p>}
             </div>
-            <button onClick={() => openView('事件记录',index.get(incidents[0]?.Key || focus))}>查看事件 {!!incidents.length && ' · '+incidents.length} <ArrowRight /></button>
+            <button onClick={() => openView('事件记录',index.get(focusedEvent?.Key || incidents[0]?.Key || focus))}>查看事件 {!!incidents.length && ' · '+incidents.length} <ArrowRight /></button>
           </div>}
           {policy && <Strategy {...{ board, project, list, data, request, reload }} />}
           {(view === '事件记录' || replay) && (
@@ -662,7 +665,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
                 {visible.map(n => <React.Fragment key={n.key}>
                 <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}
                   onClick={() => {collapse(metric===n.key ? n.key : '');openView('性能',n);compare('')}}>
-                  <MetricCells node={n} policy={board.Effective?.[n.key]} alert={incidents.some(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
+                  <MetricCells node={n} policy={board.Effective?.[n.key]} alert={incidents.find(e=>e.Key===n.key)} open={n===resource && metric!==null}/>
                 </button>
                 {n === resource && metric !== null && <div className="metricBody">
                 <div className="between">

@@ -1,6 +1,6 @@
 import { Topology } from './Discovery.jsx'
 import { routes } from './discovery.js'
-import { projectNodes, projectReadings, summary, siteReading, referenceGrade } from './projectHealth.js'
+import { observing, projectNodes, projectReadings, summary, siteReading, referenceGrade } from './projectHealth.js'
 export { summary } from './projectHealth.js'
 import { jobFields, jobValue, observationPoint } from './jobMetrics'
 import { Destination, Impact } from './Center.jsx'
@@ -150,7 +150,7 @@ function metricHelp(key,node) {
   return ({MS:node.kind==='site'?'从发出请求到收到响应的时间，越短越快。':'检查耗时，越短越快。',Days:'证书剩余有效期，越少越需关注。',Disk:'根分区已用空间占比。',CPU:node.kind==='container'?'按单核计算，100% 约为一个核心，多核可超过 100%。':'处理器使用比例。',Memory:'内存使用比例。'})[key] || ''
 }
 
-export function Reference({node,metric,last,compact,mini}) {
+export function Reference({node,metric,last,compact,mini,expanded=true,watching}) {
   const result = referenceGrade(node,metric,last)
   if (!result) return null
   const {key,x,a,b,days,grade} = result
@@ -164,13 +164,13 @@ export function Reference({node,metric,last,compact,mini}) {
   const colors = ['good','warn','red']
   return <span className={'focusScale'+(mini?' mini':'')} title={help}>
     <span className="scaleValue">
-      <b className={colors[grade]}>{fixed(x)} {unit}{!mini && ' · '+['正常','轻微','严重'][grade]}</b>
-      <small>{labels[0]} {unit}</small>
+      <b className={colors[grade]}>{fixed(x)} {unit}{!mini && !watching && ' · '+['正常','轻微','严重'][grade]}</b>
+      {(mini || !expanded) && <small>{labels[0]} {unit}</small>}
     </span>
     <span className="scaleTrack" style={{gridTemplateColumns:bounds[0]+'fr '+(bounds[1]-bounds[0])+'fr '+(max-bounds[1])+'fr'}}>
       {order.map(i=><i key={i} className={colors[i]}/>)}<em style={{left:pos+'%'}}/>
     </span>
-    {!mini && <span className="scaleValue">{order.map(i=><small key={i} className={colors[i]}>{labels[i]} {unit}</small>)}</span>}
+    {!mini && expanded && <span className="scaleValue">{order.map(i=><small key={i} className={colors[i]}>{labels[i]} {unit}</small>)}</span>}
     {!compact && !mini && <span>{fields[key][0]} <span className="helpPoint" tabIndex={0} role="note" aria-label={help}>ⓘ<small className="readingHelp">{help}</small></span></span>}
   </span>
 }
@@ -192,6 +192,8 @@ function policyNote(metric, limit, reading, policy) {
 }
 
 export function MetricCells({node,alert,open,policy}) {
+  const watching=observing(alert,node)
+  const alertText=watching?'恢复观察中':'有活动告警'
   const key=primaryMetric(node)
   const jobKey=jobMetric[node.job?.Source]
   const reading=!key ? null : jobKey ? node.job.Sample?.[key] : value(node.latest,key)
@@ -203,22 +205,22 @@ export function MetricCells({node,alert,open,policy}) {
     <span><b>{node.kind==='domain'?'域名检查':'状态检查'}</b><small>{node.name}</small></span>
     <span>{node.latest?.Text!==state && node.latest?.Text}{open && <small>{when(node.latest?.At)}</small>}</span>
     <small>{open && '当前无可用的数值指标'}</small>
-    <span className={alert?'red':tone(state)}>{state}<small>{alert?'有活动告警 ':''}{open?'▴':'▾'}</small></span>
+    <span className={alert?'red':tone(state)}>{state}<small>{alert?alertText+' ':''}{open?'▴':'▾'}</small></span>
   </>
   if (band) return <>
     <span><b>{fields[key][0]}</b> <span className="helpPoint" tabIndex={0} onClick={e=>{e.stopPropagation();e.currentTarget.focus()}}>ⓘ<small className="readingHelp">{metricHelp(key,node)}{rule}。色带只表示参考范围。</small></span><small>{node.name}</small>
-      {(alert || node.latest.State!=='ok' || state==='外部异常') && <small className="red">{alert?'有活动告警':state}</small>}
+      {(alert || node.latest.State!=='ok' || state==='外部异常') && <small className={watching?'warn':'red'}>{alert?alertText:state}</small>}
     </span>
-    <Reference node={node} metric={key} last={reading} compact/>
+    <Reference node={node} metric={key} last={reading} compact expanded={open} watching={watching}/>
     <span aria-hidden="true">{open?'⌃':'⌄'}</span>
-    {open && <small className="metricRule">{when(node.latest.At)} · 策略 · {rule} · {alert?'有活动告警':'未见活动告警'}</small>}
+    {open && <small className="metricRule">{when(node.latest.At)} · 策略 · {rule} · {watching?'读数已回落，等待连续检查确认恢复':alert?'有活动告警':'未见活动告警'}</small>}
   </>
   return <>
     <span><b>{fields[key][0]}</b><small>{node.name}</small></span>
     <span>{reading==null ? '暂无读数' : fixed(reading)+' '+fields[key][1]}{open && <small>{when(jobKey && reading!=null ? node.job.Run : node.latest?.At)}</small>}</span>
     {state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>当前策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>未设通用参考值</small>}
     <span className={alert?'red':tone(state)}>{state}
-      <small>{alert?'有活动告警':open?'未见活动告警':''} {open?'▴':'▾'}</small>
+      <small>{alert?alertText:open?'未见活动告警':''} {open?'▴':'▾'}</small>
     </span>
   </>
 }
@@ -521,12 +523,13 @@ function IncidentComparison({event,resource,space,request}) {
       set([before,during,after])
     }).catch(()=>{if(active)set(null)})
     return ()=>{active=false}
-  },[space,event.Key,event.Opened,ended,request])
+  },[space,event.Key,event.Opened,ended,request,ended && resource.latest?.At>=ended])
   if(!points) return <p>{points===null?'读取历史采样失败':'正在读取历史采样…'}</p>
+  const waiting=ended && !points[2] && (resource.latest?.At ?? 0)<ended && Date.now()/1000-ended<(resource.latest?.Seconds||60)*2
   const metrics=Object.keys(fields).filter(k=>points.some(p=>p && value(p,k)!=null))
   if(!metrics.length) return <p>对应时段没有原始采样。</p>
   return <>
-    <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>恢复后</th></tr></thead>
+    <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>恢复后{waiting?' · 等待首次采样':ended && !points[2]?' · 暂无正常样本':!ended?' · 尚未恢复':''}</th></tr></thead>
     <tbody>{metrics.map(k=><tr key={k}><td><button aria-expanded={metric===k} onClick={()=>select(metric===k?'':k)}>{fields[k][0]}</button></td>
     {points.map((p,i)=><td key={i}>{p && value(p,k)!=null ? <>{k==='State'?p.Text || (p.State==='ok'?'正常':'异常'):fixed(value(p,k))+' '+fields[k][1]}<small>{when(p.At)}</small></>:'—'}</td>)}</tr>)}</tbody></table>
     <small>取触发前一次正常采样、触发时或之前最近一次采样、恢复后首次正常采样。时间窗内缺少记录显示 —。点击检查项看曲线。</small>
@@ -584,7 +587,7 @@ function IncidentMap({event,resource,space,catalog,request}) {
   </>
 }
 
-export function IncidentBody({event, resource, space, request, catalog, go, edit, reload, children}) {
+export function IncidentBody({event, resource, space, request, catalog, go, edit, reload, children, located}) {
   const [tab, switchTab] = useState('时间树')
   event = catalog.events?.find(e=>e.ID===event.ID) || event
   const seconds = Math.max(0, Math.floor((event.Ended || Date.now()/1000)-event.Opened))
@@ -609,8 +612,8 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
   },[space,event.ID,event.Phase,edit])
   return <>
     <p><b>{resource?.name || '历史资源'}</b> · {event.Message}{event.Phase==='resolved'?'，该告警条件已解除。':''}</p>
-    <small>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : '仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
-    <small>当前关联 · {resource?.projects?.join('、') || '未取得项目关联'}。事发时的关联请查看拓扑回放。</small>
+    <small>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : observing(event,resource)?'读数已回落，等待连续检查确认恢复':'仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
+    <br/><small>当前关联 · {resource?.projects?.join('、') || '未取得项目关联'}。事发时的关联请查看拓扑回放。</small>
     <div className="row incidentTabs">{['时间树','拓扑回放','性能变化'].map(t=>
       <button key={t} aria-pressed={tab===t} onClick={()=>switchTab(t)}>{t}</button>)}</div>
     {tab==='拓扑回放' ? <IncidentMap {...{event,resource,space,catalog,request}}/> :
@@ -625,8 +628,8 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       {event.Actor && <li>{event.Actor} 已确认</li>}
       {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}</ol>}
     </>}
-    <details open={!event.Ended}><summary>查看当前依赖与可能影响</summary>
-      <Impact {...{event,catalog,go}}/>
+    <details><summary>影响分析</summary>
+      <Impact {...{event,catalog,go,located}} embedded/>
     </details>
     {!event.Ended && <div className="row">
       <small>{event.Phase==='ack' ? '已确认，等待检查恢复。' : '确认表示已看到告警，检查恢复后才会解除。'}</small>
@@ -661,7 +664,7 @@ function Recoveries({data,request,catalog,go,edit}) {
     const event=batch[0]
     const resource=catalog.resources.find(n=>n.key===event.Key)
     return <details key={event.ID} name="recoveries" className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
-      <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
+      <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 过去 24 小时同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
       {active===event.ID && batch.length>1 && <button onClick={()=>go('events')}>查看全部事件 →</button>}
       {active===event.ID && <IncidentBody {...{event,resource,request,catalog,go,edit}} space={data.Space}/>}
     </details>
@@ -836,23 +839,24 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
         {groupsPage.items.map(({event:e,projects:affected,count})=>{
           const resource=index.get(e.Key)
           const related=projects.filter(p=>affected.has(p.title))
+          const locations=related.filter(p=>projectNodes(resources,p).includes(resource))
           const entries=incidentScope(e,catalog,index).entries
           return <details key={e.ID} className="incidentSteps" name="brief-events"
             onToggle={ev=>{if(ev.currentTarget.open)selectIncident(e.ID);else selectIncident(old=>old===e.ID?'':old)}}>
             <summary className="issueLine">
-              <WarningCircle weight="fill" className="red"/><b className={e.Actor?'warn':'red'}>{e.Message}{count>1 && ' × '+count}</b>
-              <span>{related.length===1 ? scopeLabel(related[0]) : related.length ? scopeCount(affected) : resource?.name || '归属待核对'}</span>
+              <WarningCircle weight="fill" className={observing(e,resource)?'warn':'red'}/><b className={e.Actor || observing(e,resource)?'warn':'red'}>{e.Message}{count>1 && ' × '+count}</b>
+              <span>{related.length && related.length<=2 ? related.map(p=>scopeLabel(p)).join('、') : related.length ? scopeCount(affected) : resource?.name || '归属待核对'}</span>
               <small>{entries.length ? '关联入口 · '+summary(entries) : '暂无入口影响证据'}</small>
-              <span className="red">{e.Actor?'已确认':'异常中'} {active===e.ID?'⌃':'⌄'}</span>
+              <span className={observing(e,resource)?'warn':'red'}>{observing(e,resource)?'恢复观察中':e.Actor?'已确认':'异常中'} {active===e.ID?'⌃':'⌄'}</span>
             </summary>
             {active===e.ID && <>
               <b>{resource?.name} · {phase[e.Phase]}</b>
-              {related.filter(p=>projectNodes(resources,p).includes(resource)).map(p=><div className="row" key={p.id}>
+              {locations.map(p=><div className="row" key={p.id}>
                 {scopeLabel(p)}
                 <button onClick={()=>go('projects','@impact/'+p.id+'/'+e.Key)}>定位拓扑</button>
                 <button onClick={()=>go('projects','@metric/'+p.id+'/'+e.Key)}>查看性能</button>
               </div>)}
-              <IncidentBody event={e} resource={resource} space={data.Space} {...{request,catalog,go,edit,reload}}/>
+              <IncidentBody located={!!locations.length} event={e} resource={resource} space={data.Space} {...{request,catalog,go,edit,reload}}/>
             </>}
           </details>
         })}

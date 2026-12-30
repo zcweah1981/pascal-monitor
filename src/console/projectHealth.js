@@ -47,3 +47,19 @@ export function summary(nodes) {
   if (active.some(n=>referenceGrade(n)?.grade)) return '超出参考范围'
   return '正常'
 }
+
+// An OK sample can precede the close of a consecutive-check incident.
+export function observing(event, node) {
+  const sample = node?.latest
+  return event?.Rule === 'check' && !event.Ended && event.Key === node?.key &&
+    sample?.State === 'ok' && !sample.Replayed && sample.At > event.Opened && !node.firstPending
+}
+
+export function registrarLabel(n) {
+  if (n.public?.registrar) return n.public.registrar
+  const r = n.registration
+  if (r?.Source === 'provider') return '平台托管子域名'
+  if (!r?.Checked) return '等待注册信息查询'
+  if (r.State === 'unknown') return '注册信息未核实'
+  return n.public?.registered ? '本次登记信息未含注册商' : '暂无注册商资料'
+}

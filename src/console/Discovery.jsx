@@ -1,5 +1,5 @@
 import { checkAdvice, planScope } from './checkAdvice.js'
-import { summary, siteReading } from './projectHealth.js'
+import { observing, registrarLabel, summary, siteReading } from './projectHealth.js'
 import { coverageLabel, siteSpeed } from './briefing.js'
 import { resourceCategory, resourceGroups } from './resourceGroups.js'
 import React, { useState, useEffect, useRef } from 'react'
@@ -335,7 +335,7 @@ function relation(type,forward,other) {
   return forward?'依赖':'被以下资源使用'
 }
 
-export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false, siteFocus, coverage, inspected=true }) {
+export function Topology({ scan, model, query, node, set, detail, children, proofs = [], siteMap = false, events, siteFocus, coverage, inspected=true }) {
   const panel = useRef()
   const canvas = useRef()
   const previous = useRef(node.key)
@@ -361,12 +361,13 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
     .filter(Boolean)
   const bindings = proofs.filter(p => p.left.key === node.key || p.right.key === node.key)
   const Icon = icons[node.kind]
+  const watching = n => siteMap && events?.some(e=>observing(e,n))
   function card(n, cross = false, compact = false) {
     const Glyph = icons[n.kind]
     const short = name => name.replace(/^.+?[-_](?=(?:api|web|redis|postgres|(?:historical-|realtime-)?worker)[-_]?[0-9]*$)/i,'')
     const alias = siteMap && n.kind==='container' && n.name.length>20 && !model.nodes.some(m=>
       m.key!==n.key && m.kind==='container' && short(m.name)===short(n.name)) ? short(n.name) : n.name
-    const status = siteMap && n.checks?.length ? (n.latest?.State==='unknown' && signal(n)!=='bad' ? coverageLabel(n) : siteReading(n))
+    const status = watching(n) ? '恢复观察中' : siteMap && n.checks?.length ? (n.latest?.State==='unknown' && signal(n)!=='bad' ? coverageLabel(n) : siteReading(n))
       : ({ ok:'正常', bad:'异常', warn:'需关注', unknown:'未知' }[n.latest?.State] || '待验证')
     return (
       <button
@@ -381,7 +382,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         <Glyph />
         <small>{siteMap && n.evidence==='proxy-routes'?'反向代理':cross || n.provider ? origin(n) : kinds[n.kind]}</small>
         {!compact && <b>{alias}{siteMap && n.host && model.nodes.some(m=>m!==n && m.kind===n.kind && m.name===n.name && m.host!==n.host) && ' · '+n.host}</b>}
-        <small className={siteMap ? 'signal-'+signal(n) : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
+        <small className={watching(n) ? 'signal-warn' : siteMap ? 'signal-'+signal(n) : n.latest ? 'signal-' + n.latest.State : n.excluded ? 'warn' : ''}>
           {n.checks?.length && n.latest && !scan.trial
             ? status
             : coverage?.get(n.key)?.group==='可复用检查'?'复用公网':describe(n, scan)}
@@ -443,11 +444,11 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
           <Icon />
           {node.name}
         </h3>
-        <strong className={siteMap ? 'signal-'+signal(node):node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
-          {siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && siteReading(node)+' · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
+        <strong className={watching(node) ? 'signal-warn' : siteMap ? 'signal-'+signal(node):node.latest ? 'signal-' + node.latest.State : node.excluded ? 'warn' : ''}>
+          {watching(node) && '恢复观察中 · 最新读数 '}{siteMap && node.kind==='site' && node.latest?.State==='ok' && node.latest.MS>=siteSpeed[0] && siteReading(node)+' · '}{coverage?.get(node.key)?.group==='可复用检查'?'复用公网检查 · 未单独验证源站':describe(node, scan)}
         </strong>
         {siteMap && <p>{node.kind==='domain' ? '将域名解析到站点入口。' : node.kind==='site' ? '从公网检查访问结果和响应时间。' : resourceGroups[resourceCategory(node)]?.[3]}</p>}
-        {siteMap && node.kind==='domain' && <small>{node.dns?.Text || '解析待验证'} · 注册商 {node.public?.registrar || '未提供'}{node.dnsHosts?.length ? ' · DNS 授权来源 '+node.dnsHosts.map(p=>p==='dns'?'Cloudflare':'DigitalOcean').join('、') : ''}</small>}
+        {siteMap && node.kind==='domain' && <small>{node.dns?.Text || '解析待验证'} · 注册商 {registrarLabel(node)}{node.dnsHosts?.length ? ' · DNS 授权来源 '+node.dnsHosts.map(p=>p==='dns'?'Cloudflare':'DigitalOcean').join('、') : ''}</small>}
         {siteMap && children}
         <details open={!siteMap}><summary>{siteMap ? '关联资源与识别依据' : '识别依据'}</summary>
         {node.checks && !!connections.length && <small>直接相连的 {connections.length} 个节点</small>}
