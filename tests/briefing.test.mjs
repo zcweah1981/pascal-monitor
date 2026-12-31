@@ -1,5 +1,5 @@
 import { describe as describeResource } from '../src/console/discovery.js'
-import { currentCatalog, normalBeforeClose, projectNodes, projectReadings, referenceGrade, siteReading, summary } from '../src/console/projectHealth.js'
+import { projectCount, scopeActivity, currentCatalog, normalBeforeClose, projectNodes, projectReadings, referenceGrade, siteReading, summary } from '../src/console/projectHealth.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { briefing, consoleLink, coverageLabel } from '../src/console/briefing.js'
@@ -182,4 +182,14 @@ test('解除依据只看本事件结束前同实例连续正常采样，排除�
   }
   assert.deepEqual(normalBeforeClose([rows[1]],{...event,Ended:400}),[])
   assert.deepEqual(normalBeforeClose(rows,{...event,Rule:'offline'}),[])
+})
+
+test('简报项目去重，环境内共享资源只计一次，不漏掉全空间前三以外的告警',()=>{
+  const rows=[{p:{id:'shop'}},{p:{id:'test',parent:'shop'}},{p:{id:'api'}}]
+  assert.equal(projectCount(rows),'2 个项目的 3 个环境')
+  assert.equal(projectCount(rows.slice(1)),'2 个项目')
+  const brief={Activity:[{Key:'dev',Recovered:3,RecoveryGroups:1,Recurring:[{Count:4}]},{Key:'prod',Recovered:8,RecoveryGroups:2,Recurring:[{Count:10}]}]}
+  assert.deepEqual(scopeActivity(brief,new Set(['dev','dev'])),{Recovered:3,RecoveryGroups:1,Recurring:[{Count:4}]})
+  assert.equal(scopeActivity(brief,new Set()).Recovered,0)
+  assert.equal(scopeActivity(brief,null),brief)
 })

@@ -47,6 +47,9 @@ func TestDailyBrief(t *testing.T) {
 	}
 	c := read("admin", "a", "daily", "")
 	b := c.Brief
+	if len(b.Activity) != 1 || b.Activity[0].Recovered != 1001 || b.Activity[0].RecoveryGroups != 1 || len(b.Activity[0].Recurring) != 1 || b.Activity[0].Recurring[0].Count != 1002 {
+		t.Fatal("incomplete activity", b.Activity)
+	}
 	if len(b.Recurring) != 1 || b.Recurring[0].Count != 1002 || len(read("admin", "b", "daily", "").Brief.Recurring) != 0 {
 		t.Fatal("recurring scope or window", b.Recurring)
 	}

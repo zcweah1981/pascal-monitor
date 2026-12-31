@@ -1,6 +1,6 @@
 import { Topology } from './Discovery.jsx'
 import { routes } from './discovery.js'
-import { normalBeforeClose, observing, projectNodes, projectReadings, summary, siteReading, referenceGrade } from './projectHealth.js'
+import { projectCount, scopeActivity, normalBeforeClose, observing, projectNodes, projectReadings, summary, siteReading, referenceGrade } from './projectHealth.js'
 export { summary } from './projectHealth.js'
 import { jobFields, jobValue, observationPoint } from './jobMetrics'
 import { Destination, Impact } from './Center.jsx'
@@ -655,7 +655,11 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
   </>
 }
 
-function Recoveries({data,request,catalog,go,edit,restore,restoreRow}) {
+function sharedScope(locations) {
+  return locations.some(p=>p.stage==='testing') && locations.some(p=>p.stage!=='testing') ? ' · 跨环境共享' : ''
+}
+
+function Recoveries({scopeKeys,data,request,catalog,go,edit,restore,restoreRow}) {
   const [picked,pick]=useState(restore)
   const [rows,setRows]=useState(null)
   const [active,select]=useState(restore)
@@ -669,16 +673,18 @@ function Recoveries({data,request,catalog,go,edit,restore,restoreRow}) {
   if (!rows?.length) return <p>{rows===null?'正在读取恢复记录…':rows===false?'读取失败':'当前事件列表中没有近期恢复记录'}</p>
   const batches = new Map()
   for (const event of rows) {
+    if (scopeKeys && !scopeKeys.has(event.Key)) continue
     const k = JSON.stringify([event.Key,event.Rule,event.Message])
     if (!batches.has(k)) batches.set(k,[])
     batches.get(k).push(event)
   }
+  if (!batches.size) return <p>最近载入的事件中没有该范围的恢复明细。</p>
   return <>{[...batches.values()].map(batch=>{
     const event=batch.find(e=>e.ID===picked) || batch[0]
     const resource=catalog.resources.find(n=>n.key===event.Key)
     const locations=catalog.projects.filter(p=>projectNodes(catalog.resources,p).includes(resource))
     return <details key={batch[0].ID} name="recoveries" ref={restore===event.ID?restoreRow:null} open={active===event.ID} className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
-      <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 过去 24 小时同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
+      <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name}{sharedScope(locations)} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 过去 24 小时同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
       {active===event.ID && batch.length>1 && <label>同类恢复记录<select value={event.ID} onChange={e=>{pick(e.target.value);select(e.target.value)}}>
         {batch.map(e=><option key={e.ID} value={e.ID}>{when(e.Opened)} — {when(e.Ended)}</option>)}
       </select></label>}
@@ -727,11 +733,18 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
   const event = chosen ? list.find((e) => e.ID === chosen) : list[0]
   const item = index.get(event?.Key)
   const edit = data.Role !== 'viewer'
-  const daily = page === 'daily' ? briefing(catalog, time) : null
+
   const restore = page==='daily' && workbench?.space===data.Space ? workbench.returnEpisode : ''
   const liveEvent = restore && events.find(e=>e.ID===restore && !e.Ended)
   const [showRecent,recent] = useState(!!restore && !liveEvent)
-  const [testing, switchStage] = useState(null)
+  const [stage, switchStage] = useState(null)
+  const hasTests = projects.some(p=>p.stage==='testing')
+  const testing = hasTests ? stage : null
+  const inStage = p => testing===null || (p.stage==='testing')===testing
+  const scopeKeys = page==='daily' && testing!==null
+    ? new Set(projects.filter(inStage).flatMap(p=>projectNodes(resources,p).map(n=>n.key))) : null
+  const daily = page === 'daily' ? briefing(scopeKeys ? {...catalog,events:events.filter(e=>scopeKeys.has(e.Key))} : catalog,time) : null
+  const activity = scopeActivity(catalog.brief,scopeKeys)
   const [active,selectIncident] = useState(liveEvent?.ID || '')
   const restoreRow = React.useCallback(el=>{
     if (el && workbench.returnEpisode) {
@@ -739,7 +752,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       el.scrollIntoView({block:'center'})
     }
   },[workbench])
-  const groupsPage = useTable(daily?.pending || [], [], null, data.Space)
+  const groupsPage = useTable(daily?.pending || [], [], null, JSON.stringify([data.Space,testing]))
   if (page === 'events')
     return (
       <div className="scanPage">
@@ -795,17 +808,17 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
   const { pending, opened, recovered, ongoing, expiry, monitored, covered, unknown } = daily
   const coverage = edit && catalog.brief?.Notifications
   const lead = pending[0]?.event
-  const isTest = p => p.stage === 'testing'
-  const hasTests = projects.some(isTest)
+  const sharedLabel = key => sharedScope(projects.filter(p=>projectNodes(resources,p).includes(index.get(key))))
+  const recoveryCount = activity?.Recovered ?? recovered
   function rank({p,nodes}) {
     if (pending.some(g=>g.projects.has(p.title))) return 0
     const status=summary(nodes)
     if (['异常','外部异常','有风险','状态未知'].includes(status)) return 1
     return status==='正常' ? 3 : 2
   }
-  const shown = groups.filter(({p})=>testing===null || isTest(p)===(testing && hasTests)).sort((a,b)=>rank(a)-rank(b) || (b.slowest?.latest.MS || 0)-(a.slowest?.latest.MS || 0))
+  const shown = groups.filter(({p})=>inStage(p)).sort((a,b)=>rank(a)-rank(b) || (b.slowest?.latest.MS || 0)-(a.slowest?.latest.MS || 0))
   const titles = new Set(shown.map(({p})=>p.title))
-  const scoped = resources.filter(n=>n.projects.some(t=>titles.has(t)))
+  const scoped = [...new Set(shown.flatMap(g=>g.nodes))]
   const sites = scoped.filter(n=>n.kind==='site')
   const alerts = pending.filter(g=>[...g.projects].some(t=>titles.has(t)))
   const slow = shown.filter(g=>g.status==='访问偏慢')
@@ -818,7 +831,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
   const checked = sites.filter(n=>n.checks.length)
   const entryState = summary(checked)
   const degraded = entryState==='访问偏慢' && priority?.kind==='site' && !alerts.length && summary([priority])==='访问偏慢'
-  const headline = degraded ? (catalog.brief?.Active>events.length?'当前已载入范围未见活动告警':'当前范围无活动告警')+'，'+slow.length+' 个项目访问偏慢'
+  const headline = degraded ? (catalog.brief?.Active>events.length?'当前已载入范围未见活动告警':'当前范围无活动告警')+'，'+projectCount(slow)+'访问偏慢'
     : !sites.length ? (hasTests || query ? '当前范围没有网站入口' : '') : !checked.length ? '网站可用性待核对'
     : entryState==='正常' ? '已检查的网站均可访问'
     : entryState==='访问偏慢' ? '已检查的网站均可访问，部分响应偏慢'
@@ -850,11 +863,16 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
           <span>{pendingCounts.projects ? pendingCounts.projects+' 个项目有 '+(pendingCounts.agent+pendingCounts.cloud-pendingCounts.unassigned)+' 项待确认' : ''}
             {!!pendingCounts.unassigned && (pendingCounts.projects?'，另有 ':'')+pendingCounts.decisions+' 组待核对归属（'+pendingCounts.unassigned+' 项待确认资源）'}</span><ArrowRight/></button>}
       {edit && hasAgent && !pendingCounts && <button className="between discoverLink" onClick={()=>go('discovery','@results')}>查看新发现 <ArrowRight/></button>}
+      {hasTests && <div className="scanTabs" aria-label="简报环境">
+        <button aria-pressed={testing===null} onClick={()=>switchStage(null)}>全部环境</button>
+        <button aria-pressed={testing===false} onClick={()=>switchStage(false)}>生产及未分环境</button>
+        <button aria-pressed={testing===true} onClick={()=>switchStage(true)}>测试</button>
+      </div>}
       {!pending.length && <section className="briefing">
         <HealthBadge state={summary(scoped)} iconOnly/>
         <div><h2>{!resources.length ? '接入网址或服务器' : !monitored ? '还未启用监控' : !count ? first===monitored?'正在进行首次检查':'暂无有效读数' :
           summary(scoped)==='正常' ? '所有项目运行正常' : headline || '有项目需关注'}</h2>
-        <p>最近 24 小时 · {testing && '测试 · '}{scopeCount(titles)}{degraded && ' · 响应偏慢为性能提示'}{!degraded && (catalog.brief?.Active>events.length?' · 当前仅显示部分记录':' · 当前无活动告警')}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
+        <p>最近 24 小时 · {testing===null?'':testing?'测试 · ':'生产及未分环境 · '}{scopeCount(titles)}{degraded && ' · 响应偏慢为性能提示'}{!degraded && (catalog.brief?.Active>events.length?' · 当前仅显示部分记录':' · 当前无活动告警')}{!!attention.length && ' · '+projectCount(attention)+'内部指标需关注'}</p>
         </div>
       </section>}
       {!!review.length && <details className="briefStats">
@@ -865,7 +883,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
         </button>)}
       </details>}
       {!!pending.length && <section className="briefIssues">
-        <b>全空间 {catalog.brief?.Groups ?? pending.length} 组活动告警</b>
+        <b>{scopeKeys?'当前范围':'全空间'} {scopeKeys?pending.length:catalog.brief?.Groups ?? pending.length} 组活动告警</b>
         {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
         {groupsPage.items.map(({event:e,projects:affected,count})=>{
           const resource=index.get(e.Key)
@@ -900,21 +918,17 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
         {groupsPage.pager}
       </section>}
       <div className="row briefTools">
-        {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {catalog.brief?.RecoveryGroups ?? recovered} 组，共 {recovered} 次 {showRecent?'⌃':'⌄'}</button>}
+        {!!recoveryCount && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {activity?.RecoveryGroups ?? recoveryCount} 组，共 {recoveryCount} 次 {showRecent?'⌃':'⌄'}</button>}
       </div>
-      {catalog.brief?.Recurring?.slice(0,1).map(r=><small key={r.Key}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'} · {r.Message} · 触发 {r.Count} 次</small>)}
-      {showRecent && !!recovered && <section><Recoveries {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
+      {activity?.Recurring?.slice(0,1).map(r=><small key={r.Key}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次</small>)}
+      {showRecent && !!recoveryCount && <section><Recoveries scopeKeys={scopeKeys} {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
       <div className="between projectLabel">
         <div className="row"><h2>项目状态</h2><small>最近 24 小时{!query && shown.length>5 && ' · 共 '+scopeCount(titles)+'，优先显示告警、风险和响应较慢的前 5 个'}</small></div>
         <button onClick={()=>go('projects')}>全部项目 ({projects.filter(p=>!p.parent).length}) <ArrowRight/></button>
       </div>
       <ProjectRows rows={query ? shown : shown.slice(0,5)} catalog={catalog} choose={openProject}/>
       <details className="briefStats" open={!!(singleSite || setup || blind || coverage?.Failed || coverage?.Uncertain || coverage?.Unavailable)}><summary>监控覆盖与通知</summary>
-      {hasTests && <div className="row" aria-label="简报环境">
-        <button aria-pressed={testing===null} onClick={()=>switchStage(null)}>全部环境</button>
-        <button aria-pressed={testing===false} onClick={()=>switchStage(false)}>生产及未分环境</button>
-        <button aria-pressed={testing===true} onClick={()=>switchStage(true)}>测试</button>
-      </div>}
+
       <div className="row"><button onClick={()=>go('events')}>全部事件</button>
       {edit && <><button onClick={()=>go('discovery')}>安装 Agent</button><button onClick={()=>go('discovery','@sources')}>连接外部平台</button><button onClick={()=>go('discovery','@website')}>直接监控网址</button></>}</div>
       {singleSite && <div className="taskSummary" role="group" aria-label="网址监控结果">
@@ -970,13 +984,13 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       })}
       {!!reuse && <small>公网结果不代表每台源站的内部健康。</small>}
       {projects.length > 0 && <small>
-        近 24 小时新增 {opened} 条 · 恢复 {recovered} 条 · 持续超 24 小时 {ongoing} 条 · 到期提醒 {expiry} 条
+        全工作空间 · 近 24 小时新增 {opened} 条 · 恢复 {recovered} 条 · 持续超 24 小时 {ongoing} 条 · 到期提醒 {expiry} 条
         {!catalog.brief && events.length >= 1000 && ' · 仅统计当前列表的 1000 条事件'}
       </small>}
-      {!!catalog.brief?.Recurring?.length && <details>
+      {!!activity?.Recurring?.length && <details>
         <summary>近 24 小时反复告警 · 同一资源同一原因至少 3 次，最多列出前三项</summary>
-        {catalog.brief.Recurring.map(r => <div key={JSON.stringify([r.Key, r.Message])}>
-          <button onClick={() => go('resources', r.Key)}>{index.get(r.Key)?.name} · {r.Message} · {r.Count} 次 <ArrowRight /></button>
+        {activity.Recurring.map(r => <div key={JSON.stringify([r.Key, r.Message])}>
+          <button onClick={() => go('resources', r.Key)}>{index.get(r.Key)?.name}{sharedLabel(r.Key)} · {r.Message} · {r.Count} 次 <ArrowRight /></button>
         </div>)}
       </details>}
       {resources.length > 0 && <div className="between row">

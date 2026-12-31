@@ -584,8 +584,32 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
       {!validTrial && outside &&
         <p role="status">{restricted?'草稿包含筛选外的资源。清空平台搜索并选择全部，再核对草稿。':'草稿包含其他来源的资源。请合并核对所有来源后再预览。'}</p>}
       {collected && !notice && !validTrial && <small role="status">{collected}</small>}
-      {!validTrial && !outside && !!hiddenPicks && <small role="status" className="warn">筛选外已选 {hiddenPicks} 项，返回核对全部选择后再预览。 <button onClick={()=>{focus('待处理');search('')}}>返回待确认</button></small>}
-      {!emptyHost && !validTrial && !!(!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
+      {!validTrial && narrowed && !!hiddenPicks && <div className="row" role="status">
+        <b>{scope==='待核对'?'待核对':'当前筛选'} · {groups.size} 组（{shownKeys.size} 项资源）</b>
+        <small>另有 {hiddenPicks} 项已保留选择，返回全部结果后预览。</small>
+        {local && <button disabled={busy} onClick={() => run('save')}>保存草稿</button>}
+        <button onClick={()=>{focus('待处理');search('')}}>返回待确认</button>
+      </div>}
+      {!emptyHost && !validTrial && !hiddenSelection && (perHost || !showRecommendation || local) && <div className={perHost?'row decisionBar':'row'}>
+        {perHost && <div><b>{useRecommended?'按推荐预选 '+suggested.Picks.length:'已选 '+picks.length} 项{picks.length>0 && ' · '+titles.length+' 个项目范围'}</b>
+          <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
+            {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
+        </div>}
+        <button hidden={!local} disabled={busy || !local} onClick={() => run('save')}>
+          保存草稿
+        </button>
+        {(perHost || !showRecommendation) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
+          预览{previewScope}已选 {picks.length} 项
+        </button>}
+        <small>
+          {outside ? restricted?'请先清空筛选。':'请合并核对所有来源后再预览。' : invalid && picks.length
+            ? '请为每项选择归属'+(picks.some(p=>p.Key.startsWith('https://'))?'，独立网址每批最多 32 个。':'。')
+            : !picks.length && !useRecommended ? '尚未选择，未选资源保留待确认。' : local
+              ? '直接预览即可，稍后继续可保存草稿。'
+              : '确认前不会开启监控。'}
+        </small>
+      </div>}
+      {!emptyHost && !validTrial && !(narrowed && hiddenPicks) && !!(!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
         <div className={perHost?'hostHints':'taskSummary'}>
           {!perHost && <div className="between">
             <b>{pending.length
@@ -645,7 +669,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
               search('')
             }}>仅解析记录 · {dnsOnly.length}</button>}
             {(!perHost || tooMany) && <small>{tooMany ? '候选较多，请分批选择。' : uncertain.length
-              ? '未确认的归属单独保留，不影响其他项目接入。' : '预览不会开启监控，可以返回调整。'}</small>}
+              ? '未确认的归属单独保留，不影响其他项目接入。' : '可以返回调整。'}</small>}
           </div>
           {local && <small>草稿未保存</small>}
         </div>
@@ -989,25 +1013,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                     ))}
                   </details>
                 )}
-                {!emptyHost && <div className={perHost?'row decisionBar':'row'}>
-                  {perHost && <div><b>{useRecommended?'按推荐预选 '+suggested.Picks.length:'已选 '+picks.length} 项{picks.length>0 && ' · '+titles.length+' 个项目范围'}</b>
-                    <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
-                      {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
-                  </div>}
-                  <button hidden={!local} disabled={busy || !local} onClick={() => run('save')}>
-                    保存草稿
-                  </button>
-                  {!hiddenSelection && (perHost || !showRecommendation) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
-                    预览{previewScope}已选 {picks.length} 项
-                  </button>}
-                  <small>
-                    {hiddenSelection?'返回待确认后再预览。':outside ? restricted?'请先清空筛选。':'请合并核对所有来源后再预览。' : invalid && picks.length
-                      ? '请为每项选择归属'+(picks.some(p=>p.Key.startsWith('https://'))?'，独立网址每批最多 32 个。':'。')
-                      : !picks.length && !useRecommended ? '尚未选择，未选资源保留待确认。' : local
-                        ? '直接预览即可，稍后继续可保存草稿。'
-                        : '确认前不会开启监控。'}
-                  </small>
-                </div>}
+
               </div>
             </>
           )}

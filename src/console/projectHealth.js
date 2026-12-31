@@ -1,5 +1,20 @@
 import { coverageLabel, siteSpeed } from './briefing.js'
 
+export function projectCount(rows) {
+  const count = new Set(rows.map(({p})=>p.parent || p.id)).size
+  return count+' 个项目'+(count<rows.length?'的 '+rows.length+' 个环境':'')
+}
+
+export function scopeActivity(brief, keys) {
+  if (!keys) return brief
+  const items=(brief?.Activity || []).filter(r=>keys.has(r.Key))
+  return {
+    Recovered:items.reduce((n,r)=>n+r.Recovered,0),
+    RecoveryGroups:items.reduce((n,r)=>n+r.RecoveryGroups,0),
+    Recurring:items.flatMap(r=>r.Recurring || []).sort((a,b)=>b.Count-a.Count).slice(0,3),
+  }
+}
+
 export function projectNodes(resources,project) {
   const owned = resources.filter(n=>n.projects.includes(project.title))
   const hosts = new Set(owned.map(n=>n.host).filter(Boolean))

@@ -423,7 +423,7 @@ async function flow(browser) {
       await nav(page,'今日简报')
       await page.getByText('监控覆盖与通知',{exact:true}).waitFor()
       if (!await button(page,'测试').isVisible()) await page.getByText('监控覆盖与通知',{exact:true}).click()
-      await page.locator('.dailyMonitor .briefStats').getByText('测试',{exact:true}).click()
+      await page.getByLabel('简报环境').getByText('测试',{exact:true}).click()
       await page.locator('.dailyMonitor .briefing p').filter({hasText:/测试 · 1 个项目/}).waitFor()
       assert.equal(await page.locator('button.briefLine').count(),1)
       await layout(page)
