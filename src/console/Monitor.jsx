@@ -530,14 +530,14 @@ function IncidentComparison({event,resource,space,request}) {
   const metrics=Object.keys(fields).filter(k=>points.some(p=>p && value(p,k)!=null))
   if(!metrics.length) return <p>对应时段没有原始采样。</p>
   return <>
-    <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>解除后首次正常{waiting?' · 等待首次采样':ended && !points[2]?' · 暂无正常样本':!ended?' · 尚未恢复':''}</th></tr></thead>
+    <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>解除后首次检查通过{waiting?' · 等待首次采样':ended && !points[2]?' · 暂无通过记录':!ended?' · 尚未恢复':''}</th></tr></thead>
     <tbody>{metrics.map(k=><tr key={k}><td><button aria-expanded={metric===k} onClick={()=>select(metric===k?'':k)}>{fields[k][0]}</button></td>
     {points.map((p,i)=><td key={i}>{p && value(p,k)!=null ? <>{k==='State'?p.Text || (p.State==='ok'?'正常':'异常'):fixed(value(p,k))+' '+fields[k][1]}<small>{when(p.At)}</small></>:'—'}</td>)}</tr>)}</tbody></table>
     {ended>0 && event.Rule==='check' && <small>告警解除 · {when(ended)} · {comparison.normal.length
-      ? '解除前可见 '+comparison.normal.length+' 次连续正常读数：'+comparison.normal.slice(-3).map(p=>when(p.At)+' '+p.Text).join('、')
-      : '此时间窗内没有解除前的正常采样，无法核实解除依据'}</small>}
-    {!!comparison.deviations.length && <small className="warn">解除后、{points[2]?'首次正常前':'当前查询时段内'}有 {comparison.deviations.length} 次异常采样，最近一次 {when(comparison.deviations.at(-1).At)} · {comparison.deviations.at(-1).Text || '读数异常'}。单次超限不一定触发新告警。</small>}
-    <small>取触发前一次正常采样、触发时或之前最近一次采样、恢复后首次正常采样。时间窗内缺少记录显示 —。点击检查项看曲线。</small>
+      ? '解除前可见 '+comparison.normal.length+' 次连续检查通过：'+comparison.normal.slice(-3).map(p=>when(p.At)+' '+p.Text).join('、')
+      : '此时间窗内没有解除前通过检查的采样，无法核实解除依据'}</small>}
+    {!!comparison.deviations.length && <small className="warn">解除后、{points[2]?'首次检查通过前':'当前查询时段内'}有 {comparison.deviations.length} 次异常采样，最近一次 {when(comparison.deviations.at(-1).At)} · {comparison.deviations.at(-1).Text || '读数异常'}。单次超限不一定触发新告警。</small>}
+    <small>检查通过仅表示当次检查达标，指标仍可能超出参考范围。触发时取当时或此前最近一次读数。缺少记录显示 —。点击检查项看曲线。</small>
     {metric && <Trend key={metric} startMetric={metric} {...{resource,space,request}} cursor={event.Opened}/>}
   </>
 }
@@ -616,10 +616,13 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
     return ()=>{current=false}
   },[space,event.ID,event.Phase,edit])
   const notices = (log || []).filter(r=>r.Created>=event.Opened).reverse()
+  const currentBand = event.Ended>0 && resource?.latest?.State==='ok' ? referenceGrade(resource) : null
   const noticeText = r => (channels[r.Channel] || r.Channel)+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])
   const receiptLine = r => <li key={r.ID}>{when(r.Created)} · 同组通知 · {noticeText(r)}</li>
   return <>
     <p><b>{resource?.name || '历史资源'}</b> · {event.Message}{event.Phase==='resolved'?'，该告警条件已解除。':''}</p>
+    {currentBand?.grade>0 &&
+      <p className="warn">当前{fields[currentBand.key][0]}为 {fixed(currentBand.x)} {fields[currentBand.key][1]}，超出参考范围，告警按实际策略判断。</p>}
     <small>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : observing(event,resource)?'读数已回落，等待连续检查确认恢复':'仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
     <br/><small>当前关联 · {resource?.projects?.join('、') || '未取得项目关联'}。事发时的关联请查看拓扑回放。</small>
     <div className="row incidentTabs">{['时间树','拓扑回放','性能变化'].map(t=>
@@ -869,7 +872,6 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
           const related=projects.filter(p=>affected.has(p.title))
           const locations=related.filter(p=>projectNodes(resources,p).includes(resource))
           const entries=incidentScope(e,catalog,index).entries
-          const linked=related.filter(p=>entries.some(site=>site.projects.includes(p.title)))
           const elapsed=Math.max(0,Math.floor(Date.now()/1000)-e.Opened)
           return <details key={e.ID} className="incidentSteps" name="brief-events" open={active===e.ID} ref={restore===e.ID?restoreRow:null}
             onToggle={ev=>{if(ev.currentTarget.open)selectIncident(e.ID);else selectIncident(old=>old===e.ID?'':old)}}>
@@ -877,8 +879,11 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
               <WarningCircle weight="fill" className={observing(e,resource)?'warn':'red'}/><b className={e.Actor || observing(e,resource)?'warn':'red'}>{resource && resource.name+' · '}{e.Message}{count>1 && ' × '+count}
                 <small>{when(e.Opened)} · 持续 {Math.floor(elapsed/60)} 分 {elapsed%60} 秒</small></b>
               <span>{related.length && related.length<=2 ? related.map(p=>scopeLabel(p)).join('、') : related.length ? scopeCount(affected) : resource?.name || '归属待核对'}</span>
-              <small>{entries.length ? (linked.map(scopeLabel).join('、') || '关联入口')+' · '+summary(entries) : '暂无入口影响证据'}
-                {!!entries.length && related.filter(p=>!linked.includes(p)).map(p=><small key={p.id}>{scopeLabel(p)} · 未证实入口关联</small>)}</small>
+              <small>{related.length ? related.map(p=>{
+                const sites=entries.filter(site=>site.projects.includes(p.title))
+                const state=summary(sites)
+                return <small key={p.id}>{scopeLabel(p)} · {sites.length?'当前入口'+state:'未证实入口关联'}</small>
+              }) : entries.length?'当前入口'+summary(entries):'暂无入口影响证据'}</small>
               <span className={observing(e,resource)?'warn':'red'}>{observing(e,resource)?'恢复观察中':e.Actor?'已确认':'异常中'} {active===e.ID?'⌃':'⌄'}</span>
             </summary>
             {active===e.ID && <>

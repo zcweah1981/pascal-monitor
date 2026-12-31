@@ -1,3 +1,4 @@
+import { describe as describeResource } from '../src/console/discovery.js'
 import { currentCatalog, normalBeforeClose, projectNodes, projectReadings, referenceGrade, siteReading, summary } from '../src/console/projectHealth.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -165,6 +166,10 @@ test('证书当前整天数按到期时间计算，保留历史样本、未知�
   const latest={TLSExpires:86400*4,Days:4,State:'ok'}
   const resources=[{kind:'certificate',latest},{kind:'site',latest},{kind:'certificate',latest:{...latest,State:'unknown'}}]
   assert.deepEqual(currentCatalog({resources},1).resources.map(n=>n.latest.Days),[3,4,4])
+  const cert={...resources[0],checks:[{}],latest:{...latest,Text:'剩余 4 天'}}
+  assert.equal(describeResource(currentCatalog({resources:[cert]},1).resources[0]),'当前剩余 3 天')
+  assert.equal(cert.latest.Text,'剩余 4 天')
+  assert.equal(describeResource({...cert,latest:{...latest,State:'bad',Text:'验证失败'}}),'验证失败')
   assert.equal(latest.Days,4)
 })
 

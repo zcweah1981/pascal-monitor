@@ -517,6 +517,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   const shownKeys=new Set([...groups.values()].flat().map(n=>n.key))
   const hiddenPicks=picks.filter(p=>!shownKeys.has(p.Key)).length
   const emptyHost=perHost && scope==='待处理' && !pending.length && !picks.length && !filter
+  const previewScope=perHost?'本机':!scoped || all?'全部来源':platformScope?'所筛平台':'外部平台'
   const restricted=!!platformScope
   const narrowed=scope!=='待处理' || !!filter
   const hiddenSelection=narrowed && (!!hiddenPicks || !picks.length && suggested.Picks.some(p=>!shownKeys.has(p.Key)))
@@ -588,11 +589,11 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         <div className={perHost?'hostHints':'taskSummary'}>
           {!perHost && <div className="between">
             <b>{pending.length
-              ? picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 · ${titles.length} 个项目范围` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
+              ? picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 ${useRecommended?'可确认归属':'· '+titles.length+' 个项目范围'}` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
               : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
-            {useRecommended && <small>仅预选当前范围，确认后才开启监控。</small>}
+            {useRecommended && <small>预览不会开启监控。</small>}
             {showRecommendation && !hiddenSelection && suggested.Picks.length > 0 && !tooMany &&
-              <button className="primary" disabled={busy} onClick={() => run('preview', {proposal: suggested})}>预览推荐方案</button>}
+              <button className="primary" disabled={busy} onClick={() => run('preview', {proposal: suggested})}>预览{previewScope}推荐 {suggested.Picks.length} 项</button>}
           </div>}
           {hasTest && showRecommendation && <label className="endpoint">
             <input type="checkbox" checked={includeTest} disabled={busy} onChange={e=>setIncludeTest(e.target.checked)}/>
@@ -617,7 +618,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             </details>
           })}
           {!!picks.length && (!perHost || canSwitch) && <div className="row">
-            {!perHost && <small>待确认中还有 {remaining} 项未选，可展开调整。</small>}
+            {!perHost && <small>{remaining ? '另有 '+remaining+' 项未选，可暂时跳过。':'当前待确认项已全部选中。'}</small>}
             {!!canSwitch && <button disabled={busy} onClick={()=>{
               const withTests = matchesDraft(recommend(false))
               setIncludeTest(withTests)
@@ -634,7 +635,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             {!narrowed && uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
               focus('待核对')
               search('')
-            }}>只看待核对 · {decisions} 组（{uncertain.length} 项资源）</button>}
+            }}>只看待核对 · {decisions} 组</button>}
             {!!reusable.length && <button disabled={busy} onClick={() => {
               focus('可复用检查')
               search('')
@@ -764,7 +765,9 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                           {expanded===scope+name && scope==='待处理' && !items[0].batch && <CandidateMap {...{items,scans,selected}}/>}
                           {perHost && problem && <small>{problem}</small>}
                           <div className="row">
-                            {quick && <small>{items[0].host} · {unique(items.map(n=>kinds[n.kind] || n.kind)).join('、')} · 归属不确定可暂不处理，不影响已有监控。</small>}
+                            {quick && <small>发现于 {items[0].host} · {unique(items.map(n=>kinds[n.kind] || n.kind)).join('、')}。
+                              {items[0].kind!=='systemd' && (items[0].hint?'建议核对 '+items[0].hint+'，请确认该入口实际指向的服务。':'请核对入口实际指向的服务。')}
+                              不确定可暂不处理，不影响已有监控。</small>}
                             {quick && <OwnerChoice {...{items,chosen,assigned,choose,busy}} projects={catalog.projects}/>}
                             {quick && items[0].kind==='systemd' && <small>{items[0].hint ? '这个服务是否属于 '+items[0].hint+'？同机或同名无法证明归属。' : '哪个项目在使用此服务？不确定可暂不处理。'}</small>}
                             {!perHost && chosen.length > 0 && items.length>1 && (
@@ -995,7 +998,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                     保存草稿
                   </button>
                   {!hiddenSelection && (perHost || !showRecommendation) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
-                    {perHost?'预览并确认':'批量预览拓扑'}
+                    预览{previewScope}已选 {picks.length} 项
                   </button>}
                   <small>
                     {hiddenSelection?'返回待确认后再预览。':outside ? restricted?'请先清空筛选。':'请合并核对所有来源后再预览。' : invalid && picks.length

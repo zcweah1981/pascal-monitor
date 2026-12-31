@@ -61,8 +61,10 @@ export function ProjectEffects({ node, catalog, event, go, collapsed=false }) {
     <small>{event?.Ended ? '以下为当前关系与读数，非事发快照。' : '按项目查看依赖路径。入口异常优先显示，不能据此判定整个项目中断。'}</small>
     {effects.map(({title,status,key,chain,count,separate}) => {
       const project = catalog.projects.find(p => p.title === title)
+      const impact = status==='关联入口正常' ? '暂未发现入口受影响' :
+        status.includes('异常') ? '已确认探测异常，原因待核实' : '可能受影响'
       return project && <button key={project.id} onClick={() => go('projects',key ? '@impact/'+project.id+'/'+key : project.id)}>
-        <span>{scopeLabel(project)} · <span className={priority(status)<2?'warn':''}>{separate ? '未证实与入口相连 · 网站独立检查：'+(separate==='正常'?'可访问':separate) : status}</span>{count>1 && '（共 '+count+' 个入口）'}
+        <span>{scopeLabel(project)} · {event && impact+' · '}<span className={priority(status)<2?'warn':''}>{separate ? '未证实与入口相连 · 网站独立检查：'+(separate==='正常'?'可访问':separate) : status}</span>{count>1 && '（共 '+count+' 个入口）'}
           {count>0 && chain && <small> · {chain}</small>}
         </span>
       </button>

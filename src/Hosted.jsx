@@ -312,16 +312,19 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || app.Snapshot.Name || owner?.title || platforms[app.Provider][0]}</b>
           <small>{[platforms[app.Provider][0],app.Provider==='vercel' && app.Snapshot.ScopeLabel?.includes('team_')?'团队':app.Snapshot.ScopeLabel,app.Snapshot.Label].filter(Boolean).join(' · ')}</small>
           {!!pendingDomains && <small className="warn">{pendingDomains} 个域名待确认</small>}</span><span>{app.Snapshot.Alias ? app.Snapshot.Name : owner?.title || app.Snapshot.Domains?.[0]}</span>
-          <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'同步正常':'等待同步')}
+          <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'最近同步成功':'等待同步')}
             <small>{app.Provider==='supabase'?'仅平台健康，未验证 SQL 查询':app.Provider==='supabase_public'?'仅公开接口检查':app.Provider==='database'?'只读查询':providerGroup(app.Provider)==='DNS'?'区域与记录同步':'部署状态与网站访问分开检查'}</small></strong></summary>
-        <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':'已连接'} · {platforms[app.Provider][0]} · 连接 #{id.slice(-8)}</small>
+        <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':app.Checked?'最近同步时授权可用':'授权待验证'} · {platforms[app.Provider][0]} · 连接 #{id.slice(-8)}</small>
         {items.length>1 && <small>此连接包含 {items.length} 项服务 · {items.map(a=>a.Snapshot.Name).join('、')}</small>}
         <small>已接入范围 · {app.Snapshot.ScopeLabel && app.Snapshot.ScopeLabel+' · '}{app.Snapshot.Name} · {app.Snapshot.Label}</small>
         {app.Provider!=='database' && <small>授权期限 · {app.Snapshot.TokenExpires ? date(app.Snapshot.TokenExpires*1000) : '平台未提供可核实的到期时间'}</small>}
         <div className="hostedBody">
-          <small>{owner?.title} · 同步状态与网站健康分别检查 · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
+          <small>{owner && scopeLabel(owner)} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
           {app.Issue && <span className="warn">{issues[app.Issue]}。仅保留上次证据，公网检查独立运行。
             {app.Issue === 'limited' && app.Attempted > 0 && <small>最近尝试 {date(app.Attempted*1000)} · 最早重试 {date((app.Attempted+900)*1000)}</small>}</span>}
+          {!project && editable && app.Provider!=='database' && <small>
+            更新或断开仅影响此项平台同步 · {owner ? scopeLabel(owner) : '项目待核对'} / {app.Snapshot.Name || app.Snapshot.Alias}。独立网站检查保留。
+          </small>}
           {!project && !demo && editable && !step && !removing && app.Provider !== 'database' &&
             <RenewAccess key={data.Space} {...{ app, request, reload }} space={data.Space} generation={catalog.generation} />}
           {!project && editable && app.ID && (removing === app.ID ? <>
