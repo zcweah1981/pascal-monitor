@@ -21,6 +21,7 @@ import React, { useEffect, useState } from 'react'
 import { projectNodes, projectReadings } from './projectHealth.js'
 import { Discovery, Table, Topology, icons } from './Discovery.jsx'
 import { origin, kinds, describe, evidence, routes, inGroup, projectNames, reviewScan, businessCandidates, infrastructureName } from './discovery.js'
+import { currentCatalog } from './projectHealth.js'
 import { resourceGroups, resourceCategory, groupOf, profileColumns } from './resourceGroups.js'
 import { Reference, HealthBadge, ProjectRows, Filter, Monitor, Notifications, summary, when } from './Monitor.jsx'
 
@@ -927,7 +928,7 @@ export function CatalogPage(props) {
             const node = r.Catalog.resources.find(n => n.key === scope.target)
             if (node) node.detail = { Asset: r.Asset, History: r.History || [] }
           }
-          set(r.Catalog)
+          set(currentCatalog(r.Catalog))
           warn(false)
         }
       })

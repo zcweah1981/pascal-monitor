@@ -96,7 +96,7 @@ function readings(n, device) {
         ['验证域名', n.name.split(':')[0]],
         ['TLS 端口',options?.port || 443],
         ...(v.Seconds ? [['检查频率',v.Seconds===86400?'每天':'每 '+v.Seconds+' 秒']] : []),
-        ['证书剩余', unit(v.Days, ' 天')],
+        ['当前剩余', unit(v.Days, ' 天')],
         ...(tlsPending ? [['证书详情','域名匹配、签发机构、覆盖域名与协议待下次检查补充'+(v.At && v.Seconds && v.At+v.Seconds>Date.now()/1000?' · 预计 '+when(v.At+v.Seconds):'')]] : [
         ['域名匹配',cert?'匹配':v.State==='bad'?v.Text || '验证失败':'暂无验证信息'],
         ['签发机构',cert?.Issuer || (cert?'证书未提供':'暂无验证信息')],

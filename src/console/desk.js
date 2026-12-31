@@ -4,12 +4,24 @@ import { inventoryHint } from './topologyHealth.js'
 import { additions, matchEndpoints } from './findings.js'
 import { infrastructureName, linkedPublic } from './discovery.js'
 
+export function groupName(n) {
+  const label = n.batch ? '疑似验证环境 ' + n.batch : n.kind === 'systemd' ? n.name :
+    n.aliasGroup || n.evidence === 'route-unresolved:redirect' ? '跳转入口 ' + n.name : ''
+  return n.bucket === '长测资源' ? '长测资源 · ' + n.batch + ' · ' + n.host : n.bucket === '待核对' && n.problem && !n.memory
+    ? '待确认归属 · ' + (label ? label + ' · ' : '') + (n.host || n.source)
+    : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
+      ? n.bucket + ' · ' + (n.host || n.source)
+      : n.titles.length > 1 ? '共享资源' : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
+}
+
 export function pendingCounts(space, rows) {
   const pending=rows.filter(pendingReview)
   const projects=new Set(pending.flatMap(n=>n.titles)).size
-  const unassigned=pending.filter(n=>!n.titles.length).length
+  const unknown=pending.filter(n=>!n.titles.length)
+  const unassigned=unknown.length
+  const decisions=new Set(unknown.map(groupName)).size
   const agent=pending.filter(n=>n.host).length
-  return {space,agent,cloud:pending.length-agent,projects,unassigned}
+  return {space,agent,cloud:pending.length-agent,projects,unassigned,decisions}
 }
 
 export function savedSources(desk, now = Date.now()) {

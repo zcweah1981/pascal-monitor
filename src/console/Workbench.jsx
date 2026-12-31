@@ -544,6 +544,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
   const index = new Map(list.map((n) => [n.key, n]))
   const incidents = (catalog.events || []).filter((e) => index.has(e.Key) && !e.Ended)
   const watched = incidents.filter(e=>observing(e,index.get(e.Key)))
+  const sourceEvent = catalog.events?.find(e=>e.ID===workbench.episode && e.Key===focus && e.Ended)
   const focusedEvent = incidents.find(e=>e.Key===focus)
   const outside = incidents.filter(e=>(!focus || e.Key===focus) && !board?.Timeline?.some(t=>t.ID===e.ID))
   function priority(n) {
@@ -675,6 +676,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
             (monitored.length ? (
               <section className="event metricList">
                 <div className="between"><h2>性能体检</h2><small>色带为参考范围，告警按实际策略判断</small></div>
+                {sourceEvent && <p>正在回查 {when(sourceEvent.Opened)} 的事件，已于 {when(sourceEvent.Ended)} 结束。下方为当前读数{focusedEvent?'，当前告警属于另一次事件':''}。<button onClick={()=>openView('事件记录',resource)}>查看事发时读数</button></p>}
                 {focus && !resource && <p>所选资源没有独立检查，以下为项目其他指标。</p>}
                 {visible.map(n => <React.Fragment key={n.key}>
                 <button className="item metricLine" ref={metric===n.key?selectedRow:null} aria-expanded={n === resource && metric !== null}

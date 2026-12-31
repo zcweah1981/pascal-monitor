@@ -111,7 +111,7 @@ function signal(n) {
 }
 
 // Only draw relationships supplied by the catalog. Layout order is not evidence of a call.
-function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
+function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set, inspected }) {
   const board = useRef(null)
   const arrow = React.useId().replace(/:/g,'')
   const [lines, draw] = React.useState([])
@@ -154,6 +154,9 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
       seen.add(edge[to])
     }
   }
+  const highlighted = new Set(adjacent)
+  for (const edge of path) {highlighted.add(edge.a);highlighted.add(edge.b)}
+  const siteCard = n=>card(n,false,false,inspected && highlighted.size>1 && !highlighted.has(n.key) && signal(n)==='ok')
   const shown = nodes.filter(n=>!query || matches(n,query) || adjacent.has(n.key))
   const groups = sections.map((title,i)=>({title,items:shown.filter(n=>column(n)===i)})).filter(g=>g.items.length)
   const order = ['domain','certificate','site']
@@ -307,11 +310,11 @@ function SiteMap({ siteFocus, model, scan, node, proofs, query, card, set }) {
       {groups.map(g=><section key={g.title}><small>{g.title} · {g===entryGroup?entrances.size:g.items.length}</small>
         {g===entryGroup ? [...entrances].map(([name,checks])=><div key={name} className="entryBundle" role="group" aria-label={name}>
 
-          {checks.map(n=>card(n))}
+          {checks.map(siteCard)}
         </div>) : g.byHost ? [...g.byHost].map(([host,items])=><React.Fragment key={host}>
           {host && <small className="hostCaption">运行于 {host}</small>}
-          {items.map(n=>card(n))}
-        </React.Fragment>) : g.items.map(n=>card(n))}
+          {items.map(siteCard)}
+        </React.Fragment>) : g.items.map(siteCard)}
       </section>)}
     </div></div>
     {adjacent.size>1 && <div className="row relatedNodes" aria-label="当前节点的直接关联">
@@ -362,7 +365,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   const bindings = proofs.filter(p => p.left.key === node.key || p.right.key === node.key)
   const Icon = icons[node.kind]
   const watching = n => siteMap && events?.some(e=>observing(e,n))
-  function card(n, cross = false, compact = false) {
+  function card(n, cross = false, compact = false, muted = false) {
     const Glyph = icons[n.kind]
     const short = name => name.replace(/^.+?[-_](?=(?:api|web|redis|postgres|(?:historical-|realtime-)?worker)[-_]?[0-9]*$)/i,'')
     const alias = siteMap && n.kind==='container' && n.name.length>20 && !model.nodes.some(m=>
@@ -374,7 +377,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
         key={n.key}
         aria-label={compact ? kinds[n.kind]+' · '+n.name+' · '+describe(n,scan) : undefined}
         title={n.name + ' · ' + describe(n, scan)}
-        className="scanNode"
+        className="scanNode" data-muted={muted || undefined}
         data-related={node.checks && connections.some(c => c.key === n.key)}
         aria-pressed={inspected && node.key === n.key}
         onClick={() => inspect(n.key)}
@@ -414,7 +417,7 @@ export function Topology({ scan, model, query, node, set, detail, children, proo
   }
   return (
     <div className={'scanGrid'+(siteMap?' siteGrid':'')}>
-      {siteMap ? <SiteMap {...{siteFocus,model,scan,node,proofs,query,card,set}}/> : <div className="scanCanvas" ref={canvas}>
+      {siteMap ? <SiteMap {...{siteFocus,model,scan,node,proofs,query,card,set,inspected}}/> : <div className="scanCanvas" ref={canvas}>
         {links.map((p,i) => path(p,i))}
         {lanes.map(({ name, host, paths, other }) => (
           <section className="hostLane" key={name || 'scan'}>

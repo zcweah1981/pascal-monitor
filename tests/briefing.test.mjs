@@ -1,4 +1,4 @@
-import { projectNodes, projectReadings, referenceGrade, siteReading, summary } from '../src/console/projectHealth.js'
+import { currentCatalog, normalBeforeClose, projectNodes, projectReadings, referenceGrade, siteReading, summary } from '../src/console/projectHealth.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { briefing, consoleLink, coverageLabel } from '../src/console/briefing.js'
@@ -159,4 +159,22 @@ test('覆盖分类保留实测异常，按需空闲与中断分开', () => {
   assert.equal(label('unknown','设备离线'), '读数中断')
   assert.equal(label('unknown','按需任务 · 无完成记录'), '按需等待')
   assert.equal(label('unknown','已撤销'), '授权受限')
+})
+
+test('证书当前整天数按到期时间计算，保留历史样本、未知状态及非证书指标',()=>{
+  const latest={TLSExpires:86400*4,Days:4,State:'ok'}
+  const resources=[{kind:'certificate',latest},{kind:'site',latest},{kind:'certificate',latest:{...latest,State:'unknown'}}]
+  assert.deepEqual(currentCatalog({resources},1).resources.map(n=>n.latest.Days),[3,4,4])
+  assert.equal(latest.Days,4)
+})
+
+test('解除依据只看本事件结束前同实例连续正常采样，排除补传、断档和随后反弹',()=>{
+  const event={Rule:'check',Opened:100,Ended:162,Phase:'resolved'}
+  const rows=[100,130,160,190,220].map(At=>({At,State:At===190?'warn':'ok',Seconds:30}))
+  assert.deepEqual(normalBeforeClose(rows,event),rows.slice(1,3))
+  for (const delta of [{State:'warn'},{Replayed:true},{Instance:'old'}]) {
+    assert.deepEqual(normalBeforeClose([{...rows[1],...delta},rows[2]],event),[rows[2]])
+  }
+  assert.deepEqual(normalBeforeClose([rows[1]],{...event,Ended:400}),[])
+  assert.deepEqual(normalBeforeClose(rows,{...event,Rule:'offline'}),[])
 })

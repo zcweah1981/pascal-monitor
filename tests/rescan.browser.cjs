@@ -588,6 +588,7 @@ async function flow(browser) {
       await scopes.first().waitFor()
       if (!(await scopes.first().isChecked())) await scopes.first().check()
       await click('保存只读来源')
+      await page.locator('.desk').getByText(/按推荐预选/).first().waitFor()
       await click('预览推荐方案')
       assert.equal((await catalog()).resources.length,0)
       await click('确认并开始监控')

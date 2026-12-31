@@ -305,5 +305,7 @@ test('简报按项目去重，来源角标按资源计，未知归属单列', ()
     { host: 'a', bucket: '待核对', titles: [] },
     { host: 'b', bucket: '长测资源', titles: ['C'] },
   ]
-  assert.deepEqual(pendingCounts('s',rows), {space:'s',agent:2,cloud:1,projects:2,unassigned:1})
+  const pair=['site','domain'].map(kind=>({...rows[2],kind,name:'example.org',aliasGroup:'www',problem:'归属未知'}))
+  assert.equal(pendingCounts('s',pair).decisions,1)
+  assert.deepEqual(pendingCounts('s',rows), {space:'s',agent:2,cloud:1,projects:2,unassigned:1,decisions:1})
 })

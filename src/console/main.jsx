@@ -658,6 +658,7 @@ function Records({ data, page, query, open, switchTo, mark, discover, go, rescan
   )
 }
 
+import { currentCatalog } from './projectHealth.js'
 import { resourceGroups } from './resourceGroups.js'
 import { consoleLink } from './briefing.js'
 
@@ -666,7 +667,7 @@ function QuickFind({space,request,open,notifications,manage}) {
   const [result,load]=useState()
   useEffect(()=>{
     let current=true
-    request('catalog',{space,operation:notifications?'':'daily'}).then(r=>{if(current)load(r.Catalog)}).catch(()=>{if(current)load(null)})
+    request('catalog',{space,operation:notifications?'':'daily'}).then(r=>{if(current)load(currentCatalog(r.Catalog))}).catch(()=>{if(current)load(null)})
     return ()=>{current=false}
   },[space,request,notifications])
   const [receipts,record]=useState({})

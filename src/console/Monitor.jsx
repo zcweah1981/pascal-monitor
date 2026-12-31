@@ -1,6 +1,6 @@
 import { Topology } from './Discovery.jsx'
 import { routes } from './discovery.js'
-import { observing, projectNodes, projectReadings, summary, siteReading, referenceGrade } from './projectHealth.js'
+import { normalBeforeClose, observing, projectNodes, projectReadings, summary, siteReading, referenceGrade } from './projectHealth.js'
 export { summary } from './projectHealth.js'
 import { jobFields, jobValue, observationPoint } from './jobMetrics'
 import { Destination, Impact } from './Center.jsx'
@@ -213,7 +213,7 @@ export function MetricCells({node,alert,open,policy}) {
     </span>
     <Reference node={node} metric={key} last={reading} compact expanded={open} watching={watching}/>
     <span aria-hidden="true">{open?'⌃':'⌄'}</span>
-    {open && <small className="metricRule">{when(node.latest.At)} · 策略 · {rule} · {watching?'读数已回落，等待连续检查确认恢复':alert?'有活动告警':'未见活动告警'}</small>}
+    {open && <small className="metricRule">{when(node.latest.At)} · 策略 · {rule} · {watching?'读数已回落，等待连续检查确认恢复':alert?'有活动告警':band.grade?'超出参考范围，当前未见活动告警':'未见活动告警'}</small>}
   </>
   return <>
     <span><b>{fields[key][0]}</b><small>{node.name}</small></span>
@@ -521,7 +521,7 @@ function IncidentComparison({event,resource,space,request}) {
       const before=start.findLast(p=>p.At<(during?.At ?? event.Opened) && p.State==='ok')
       const after=ended ? end.find(p=>p.At>=ended && p.State==='ok') : null
       const deviations=ended ? end.filter(p=>p.At>=ended && (!after || p.At<after.At) && ['warn','bad'].includes(p.State)) : []
-      set({points:[before,during,after],deviations})
+      set({points:[before,during,after],deviations,normal:ended ? normalBeforeClose(end,event) : []})
     }).catch(()=>{if(active)set(null)})
     return ()=>{active=false}
   },[space,event.Key,event.Opened,ended,request,ended && resource.latest?.At>=ended && (points?.[2]?.At || resource.latest.At)])
@@ -533,6 +533,9 @@ function IncidentComparison({event,resource,space,request}) {
     <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>解除后首次正常{waiting?' · 等待首次采样':ended && !points[2]?' · 暂无正常样本':!ended?' · 尚未恢复':''}</th></tr></thead>
     <tbody>{metrics.map(k=><tr key={k}><td><button aria-expanded={metric===k} onClick={()=>select(metric===k?'':k)}>{fields[k][0]}</button></td>
     {points.map((p,i)=><td key={i}>{p && value(p,k)!=null ? <>{k==='State'?p.Text || (p.State==='ok'?'正常':'异常'):fixed(value(p,k))+' '+fields[k][1]}<small>{when(p.At)}</small></>:'—'}</td>)}</tr>)}</tbody></table>
+    {ended>0 && event.Rule==='check' && <small>告警解除 · {when(ended)} · {comparison.normal.length
+      ? '解除前可见 '+comparison.normal.length+' 次连续正常读数：'+comparison.normal.slice(-3).map(p=>when(p.At)+' '+p.Text).join('、')
+      : '此时间窗内没有解除前的正常采样，无法核实解除依据'}</small>}
     {!!comparison.deviations.length && <small className="warn">解除后、{points[2]?'首次正常前':'当前查询时段内'}有 {comparison.deviations.length} 次异常采样，最近一次 {when(comparison.deviations.at(-1).At)} · {comparison.deviations.at(-1).Text || '读数异常'}。单次超限不一定触发新告警。</small>}
     <small>取触发前一次正常采样、触发时或之前最近一次采样、恢复后首次正常采样。时间窗内缺少记录显示 —。点击检查项看曲线。</small>
     {metric && <Trend key={metric} startMetric={metric} {...{resource,space,request}} cursor={event.Opened}/>}
@@ -725,7 +728,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
   const restore = page==='daily' && workbench?.space===data.Space ? workbench.returnEpisode : ''
   const liveEvent = restore && events.find(e=>e.ID===restore && !e.Ended)
   const [showRecent,recent] = useState(!!restore && !liveEvent)
-  const [testing, switchStage] = useState(false)
+  const [testing, switchStage] = useState(null)
   const [active,selectIncident] = useState(liveEvent?.ID || '')
   const restoreRow = React.useCallback(el=>{
     if (el && workbench.returnEpisode) {
@@ -797,7 +800,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
     if (['异常','外部异常','有风险','状态未知'].includes(status)) return 1
     return status==='正常' ? 3 : 2
   }
-  const shown = groups.filter(({p})=>isTest(p)===(testing && hasTests)).sort((a,b)=>rank(a)-rank(b) || (b.slowest?.latest.MS || 0)-(a.slowest?.latest.MS || 0))
+  const shown = groups.filter(({p})=>testing===null || isTest(p)===(testing && hasTests)).sort((a,b)=>rank(a)-rank(b) || (b.slowest?.latest.MS || 0)-(a.slowest?.latest.MS || 0))
   const titles = new Set(shown.map(({p})=>p.title))
   const scoped = resources.filter(n=>n.projects.some(t=>titles.has(t)))
   const sites = scoped.filter(n=>n.kind==='site')
@@ -841,14 +844,14 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
     <div className="dailyMonitor">
       {edit && pendingCounts && !!(pendingCounts.agent || pendingCounts.cloud) &&
         <button className="between discoverLink" onClick={()=>go('discovery',pendingCounts.agent?'@results':'@sources')}>
-          <span>{pendingCounts.projects ? pendingCounts.projects+' 个项目共 '+(pendingCounts.agent+pendingCounts.cloud-pendingCounts.unassigned)+' 项待确认' : '发现 '+pendingCounts.unassigned+' 项待确认资源'}
-            {!!pendingCounts.projects && !!pendingCounts.unassigned && '，另有 '+pendingCounts.unassigned+' 项待确认归属'}</span><ArrowRight/></button>}
+          <span>{pendingCounts.projects ? pendingCounts.projects+' 个项目有 '+(pendingCounts.agent+pendingCounts.cloud-pendingCounts.unassigned)+' 项待确认' : ''}
+            {!!pendingCounts.unassigned && (pendingCounts.projects?'，另有 ':'')+pendingCounts.decisions+' 组待核对归属（'+pendingCounts.unassigned+' 项待确认资源）'}</span><ArrowRight/></button>}
       {edit && hasAgent && !pendingCounts && <button className="between discoverLink" onClick={()=>go('discovery','@results')}>查看新发现 <ArrowRight/></button>}
       {!pending.length && <section className="briefing">
         <HealthBadge state={summary(scoped)} iconOnly/>
         <div><h2>{!resources.length ? '接入网址或服务器' : !monitored ? '还未启用监控' : !count ? first===monitored?'正在进行首次检查':'暂无有效读数' :
           summary(scoped)==='正常' ? '所有项目运行正常' : headline || '有项目需关注'}</h2>
-        <p>最近 24 小时 · {testing && '测试 · '}{shown.length} 个项目{degraded && ' · 响应偏慢为性能提示'}{!degraded && (catalog.brief?.Active>events.length?' · 当前仅显示部分记录':' · 当前无活动告警')}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
+        <p>最近 24 小时 · {testing && '测试 · '}{scopeCount(titles)}{degraded && ' · 响应偏慢为性能提示'}{!degraded && (catalog.brief?.Active>events.length?' · 当前仅显示部分记录':' · 当前无活动告警')}{!!attention.length && ' · '+attention.length+' 个项目内部指标需关注'}</p>
         </div>
       </section>}
       {!!review.length && <details className="briefStats">
@@ -866,12 +869,16 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
           const related=projects.filter(p=>affected.has(p.title))
           const locations=related.filter(p=>projectNodes(resources,p).includes(resource))
           const entries=incidentScope(e,catalog,index).entries
+          const linked=related.filter(p=>entries.some(site=>site.projects.includes(p.title)))
+          const elapsed=Math.max(0,Math.floor(Date.now()/1000)-e.Opened)
           return <details key={e.ID} className="incidentSteps" name="brief-events" open={active===e.ID} ref={restore===e.ID?restoreRow:null}
             onToggle={ev=>{if(ev.currentTarget.open)selectIncident(e.ID);else selectIncident(old=>old===e.ID?'':old)}}>
             <summary className="issueLine">
-              <WarningCircle weight="fill" className={observing(e,resource)?'warn':'red'}/><b className={e.Actor || observing(e,resource)?'warn':'red'}>{e.Message}{count>1 && ' × '+count}</b>
+              <WarningCircle weight="fill" className={observing(e,resource)?'warn':'red'}/><b className={e.Actor || observing(e,resource)?'warn':'red'}>{resource && resource.name+' · '}{e.Message}{count>1 && ' × '+count}
+                <small>{when(e.Opened)} · 持续 {Math.floor(elapsed/60)} 分 {elapsed%60} 秒</small></b>
               <span>{related.length && related.length<=2 ? related.map(p=>scopeLabel(p)).join('、') : related.length ? scopeCount(affected) : resource?.name || '归属待核对'}</span>
-              <small>{entries.length ? '关联入口 · '+summary(entries) : '暂无入口影响证据'}</small>
+              <small>{entries.length ? (linked.map(scopeLabel).join('、') || '关联入口')+' · '+summary(entries) : '暂无入口影响证据'}
+                {!!entries.length && related.filter(p=>!linked.includes(p)).map(p=><small key={p.id}>{scopeLabel(p)} · 未证实入口关联</small>)}</small>
               <span className={observing(e,resource)?'warn':'red'}>{observing(e,resource)?'恢复观察中':e.Actor?'已确认':'异常中'} {active===e.ID?'⌃':'⌄'}</span>
             </summary>
             {active===e.ID && <>
@@ -890,16 +897,18 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       <div className="row briefTools">
         {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {catalog.brief?.RecoveryGroups ?? recovered} 组，共 {recovered} 次 {showRecent?'⌃':'⌄'}</button>}
       </div>
+      {catalog.brief?.Recurring?.slice(0,1).map(r=><small key={r.Key}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'} · {r.Message} · 触发 {r.Count} 次</small>)}
       {showRecent && !!recovered && <section><Recoveries {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
       <div className="between projectLabel">
-        <div className="row"><h2>项目状态</h2><small>最近 24 小时{!query && shown.length>5 && ' · 共 '+shown.length+' 个，优先显示告警、风险和响应较慢的前 5 个'}</small></div>
+        <div className="row"><h2>项目状态</h2><small>最近 24 小时{!query && shown.length>5 && ' · 共 '+scopeCount(titles)+'，优先显示告警、风险和响应较慢的前 5 个'}</small></div>
         <button onClick={()=>go('projects')}>全部项目 ({projects.filter(p=>!p.parent).length}) <ArrowRight/></button>
       </div>
       <ProjectRows rows={query ? shown : shown.slice(0,5)} catalog={catalog} choose={openProject}/>
       <details className="briefStats" open={!!(singleSite || setup || blind || coverage?.Failed || coverage?.Uncertain || coverage?.Unavailable)}><summary>监控覆盖与通知</summary>
       {hasTests && <div className="row" aria-label="简报环境">
-        <button aria-pressed={!testing} onClick={()=>switchStage(false)}>生产及未分环境</button>
-        <button aria-pressed={testing} onClick={()=>switchStage(true)}>测试</button>
+        <button aria-pressed={testing===null} onClick={()=>switchStage(null)}>全部环境</button>
+        <button aria-pressed={testing===false} onClick={()=>switchStage(false)}>生产及未分环境</button>
+        <button aria-pressed={testing===true} onClick={()=>switchStage(true)}>测试</button>
       </div>}
       <div className="row"><button onClick={()=>go('events')}>全部事件</button>
       {edit && <><button onClick={()=>go('discovery')}>安装 Agent</button><button onClick={()=>go('discovery','@sources')}>连接外部平台</button><button onClick={()=>go('discovery','@website')}>直接监控网址</button></>}</div>
@@ -1009,7 +1018,7 @@ export function ProjectRows({rows,catalog,choose}) {
     const Icon=icons[Math.max(0,catalog.projects.findIndex(item=>item.id===p.id))%icons.length]
     return <button className="briefLine" key={p.id} onClick={()=>choose(p,issue ? node : undefined,incident?.ID)}>
       <span className="tile"><Icon weight="duotone"/></span>
-      <span><b>{p.parent ? scopeLabel(p) : p.title}</b><small>{issue ? node.name+' · '+(incident?.Message || node.latest?.Text || fields[primaryMetric(node)]?.[0] || summary([node])) : labels.slice(0,3).join(' · ') || nodes.length+' 项资源'}</small></span>
+      <span><b>{scopeLabel(p)}</b><small>{issue ? node.name+' · '+(incident?.Message || node.latest?.Text || fields[primaryMetric(node)]?.[0] || summary([node])) : labels.slice(0,3).join(' · ') || nodes.length+' 项资源'}</small></span>
       <span className="rowSpark">{samples?.length>1 && <Spark points={samples} metric="MS" small/>}</span>
       <span className="rowReading" title={slowest?.name}>{slowest ? <Reference node={slowest} mini/> : '—'}</span>
       <HealthBadge state={state} label={reason}/><CaretRight/>

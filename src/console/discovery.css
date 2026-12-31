@@ -671,6 +671,7 @@
 .siteMap .scanNode:has(.signal-ok) svg {color:var(--good)}
 .siteMap .scanNode:has(.signal-warn) svg {color:var(--warn)}
 .siteMap .scanNode:has(.signal-bad) svg {color:var(--bad)}
+.siteMap .scanNode[data-muted]:not(:hover):not(:focus-visible) {opacity:.76}
 .siteMap .scanNode[aria-pressed=true] {outline:2px solid var(--accent);outline-offset:1px}
 .siteMap .scanNode small:last-child {font-size:11px}
 .siteMap .scanNode small:last-child::before {content:'● ';font-size:9px}

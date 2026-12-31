@@ -7,6 +7,32 @@ export function projectNodes(resources,project) {
 }
 
 // 仅供阅读趋势，告警始终以服务端策略为准。
+// Only adjust the current display. History and alert decisions use the original sample.
+export function currentCatalog(catalog, now = Date.now()/1000) {
+  if (!catalog?.resources) return catalog
+  return {...catalog,resources:catalog.resources.map(n=>{
+    const p=n.latest
+    if(n.kind!=='certificate' || !p?.TLSExpires || p.Days==null || p.State==='unknown') return n
+    const Days=Math.floor((p.TLSExpires-now)/86400)
+    return {...n,latest:{...p,Days}}
+  })}
+}
+
+export function normalBeforeClose(samples, event) {
+  if(event.Rule!=='check' || event.Phase!=='resolved') return []
+  const normal=[]
+  let next=event.Ended
+  for (let i=samples.length-1;i>=0;i--) {
+    const p=samples[i]
+    if (p.At>event.Ended) continue
+    if (p.At<=event.Opened || p.State!=='ok' || p.Replayed || p.Job?.Received ||
+        (normal.length && normal[0].Instance!==p.Instance) || (p.Seconds && next-p.At>2*p.Seconds+10)) break
+    normal.unshift(p)
+    next=p.At
+  }
+  return normal
+}
+
 const bands = {CPU:[75,90], Memory:[80,90], Disk:[80,95], MS:siteSpeed, Days:[30,7]}
 export function referenceGrade(node,metric,last) {
   const key = metric || (node.kind === 'site' ? 'MS' : node.kind === 'certificate' ? 'Days' : ['host','container'].includes(node.kind) ? 'CPU' : '')

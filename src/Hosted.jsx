@@ -231,7 +231,8 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       </div>
       {step === 1 && <>
         <label>来源平台<select value={provider} onChange={e => {pick(e.target.value); reset(1)}}>
-          {Object.entries(platforms).filter(([id])=>!connect?.group || group==='全部' || providerGroup(id)===group).map(([k,v]) => <option value={k} key={k}>{v[0]}</option>)}
+          {['云部署','DNS','数据服务'].filter(g=>!connect?.group || group==='全部' || g===group).map(g=>
+            <optgroup key={g} label={g}>{Object.entries(platforms).filter(([k])=>providerGroup(k)===g).map(([k,v])=><option value={k} key={k}>{v[0]}</option>)}</optgroup>)}
         </select></label>
         {connect && <label>账号备注（可选，空间成员可见）<input maxLength={48} placeholder="例如：工作室，勿填写密钥" value={alias} onChange={e=>note(e.target.value)}/></label>}
         {provider === 'database' ? <p><ShieldCheck /> {guide}</p> : <>
@@ -311,7 +312,8 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || app.Snapshot.Name || owner?.title || platforms[app.Provider][0]}</b>
           <small>{[platforms[app.Provider][0],app.Provider==='vercel' && app.Snapshot.ScopeLabel?.includes('team_')?'团队':app.Snapshot.ScopeLabel,app.Snapshot.Label].filter(Boolean).join(' · ')}</small>
           {!!pendingDomains && <small className="warn">{pendingDomains} 个域名待确认</small>}</span><span>{app.Snapshot.Alias ? app.Snapshot.Name : owner?.title || app.Snapshot.Domains?.[0]}</span>
-          <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'同步正常':'等待同步')}</strong></summary>
+          <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'同步正常':'等待同步')}
+            <small>{app.Provider==='supabase'?'仅平台健康，未验证 SQL 查询':app.Provider==='supabase_public'?'仅公开接口检查':app.Provider==='database'?'只读查询':providerGroup(app.Provider)==='DNS'?'区域与记录同步':'部署状态与网站访问分开检查'}</small></strong></summary>
         <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':'已连接'} · {platforms[app.Provider][0]} · 连接 #{id.slice(-8)}</small>
         {items.length>1 && <small>此连接包含 {items.length} 项服务 · {items.map(a=>a.Snapshot.Name).join('、')}</small>}
         <small>已接入范围 · {app.Snapshot.ScopeLabel && app.Snapshot.ScopeLabel+' · '}{app.Snapshot.Name} · {app.Snapshot.Label}</small>

@@ -4,7 +4,7 @@ import { expiry } from '../Hosted.jsx'
 import { Requests } from './Requests.jsx'
 import { checkAdvice } from './checkAdvice.js'
 import { bindingProofs, scopeLabel } from './business.js'
-import { pendingReview, deskRows, deploymentGroups, signature, stamp, recommendedDraft, previewCoverage, reviseDraft } from './desk.js'
+import { groupName, pendingReview, deskRows, deploymentGroups, signature, stamp, recommendedDraft, previewCoverage, reviseDraft } from './desk.js'
 import { describe as resourceStatus, kinds, routes } from './discovery.js'
 import { Table, Topology } from './Discovery.jsx'
 
@@ -330,7 +330,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   const suggested = recommend(includeTest)
   const tooMany = suggested.Picks.length > 512 || suggested.Picks.filter(p => p.Key.startsWith('https://')).length > 32 ||
     unique(suggested.Picks.map(p => p.Host)).length > 32
-  const useRecommended = sourceHost && sourceHost!=='@sources' && !all && !trial && !local &&
+  const useRecommended = sourceHost && (!all || sourceHost==='@sources') && !trial && !local &&
     !desk.Draft.Picks?.length && !tooMany && !!suggested.Picks.length
   const draft = useRecommended ? suggested : local || desk.Draft
   const picks = draft.Picks || [],
@@ -345,7 +345,8 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         JSON.stringify(saved.Projects) === JSON.stringify(p.Projects)
     }) && JSON.stringify(plan.Parents) === JSON.stringify(parents)
   }
-  const canSwitch = hasTest && picks.length && (matchesDraft(suggested) || matchesDraft(recommend(!includeTest)))
+  const showRecommendation = !picks.length || useRecommended && sourceHost==='@sources'
+  const canSwitch = !showRecommendation && hasTest && picks.length && (matchesDraft(suggested) || matchesDraft(recommend(!includeTest)))
   const projectNames = unique(suggested.Picks.flatMap(p => p.Projects))
   const shared = suggested.Picks.filter(p => p.Projects.length > 1).length
   const changes = hashes && desk.Reviewed ? inventory.filter((n, i) => !known.has(hashes[i]) && visible(n) && n.bucket !== '长测资源') : []
@@ -373,15 +374,6 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
     return !n || n.stale || (n.revision && n.revision !== p.Revision)
   })
   const groups = new Map()
-  function groupName(n) {
-    const label = n.batch ? '疑似验证环境 ' + n.batch : n.kind === 'systemd' ? n.name :
-      n.aliasGroup || n.evidence === 'route-unresolved:redirect' ? '跳转入口 ' + n.name : ''
-    return n.bucket === '长测资源' ? '长测资源 · ' + n.batch + ' · ' + n.host : n.bucket === '待核对' && n.problem && !n.memory
-      ? '待确认归属 · ' + (label ? label + ' · ' : '') + (n.host || n.source)
-      : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
-        ? n.bucket + ' · ' + (n.host || n.source)
-        : n.titles.length > 1 ? '共享资源' : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
-  }
   const decisions = new Set(uncertain.map(groupName)).size
   for (const n of categories.get(scope) || []) {
     const group = groupName(n)
@@ -584,7 +576,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         {perHost ? hostTabs : <h2 ref={heading}>
           <TreeStructure /> {(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
         </h2>}
-        {scoped && !restricted && !validTrial && !emptyHost && <button className="border" onClick={() => { if (useRecommended) change(suggested); showAll(!all); focus('待处理'); search('') }}>
+        {scoped && !restricted && !validTrial && !emptyHost && <button className="border" onClick={() => { if (useRecommended && sourceHost!=='@sources') change(suggested); showAll(!all); focus('待处理'); search('') }}>
           {all ? '仅看当前来源' : '合并核对所有来源'}
         </button>}
       </div>
@@ -598,10 +590,11 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             <b>{pending.length
               ? picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 · ${titles.length} 个项目范围` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
               : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
-            {!picks.length && !hiddenSelection && suggested.Picks.length > 0 && !tooMany &&
+            {useRecommended && <small>仅预选当前范围，确认后才开启监控。</small>}
+            {showRecommendation && !hiddenSelection && suggested.Picks.length > 0 && !tooMany &&
               <button className="primary" disabled={busy} onClick={() => run('preview', {proposal: suggested})}>预览推荐方案</button>}
           </div>}
-          {hasTest && !picks.length && <label className="endpoint">
+          {hasTest && showRecommendation && <label className="endpoint">
             <input type="checkbox" checked={includeTest} disabled={busy} onChange={e=>setIncludeTest(e.target.checked)}/>
             同时预览测试环境，测试地址仍需核对公开用途
           </label>}
@@ -631,11 +624,12 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
               change(recommend(withTests))
             }}>{matchesDraft(recommend(false)) ? '同时纳入测试环境预览' : '只预览生产环境'}</button>}
           </div>}
-          {!perHost && !picks.length && projectNames.length > 0 && <small>{projectNames.slice(0, 5).join('、')}{projectNames.length > 5 ? ' 等' : ''}
+          {!perHost && showRecommendation && projectNames.length > 0 && <small>{projectNames.slice(0, 5).join('、')}{projectNames.length > 5 ? ' 等' : ''}
             {shared > 0 && ` · ${shared} 项共享资源`}
             {Object.keys(suggested.Parents).length > 0 && ` · ${Object.keys(suggested.Parents).length} 组生产与测试环境`}
           </small>}
           <div className="row">
+            {scope==='待核对' && <b>待核对 · {groups.size} 组（{[...groups.values()].flat().length} 项资源）</b>}
             {narrowed && !hiddenPicks && <button onClick={()=>{focus('待处理'); search('')}}>返回待确认</button>}
             {!narrowed && uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
               focus('待核对')
@@ -770,6 +764,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                           {expanded===scope+name && scope==='待处理' && !items[0].batch && <CandidateMap {...{items,scans,selected}}/>}
                           {perHost && problem && <small>{problem}</small>}
                           <div className="row">
+                            {quick && <small>{items[0].host} · {unique(items.map(n=>kinds[n.kind] || n.kind)).join('、')} · 归属不确定可暂不处理，不影响已有监控。</small>}
                             {quick && <OwnerChoice {...{items,chosen,assigned,choose,busy}} projects={catalog.projects}/>}
                             {quick && items[0].kind==='systemd' && <small>{items[0].hint ? '这个服务是否属于 '+items[0].hint+'？同机或同名无法证明归属。' : '哪个项目在使用此服务？不确定可暂不处理。'}</small>}
                             {!perHost && chosen.length > 0 && items.length>1 && (
@@ -999,7 +994,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                   <button hidden={!local} disabled={busy || !local} onClick={() => run('save')}>
                     保存草稿
                   </button>
-                  {!hiddenSelection && (perHost || !!picks.length) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
+                  {!hiddenSelection && (perHost || !showRecommendation) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
                     {perHost?'预览并确认':'批量预览拓扑'}
                   </button>}
                   <small>
