@@ -53,16 +53,16 @@ export function ProjectEffects({ node, catalog, event, go, collapsed=false }) {
   if (!effects.length) return collapsed ? null : <small>尚无已确认的项目归属或依赖路径。</small>
   const counts = new Map()
   for (const {status} of effects) {
-    const label = status.includes('偏慢') ? '可访问但偏慢' : status
+    const label = status==='暂无关联入口' ? '未证实入口关联' : status.includes('偏慢') ? '可访问但偏慢' : status
     counts.set(label,(counts.get(label) || 0)+1)
   }
   const list = <div className="impactList">
     {effects.length > 1 && <b>当前关联 {effects.length} 个项目或环境 · {[...counts].map(([label,n])=>label+' '+n).join('，')}</b>}
     <small>{event?.Ended ? '以下为当前关系与读数，非事发快照。' : '按项目查看依赖路径。入口异常优先显示，不能据此判定整个项目中断。'}</small>
-    {effects.map(({title,status,key,chain,count}) => {
+    {effects.map(({title,status,key,chain,count,separate}) => {
       const project = catalog.projects.find(p => p.title === title)
       return project && <button key={project.id} onClick={() => go('projects',key ? '@impact/'+project.id+'/'+key : project.id)}>
-        <span>{scopeLabel(project)} · <span className={priority(status)<2?'warn':''}>{status}</span>{count>1 && '（共 '+count+' 个入口）'}
+        <span>{scopeLabel(project)} · <span className={priority(status)<2?'warn':''}>{separate ? '未证实与入口相连 · 网站独立检查：'+(separate==='正常'?'可访问':separate) : status}</span>{count>1 && '（共 '+count+' 个入口）'}
           {count>0 && chain && <small> · {chain}</small>}
         </span>
       </button>

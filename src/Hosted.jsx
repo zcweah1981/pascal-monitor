@@ -298,7 +298,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
     {!project && !connect?.provider && !!apps.length && <>
       <div className="between platformSearch"><div className="scanTabs">{['全部','云部署','DNS','数据服务'].map(g=><button key={g} aria-pressed={group===g} onClick={()=>filterGroup(g)}>{g}</button>)}</div>
       <input type="search" aria-label="查找已授权服务" placeholder="搜索平台、账号或域名" value={match} onChange={e=>search(e.target.value)}/></div>
-      {!connections.size && <small>没有匹配的授权</small>}
+      {!connections.size && <small>{match.trim() ? '没有匹配的授权' : group==='DNS' ? '尚未连接 DNS 账号。点击「＋ 新增」授权读取域名和解析记录。' : '尚未连接'+(group==='全部'?'外部平台':group)+'，点击「＋ 新增」开始授权。'}</small>}
     </>}
     {!connect?.provider && [...connections].map(([id,items])=>{
       const first=items[0]
@@ -309,7 +309,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
         <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || app.Snapshot.Name || owner?.title || platforms[app.Provider][0]}</b>
-          <small>{[platforms[app.Provider][0],app.Snapshot.ScopeLabel,app.Snapshot.Label].filter(Boolean).join(' · ')}</small>
+          <small>{[platforms[app.Provider][0],app.Provider==='vercel' && app.Snapshot.ScopeLabel?.includes('team_')?'团队':app.Snapshot.ScopeLabel,app.Snapshot.Label].filter(Boolean).join(' · ')}</small>
           {!!pendingDomains && <small className="warn">{pendingDomains} 个域名待确认</small>}</span><span>{app.Snapshot.Alias ? app.Snapshot.Name : owner?.title || app.Snapshot.Domains?.[0]}</span>
           <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'同步正常':'等待同步')}</strong></summary>
         <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':'已连接'} · {platforms[app.Provider][0]} · 连接 #{id.slice(-8)}</small>

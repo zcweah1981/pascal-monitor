@@ -133,6 +133,12 @@ test('项目影响仅统计匹配路径的公网证据，离线与入口异常�
   ]}
   const effects = projectEffects(db,catalog)
   assert.equal(effects[1].key,db.key)
+  const independent=resource('standalone','site','测试')
+  independent.latest={At:3,State:'ok'}
+  const other=projectEffects(db,{...catalog,resources:[...catalog.resources,independent]})[1]
+  assert.equal(other.separate,'正常')
+  assert.equal(other.count,0)
+  assert.equal(other.key,db.key)
   assert.deepEqual(effects.map(x=>[x.title,x.status]),[['P','关联入口正常'],['测试','暂无关联入口']])
   assert.equal(projectEffects(host,catalog,{Key:'host',Rule:'offline'}).find(x=>x.title==='P').status,'关联入口正常')
   assert(!nodeImpact(host,catalog).projects.includes('Q'))

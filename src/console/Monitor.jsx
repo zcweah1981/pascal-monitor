@@ -218,7 +218,7 @@ export function MetricCells({node,alert,open,policy}) {
   return <>
     <span><b>{fields[key][0]}</b><small>{node.name}</small></span>
     <span>{reading==null ? '暂无读数' : fixed(reading)+' '+fields[key][1]}{open && <small>{when(jobKey && reading!=null ? node.job.Run : node.latest?.At)}</small>}</span>
-    {state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>当前策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>未设通用参考值</small>}
+    {state==='按需等待' ? <small>等待下次任务执行，当前不判定故障</small> : jobKey && node.job.Timeout>0 ? <span>未设通用参考值 · 告警策略 ≥ {node.job.Timeout} {fields[jobKey][1]}<small>{jobKey==='Depth'?'尚待处理的任务量，持续增长时核对处理进度。':({Failed:'失败次数达到阈值时需检查任务执行情况。',Age:'距离上次成功的时间，过长可能表示任务停止。',MS:'健康检查耗时，越短越快。'}[jobKey] || '按接入时设置的阈值判断')}</small></span> : <small>未设通用参考值</small>}
     <span className={alert?'red':tone(state)}>{state}
       <small>{alert?alertText:open?'未见活动告警':''} {open?'▴':'▾'}</small>
     </span>
@@ -289,7 +289,7 @@ export function Trend({ startMetric='', resource, space, request, expanded = fal
   const selected = available.includes(metric) ? metric : available.includes(preferred) ? preferred : available[0]
   const limit = !cursor && resource.job && jobMetric[resource.job.Source]===selected ? resource.job.Timeout : null
   const series = plotPoints(rows || [], selected).filter(p => value(p, selected) != null)
-  const high = selected==='State' ? null : series.reduce((a,b)=>!a || value(b,selected)>value(a,selected) ? b : a,null)
+  const high = selected==='State' ? null : selected==='Days' ? series.at(-1) : series.reduce((a,b)=>!a || value(b,selected)>value(a,selected) ? b : a,null)
   const faults = rows?.map(p => p.Signals?.Fault).filter(Boolean) || []
   const lastSamples=resolution ? [] : (rows || []).slice(-3)
   const slowRun=resource.kind==='site' && selected==='MS' && lastSamples.length===3 && lastSamples.every(p=>p.State==='ok' && p.MS>=siteSpeed[0])
@@ -353,7 +353,7 @@ export function Trend({ startMetric='', resource, space, request, expanded = fal
       ) : !rows ? (
         <small>读取中…</small>
       ) : !rows.length ? (
-        <small>{cursor ? '该时段暂无原始读数，可能已过保留期。' : '暂无已确认的采样记录'}</small>
+        <small>{cursor ? '该时段暂无原始读数，可能已过保留期。' : '近 '+(period<24?period+' 小时':period/24+' 天')+' 内暂无采样记录'}</small>
       ) : (
         <>
           <select aria-label="趋势指标" value={selected} onChange={(e) => choose(e.target.value)}>
@@ -364,7 +364,7 @@ export function Trend({ startMetric='', resource, space, request, expanded = fal
             ))}
           </select>
           {slowRun && <b className="warn">最近 3 个有效数据点均偏慢</b>}
-          {high && <small>实测峰值 {fixed(value(high,selected))} {fields[selected][1]} · {when(high.At)}{high.Instance && ' · 实例 ' + high.Instance.slice(0,12)}</small>}
+          {high && <small>{selected==='Days'?'时段末次剩余':'实测峰值'} {fixed(value(high,selected))} {fields[selected][1]} · {when(high.At)}{high.Instance && ' · 实例 ' + high.Instance.slice(0,12)}</small>}
           {!resource.job && !(inReport && selected===primaryMetric(resource)) && <MetricRange node={resource} metric={selected} policy={policy} point={series.at(-1)} />}
           {limit>0 && <small>虚线为当前检查阈值 · ≥ {limit} {fields[selected][1]}</small>}
           <Spark points={rows} metric={selected} resource={resource} limit={limit} />
@@ -612,6 +612,9 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       .catch(()=>{ if(current) setLog(false) })
     return ()=>{current=false}
   },[space,event.ID,event.Phase,edit])
+  const notices = (log || []).filter(r=>r.Created>=event.Opened).reverse()
+  const noticeText = r => (channels[r.Channel] || r.Channel)+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])
+  const receiptLine = r => <li key={r.ID}>{when(r.Created)} · 同组通知 · {noticeText(r)}</li>
   return <>
     <p><b>{resource?.name || '历史资源'}</b> · {event.Message}{event.Phase==='resolved'?'，该告警条件已解除。':''}</p>
     <small>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : observing(event,resource)?'读数已回落，等待连续检查确认恢复':'仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
@@ -624,11 +627,12 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
     {includeSite && !samples?.length && <small>{samples ? '该时段缺少对应失败采样，仅显示可核实的事件记录。' : '正在读取事发采样…'}</small>}
     {typeof children==='function' ? children([
       ...(samples || []),
-      ...(log || []).map(r=>({notice:true,receipt:r.Receipt,At:r.Created,Message:'同组通知 · '+channels[r.Channel]+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])}))
+      ...notices.map(r=>({notice:true,receipt:r.Receipt,At:r.Created,Message:'同组通知 · '+noticeText(r)}))
     ]) : children || <ol><li>{when(event.Opened)} · {event.Message}</li>
-      {log && [...log].reverse().filter(r=>r.Created>=event.Opened && (!event.Ended || r.Created<event.Ended)).map(r=><li key={r.ID}>{when(r.Created)} · 同组通知 · {r.Receipt?'接收端已回执':delivery[r.Status]}</li>)}
+      {notices.filter(r=>!event.Ended || r.Created<event.Ended).map(receiptLine)}
       {event.Actor && <li>{event.Actor} 已确认</li>}
-      {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}</ol>}
+      {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}
+      {!!event.Ended && notices.filter(r=>r.Created>=event.Ended).map(receiptLine)}</ol>}
     </>}
     <details><summary>影响分析</summary>
       <Impact {...{event,catalog,go,located}} embedded/>
@@ -645,10 +649,10 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
   </>
 }
 
-function Recoveries({data,request,catalog,go,edit}) {
-  const [picked,pick]=useState('')
+function Recoveries({data,request,catalog,go,edit,restore,restoreRow}) {
+  const [picked,pick]=useState(restore)
   const [rows,setRows]=useState(null)
-  const [active,select]=useState('')
+  const [active,select]=useState(restore)
   useEffect(()=>{
     let current=true
     request('catalog',{space:data.Space}).then(r=>{
@@ -667,7 +671,7 @@ function Recoveries({data,request,catalog,go,edit}) {
     const event=batch.find(e=>e.ID===picked) || batch[0]
     const resource=catalog.resources.find(n=>n.key===event.Key)
     const locations=catalog.projects.filter(p=>projectNodes(catalog.resources,p).includes(resource))
-    return <details key={batch[0].ID} name="recoveries" className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
+    return <details key={batch[0].ID} name="recoveries" ref={restore===event.ID?restoreRow:null} open={active===event.ID} className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
       <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 过去 24 小时同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
       {active===event.ID && batch.length>1 && <label>同类恢复记录<select value={event.ID} onChange={e=>{pick(e.target.value);select(e.target.value)}}>
         {batch.map(e=><option key={e.ID} value={e.ID}>{when(e.Opened)} — {when(e.Ended)}</option>)}
@@ -684,7 +688,7 @@ function Recoveries({data,request,catalog,go,edit}) {
   })}</>
 }
 
-export function Monitor({ pendingCounts, initial, catalog, data, query, request, page, go, Table, reload }) {
+export function Monitor({ workbench, pendingCounts, initial, catalog, data, query, request, page, go, Table, reload }) {
   const { projects, resources } = catalog,
     events = catalog.events || []
   const index = new Map(resources.map((n) => [n.key, n]))
@@ -718,9 +722,17 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
   const item = index.get(event?.Key)
   const edit = data.Role !== 'viewer'
   const daily = page === 'daily' ? briefing(catalog, time) : null
-  const [showRecent,recent] = useState(false)
+  const restore = page==='daily' && workbench?.space===data.Space ? workbench.returnEpisode : ''
+  const liveEvent = restore && events.find(e=>e.ID===restore && !e.Ended)
+  const [showRecent,recent] = useState(!!restore && !liveEvent)
   const [testing, switchStage] = useState(false)
-  const [active,selectIncident] = useState('')
+  const [active,selectIncident] = useState(liveEvent?.ID || '')
+  const restoreRow = React.useCallback(el=>{
+    if (el && workbench.returnEpisode) {
+      workbench.returnEpisode=''
+      el.scrollIntoView({block:'center'})
+    }
+  },[workbench])
   const groupsPage = useTable(daily?.pending || [], [], null, data.Space)
   if (page === 'events')
     return (
@@ -854,7 +866,7 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
           const related=projects.filter(p=>affected.has(p.title))
           const locations=related.filter(p=>projectNodes(resources,p).includes(resource))
           const entries=incidentScope(e,catalog,index).entries
-          return <details key={e.ID} className="incidentSteps" name="brief-events"
+          return <details key={e.ID} className="incidentSteps" name="brief-events" open={active===e.ID} ref={restore===e.ID?restoreRow:null}
             onToggle={ev=>{if(ev.currentTarget.open)selectIncident(e.ID);else selectIncident(old=>old===e.ID?'':old)}}>
             <summary className="issueLine">
               <WarningCircle weight="fill" className={observing(e,resource)?'warn':'red'}/><b className={e.Actor || observing(e,resource)?'warn':'red'}>{e.Message}{count>1 && ' × '+count}</b>
@@ -878,9 +890,9 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
       <div className="row briefTools">
         {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {catalog.brief?.RecoveryGroups ?? recovered} 组，共 {recovered} 次 {showRecent?'⌃':'⌄'}</button>}
       </div>
-      {showRecent && !!recovered && <section><Recoveries {...{data,request,catalog,go,edit}}/></section>}
+      {showRecent && !!recovered && <section><Recoveries {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
       <div className="between projectLabel">
-        <div className="row"><h2>项目状态</h2><small>最近 24 小时</small></div>
+        <div className="row"><h2>项目状态</h2><small>最近 24 小时{!query && shown.length>5 && ' · 共 '+shown.length+' 个，优先显示告警、风险和响应较慢的前 5 个'}</small></div>
         <button onClick={()=>go('projects')}>全部项目 ({projects.filter(p=>!p.parent).length}) <ArrowRight/></button>
       </div>
       <ProjectRows rows={query ? shown : shown.slice(0,5)} catalog={catalog} choose={openProject}/>
@@ -985,18 +997,19 @@ export function HealthBadge({state,iconOnly,label}) {
 
 export function ProjectRows({rows,catalog,choose}) {
   if (!rows.length) return <p>没有匹配的项目</p>
-  return <div className="focusRows">{rows.map(({p,nodes,slowest})=>{
+  return <div className="focusRows">{rows.map(({p,nodes,slowest,target})=>{
     const incident=catalog.events?.find(e=>['ack','open'].includes(e.Phase) && nodes.some(n=>n.key===e.Key))
-    const node=incident && nodes.find(n=>n.key===incident.Key)
+    const node=incident ? nodes.find(n=>n.key===incident.Key) : target
+    const issue=node && (incident || ['超出参考范围','有风险','异常','外部异常'].includes(summary([node])))
     const state=incident?'有风险':summary(nodes)
     const reason=incident ? observing(incident,node)?'恢复观察中':'活动告警' : state==='超出参考范围'?'超参考范围':state==='有风险'?'指标风险':state
     const samples=slowest && catalog.brief?.Trends?.[slowest.key]
     const labels=[...new Set(nodes.map(n=>n.provider || ({site:'网站',host:'服务器',container:'容器',database:'数据库'})[n.kind]).filter(Boolean))]
     const icons=[ChartBar,Storefront,Planet,ChatCircle,Lightning,Cloud,Globe,Cube,Database,Cpu,Newspaper]
     const Icon=icons[Math.max(0,catalog.projects.findIndex(item=>item.id===p.id))%icons.length]
-    return <button className="briefLine" key={p.id} onClick={()=>choose(p,node,incident?.ID)}>
+    return <button className="briefLine" key={p.id} onClick={()=>choose(p,issue ? node : undefined,incident?.ID)}>
       <span className="tile"><Icon weight="duotone"/></span>
-      <span><b>{p.parent ? scopeLabel(p) : p.title}</b><small>{labels.slice(0,3).join(' · ') || nodes.length+' 项资源'}</small></span>
+      <span><b>{p.parent ? scopeLabel(p) : p.title}</b><small>{issue ? node.name+' · '+(incident?.Message || node.latest?.Text || fields[primaryMetric(node)]?.[0] || summary([node])) : labels.slice(0,3).join(' · ') || nodes.length+' 项资源'}</small></span>
       <span className="rowSpark">{samples?.length>1 && <Spark points={samples} metric="MS" small/>}</span>
       <span className="rowReading" title={slowest?.name}>{slowest ? <Reference node={slowest} mini/> : '—'}</span>
       <HealthBadge state={state} label={reason}/><CaretRight/>

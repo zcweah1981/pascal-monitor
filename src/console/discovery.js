@@ -54,6 +54,7 @@ export function evidence(node) {
   if (node.evidence?.startsWith('redirect-to:')) return '跳转到 ' + node.evidence.slice(12) + ' · 请确认项目归属'
   if (node.provider) return [node.provider, envName(node.environment), '已确认关联'].filter(Boolean).join(' · ')
   if (node.evidence === 'public-url') return '由工作空间成员确认的公网目标'
+  if (!node.evidence) return node.proof || '待核对'
   const proof = node.evidence.replace(/^tls\+/, '')
   if (proof.startsWith('compose:')) return 'Compose · ' + proof.slice(8).replace('/', ' / ')
   if (proof.startsWith('route:')) {

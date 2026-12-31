@@ -52,7 +52,8 @@ func TestRescanBrowser(t *testing.T) {
 	}
 	if os.Getenv("PM_HOSTED_FLOW") == "1" {
 		db.channelKey = make([]byte, 32)
-		db.hostingClient.Transport = &platformTransport{t: t, status: 200}
+		db.hostingClient.Transport = &platformTransport{t: t, status: 200,
+			domains: `{"domains":[{"name":"pine.example","verified":true},{"name":"shop.example","verified":true}]}`}
 	}
 	if os.Getenv("PM_JOB_FLOW") == "1" || os.Getenv("PM_METRIC_FLOW") == "1" {
 		var space string

@@ -260,7 +260,7 @@ function Trial({ existing, catalog, titles, sources, pending, options, rows, dra
 
 function CandidateMap({items, scans, selected}) {
   const [key,pick]=useState('')
-  const candidates=items.map(n=>({...n,projects:selected.get(n.key)?.Projects || n.titles || []}))
+  const candidates=items.map(n=>({...n,evidence:n.evidence || '',projects:selected.get(n.key)?.Projects || n.titles || []}))
   const keys=new Set(items.map(n=>n.key))
   const edges=scans.flatMap(({scan})=>scan.graph.edges || []).filter(e=>keys.has(e.from) && keys.has(e.to))
   const graph={candidates,edges}
@@ -373,14 +373,18 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
     return !n || n.stale || (n.revision && n.revision !== p.Revision)
   })
   const groups = new Map()
-  for (const n of categories.get(scope) || []) {
+  function groupName(n) {
     const label = n.batch ? '疑似验证环境 ' + n.batch : n.kind === 'systemd' ? n.name :
       n.aliasGroup || n.evidence === 'route-unresolved:redirect' ? '跳转入口 ' + n.name : ''
-    const group = n.bucket === '长测资源' ? '长测资源 · ' + n.batch + ' · ' + n.host : n.bucket === '待核对' && n.problem && !n.memory
+    return n.bucket === '长测资源' ? '长测资源 · ' + n.batch + ' · ' + n.host : n.bucket === '待核对' && n.problem && !n.memory
       ? '待确认归属 · ' + (label ? label + ' · ' : '') + (n.host || n.source)
       : !['待核对', '项目建议', '共享资源'].includes(n.bucket)
         ? n.bucket + ' · ' + (n.host || n.source)
         : n.titles.length > 1 ? '共享资源' : n.titles[0] || '待确认归属 · ' + (n.host || n.source)
+  }
+  const decisions = new Set(uncertain.map(groupName)).size
+  for (const n of categories.get(scope) || []) {
+    const group = groupName(n)
     if (
       filter &&
       ![group, n.name, n.source, kinds[n.kind]].join(' ').toLowerCase().includes(filter.trim().toLowerCase())
@@ -636,7 +640,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             {!narrowed && uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
               focus('待核对')
               search('')
-            }}>只看待核对 · {uncertain.length}</button>}
+            }}>只看待核对 · {decisions} 组（{uncertain.length} 项资源）</button>}
             {!!reusable.length && <button disabled={busy} onClick={() => {
               focus('可复用检查')
               search('')
@@ -672,7 +676,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
               {trial && <p className="warn">预览已失效，请重新预览。</p>}
               <div className={'reviewFlow'+(perHost?' hostReview':'')}>
                 <div className="row">
-                  {perHost && scope==='待处理' && !filter && !!pending.length && <b>{titles.length>0 && `${titles.length} 个项目范围 · `}{pending.length} 项待确认{useRecommended && ` · 推荐 ${picks.length} 项`}</b>}
+                  {perHost && scope==='待处理' && !filter && !!pending.length && <b>{titles.length>0 && <>{titles.length} 个项目 · {useRecommended?'推荐':'已选'} {picks.length} 项资源</>}{!!decisions && <>{titles.length>0 && ' · '}需核对归属 {decisions} 组（{uncertain.length} 项）</>}{!titles.length && !decisions && pending.length+' 项待确认'}</b>}
                   <details><summary>筛选与发现记录 · {scope}</summary>{failedRuns.length>0 && <span className="warn"> · 快照中 {failedRuns.length} 项任务失败（非实时）</span>}
                   <div className="row">
                     {desk.Reviewed>0 && !!changes.length && <button onClick={()=>focus('新增或变更')}>查看 {changes.length} 项新增或变更</button>}

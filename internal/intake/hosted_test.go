@@ -49,6 +49,7 @@ type platformTransport struct {
 	t             *testing.T
 	status, calls int
 	deployments   string
+	domains       string
 	token         string
 	beforeReply   func()
 }
@@ -76,6 +77,10 @@ func (p *platformTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			body = p.deployments
 		}
 	case "/v9/projects/pine/domains":
+		if p.domains != "" {
+			body = p.domains
+			break
+		}
 		body = `{"domains":[{"name":"pine.example","verified":true},{"name":"branch.example","verified":true,"gitBranch":"test"}]}`
 	default:
 		p.t.Fatal("unknown endpoint")

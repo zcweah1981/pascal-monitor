@@ -559,7 +559,8 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
   }
   const sorted = view==='性能' ? [...monitored].sort((a,b)=>priority(b)-priority(a) || (a.kind===b.kind && a.kind==='site' ? (b.latest?.MS||0)-(a.latest?.MS||0) : 0)) : []
   const attention = sorted.filter(n=>priority(n)>1)
-  const slowCount = services.filter(n=>summary([n])==='访问偏慢').length
+  const slowSites = services.filter(n=>summary([n])==='访问偏慢')
+  const slowCount = slowSites.length
   const resource = monitored.find(n=>n.key===focus)
   const normal = sorted.filter(n=>n!==resource && priority(n)>=0 && priority(n)<2)
   const visible = sorted.filter(n=>n!==resource && (showNormal || !attention.length || !normal.includes(n)))
@@ -618,6 +619,9 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
               {!!inside.length && <strong>内部服务 · {internal==='正常' && watched.some(e=>inside.includes(index.get(e.Key)))?'恢复观察中':internal}</strong>}
               {!services.length && !inside.length && <strong>{recent.length} / {monitored.length} 项检查有读数</strong>}
               {focusedEvent && <p className="warn">{index.get(focus).name} · {focusedEvent.Message} · {observing(focusedEvent,index.get(focus))?'当前读数已回落，等待连续检查确认恢复':'有活动告警'}</p>}
+              {status==='访问偏慢' && services.length>1 && <div className="row">偏慢入口
+                {slowSites.map(n=><button key={n.key} onClick={()=>switchEntry(n)}>{n.name} · {n.latest.MS} ms</button>)}
+              </div>}
               {!!waiting.length && <p role="status">已接入，等待首次网站检测 · {waiting.map(n => n.name).join('、')}。解析、证书和访问结果分别更新。</p>}
             </div>
             <button onClick={() => openView('事件记录',index.get(focusedEvent?.Key || incidents[0]?.Key || focus))}>查看事件 {!!incidents.length && ' · '+incidents.length} <ArrowRight /></button>

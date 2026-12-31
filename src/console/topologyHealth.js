@@ -103,7 +103,9 @@ export function projectEffects(node, catalog, event) {
     const path = incoming.get(focus?.key)
     const chain = path ? path.slice().reverse().map(k=>index.get(k)?.name).join(' → ')
       : focus && focus!==node && focus===entry ? node.name+' → '+entry.name : focus?.name
-    return { title, status, key: focus?.key, chain:chain || focus?.name, count:entries.length }
+    const independent = !entries.length && catalog.resources.filter(n=>n.kind==='site' && n.projects.includes(title) && n.checks.length)
+    const separate = independent.length ? projectReadings(independent).status : ''
+    return { title, status, separate, key: focus?.key, chain:chain || focus?.name, count:entries.length }
   })
 }
 

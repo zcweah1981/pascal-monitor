@@ -15,7 +15,7 @@ const phases = { open: '待处理', ack: '已确认', resolved: '已恢复', dis
 function readings(n, device) {
   const scope={health_udp:'本地 UDP 绑定不代表远端可达',health_http:'仅指定 HTTP 路径',health_tcp:'仅 TCP 连接，不代表应用或数据库查询正常',postgres:'只读查询响应'}[n.job?.Source]
   const cert=n.latest?.Certificate
-  const tlsPending=n.latest?.State==='ok' && !cert ? '等待下次证书检查补充' : '暂无验证信息'
+  const tlsPending=n.kind==='certificate' && n.latest?.State==='ok' && !cert
   const options=n.public?.options
   const dns=n.dns
   const providers=n.dnsHosts?.map(p=>p==='dns'?'Cloudflare':'DigitalOcean') || []
@@ -96,11 +96,13 @@ function readings(n, device) {
         ['验证域名', n.name.split(':')[0]],
         ['TLS 端口',options?.port || 443],
         ...(v.Seconds ? [['检查频率',v.Seconds===86400?'每天':'每 '+v.Seconds+' 秒']] : []),
-        ['域名匹配',cert?'匹配':v.State==='bad'?v.Text || '验证失败':tlsPending],
         ['证书剩余', unit(v.Days, ' 天')],
-        ['签发机构',cert?.Issuer || (cert?'证书未提供':tlsPending)],
-        ['覆盖域名',cert?.Names?.length ? cert.Names.join('、')+(cert.More?' 等，另有 '+cert.More+' 个':'') : tlsPending],
-        ['协议',cert?.Protocol || tlsPending],
+        ...(tlsPending ? [['证书详情','域名匹配、签发机构、覆盖域名与协议待下次检查补充'+(v.At && v.Seconds && v.At+v.Seconds>Date.now()/1000?' · 预计 '+when(v.At+v.Seconds):'')]] : [
+        ['域名匹配',cert?'匹配':v.State==='bad'?v.Text || '验证失败':'暂无验证信息'],
+        ['签发机构',cert?.Issuer || (cert?'证书未提供':'暂无验证信息')],
+        ['覆盖域名',cert?.Names?.length ? cert.Names.join('、')+(cert.More?' 等，另有 '+cert.More+' 个':'') : '暂无验证信息'],
+        ['协议',cert?.Protocol || '暂无验证信息'],
+        ]),
         ...(cert?.From ? [['生效时间',when(cert.From)]] : []),
         ...(v.ChangedAt ? [['检测到证书变化',when(v.ChangedAt)]] : []),
         ['证书到期（UTC）', v.TLSExpires ? new Date(v.TLSExpires * 1000).toISOString().slice(0, 16).replace('T', ' ') : '未知'],
