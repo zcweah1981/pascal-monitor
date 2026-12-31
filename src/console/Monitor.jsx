@@ -530,9 +530,10 @@ function IncidentComparison({event,resource,space,request}) {
   const metrics=Object.keys(fields).filter(k=>points.some(p=>p && value(p,k)!=null))
   if(!metrics.length) return <p>对应时段没有原始采样。</p>
   return <>
+    {!!waiting && <small role="status">告警已解除，正在等待恢复后的首次采样。</small>}
     <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>解除后首次检查通过{waiting?' · 等待首次采样':ended && !points[2]?' · 暂无通过记录':!ended?' · 尚未恢复':''}</th></tr></thead>
     <tbody>{metrics.map(k=><tr key={k}><td><button aria-expanded={metric===k} onClick={()=>select(metric===k?'':k)}>{fields[k][0]}</button></td>
-    {points.map((p,i)=><td key={i}>{p && value(p,k)!=null ? <>{k==='State'?p.Text || (p.State==='ok'?'正常':'异常'):fixed(value(p,k))+' '+fields[k][1]}<small>{when(p.At)}</small></>:'—'}</td>)}</tr>)}</tbody></table>
+    {points.map((p,i)=><td key={i}>{p && value(p,k)!=null ? <>{k==='State'?p.Text || (p.State==='ok'?'正常':'异常'):fixed(value(p,k))+' '+fields[k][1]}<small>{when(p.At)}</small></>:i===2 && waiting?'待采样':'—'}</td>)}</tr>)}</tbody></table>
     {ended>0 && event.Rule==='check' && <small>告警解除 · {when(ended)} · {comparison.normal.length
       ? '解除前可见 '+comparison.normal.length+' 次连续检查通过：'+comparison.normal.slice(-3).map(p=>when(p.At)+' '+p.Text).join('、')
       : '此时间窗内没有解除前通过检查的采样，无法核实解除依据'}</small>}
@@ -659,7 +660,7 @@ function sharedScope(locations) {
   return locations.some(p=>p.stage==='testing') && locations.some(p=>p.stage!=='testing') ? ' · 跨环境共享' : ''
 }
 
-function Recoveries({scopeKeys,data,request,catalog,go,edit,restore,restoreRow}) {
+function Recoveries({inStage,scopeKeys,data,request,catalog,go,edit,restore,restoreRow}) {
   const [picked,pick]=useState(restore)
   const [rows,setRows]=useState(null)
   const [active,select]=useState(restore)
@@ -682,7 +683,7 @@ function Recoveries({scopeKeys,data,request,catalog,go,edit,restore,restoreRow})
   return <>{[...batches.values()].map(batch=>{
     const event=batch.find(e=>e.ID===picked) || batch[0]
     const resource=catalog.resources.find(n=>n.key===event.Key)
-    const locations=catalog.projects.filter(p=>projectNodes(catalog.resources,p).includes(resource))
+    const locations=catalog.projects.filter(p=>projectNodes(catalog.resources,p).includes(resource)).sort((a,b)=>Number(inStage(b))-Number(inStage(a)))
     return <details key={batch[0].ID} name="recoveries" ref={restore===event.ID?restoreRow:null} open={active===event.ID} className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
       <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name}{sharedScope(locations)} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 过去 24 小时同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
       {active===event.ID && batch.length>1 && <label>同类恢复记录<select value={event.ID} onChange={e=>{pick(e.target.value);select(e.target.value)}}>
@@ -690,7 +691,7 @@ function Recoveries({scopeKeys,data,request,catalog,go,edit,restore,restoreRow})
       </select></label>}
       {active===event.ID && <>
         {locations.map(p=><div className="row" key={p.id}>
-          {scopeLabel(p)}
+          {!inStage(p) && '其他环境 · '}{scopeLabel(p)}
           <button onClick={()=>go('projects','@impact/'+p.id+'/'+event.Key,{episode:event.ID})}>定位拓扑</button>
           <button onClick={()=>go('projects','@metric/'+p.id+'/'+event.Key,{episode:event.ID})}>查看性能</button>
         </div>)}
@@ -737,7 +738,11 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
   const restore = page==='daily' && workbench?.space===data.Space ? workbench.returnEpisode : ''
   const liveEvent = restore && events.find(e=>e.ID===restore && !e.Ended)
   const [showRecent,recent] = useState(!!restore && !liveEvent)
-  const [stage, switchStage] = useState(null)
+  const [stage, setStage] = useState(workbench?.space===data.Space ? workbench.dailyStage ?? null : null)
+  function switchStage(value) {
+    workbench.dailyStage=value
+    setStage(value)
+  }
   const hasTests = projects.some(p=>p.stage==='testing')
   const testing = hasTests ? stage : null
   const inStage = p => testing===null || (p.stage==='testing')===testing
@@ -752,7 +757,9 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       el.scrollIntoView({block:'center'})
     }
   },[workbench])
-  const groupsPage = useTable(daily?.pending || [], [], null, JSON.stringify([data.Space,testing]))
+  const pendingRows = daily?.pending || []
+  const originIndex = liveEvent ? pendingRows.findIndex(row=>row.event.ID===restore) : 0
+  const groupsPage = useTable(pendingRows, [], null, JSON.stringify([data.Space,testing]), 10, Math.max(0,originIndex))
   if (page === 'events')
     return (
       <div className="scanPage">
@@ -887,27 +894,31 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
         {catalog.brief?.Active > events.length && <small>以下按最近 1000 条活动事件排序</small>}
         {groupsPage.items.map(({event:e,projects:affected,count})=>{
           const resource=index.get(e.Key)
-          const related=projects.filter(p=>affected.has(p.title))
-          const locations=related.filter(p=>projectNodes(resources,p).includes(resource))
+          const owners=projects.filter(p=>affected.has(p.title))
+          const related=owners.filter(inStage)
+          const others=owners.filter(p=>!inStage(p))
+          const locations=[...related,...others].filter(p=>projectNodes(resources,p).includes(resource))
           const entries=incidentScope(e,catalog,index).entries
           const elapsed=Math.max(0,Math.floor(Date.now()/1000)-e.Opened)
           return <details key={e.ID} className="incidentSteps" name="brief-events" open={active===e.ID} ref={restore===e.ID?restoreRow:null}
             onToggle={ev=>{if(ev.currentTarget.open)selectIncident(e.ID);else selectIncident(old=>old===e.ID?'':old)}}>
             <summary className="issueLine">
               <WarningCircle weight="fill" className={observing(e,resource)?'warn':'red'}/><b className={e.Actor || observing(e,resource)?'warn':'red'}>{resource && resource.name+' · '}{e.Message}{count>1 && ' × '+count}
-                <small>{when(e.Opened)} · 持续 {Math.floor(elapsed/60)} 分 {elapsed%60} 秒</small></b>
-              <span>{related.length && related.length<=2 ? related.map(p=>scopeLabel(p)).join('、') : related.length ? scopeCount(affected) : resource?.name || '归属待核对'}</span>
+                <small>{when(e.Opened)} · <span>持续 {Math.floor(elapsed/60)} 分 {elapsed%60} 秒</span></small></b>
+              <span>{related.length && related.length<=2 ? related.map(p=>scopeLabel(p)).join('、') : related.length ? scopeCount(new Set(related.map(p=>p.title))) : resource?.name || '归属待核对'}</span>
               <small>{related.length ? related.map(p=>{
                 const sites=entries.filter(site=>site.projects.includes(p.title))
                 const state=summary(sites)
                 return <small key={p.id}>{scopeLabel(p)} · {sites.length?'当前入口'+state:'未证实入口关联'}</small>
-              }) : entries.length?'当前入口'+summary(entries):'暂无入口影响证据'}</small>
+              }) : entries.length?'当前入口'+summary(entries):'暂无入口影响证据'}
+                {!others.length && sharedScope(related) && <small>跨环境共享 · 入口状态单独检查，不能据此认定网站故障。</small>}
+                {!!others.length && <small>其他环境共享 · {others.map(scopeLabel).join('、')}。共享资源告警不代表网站故障。</small>}</small>
               <span className={observing(e,resource)?'warn':'red'}>{observing(e,resource)?'恢复观察中':e.Actor?'已确认':'异常中'} {active===e.ID?'⌃':'⌄'}</span>
             </summary>
             {active===e.ID && <>
               <b>{resource?.name} · {phase[e.Phase]}</b>
               {locations.map(p=><div className="row" key={p.id}>
-                {scopeLabel(p)}
+                {!inStage(p) && '其他环境 · '}{scopeLabel(p)}
                 <button onClick={()=>go('projects','@impact/'+p.id+'/'+e.Key,{episode:e.ID})}>定位拓扑</button>
                 <button onClick={()=>go('projects','@metric/'+p.id+'/'+e.Key,{episode:e.ID})}>查看性能</button>
               </div>)}
@@ -920,8 +931,8 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       <div className="row briefTools">
         {!!recoveryCount && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {activity?.RecoveryGroups ?? recoveryCount} 组，共 {recoveryCount} 次 {showRecent?'⌃':'⌄'}</button>}
       </div>
-      {activity?.Recurring?.slice(0,1).map(r=><small key={r.Key}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次</small>)}
-      {showRecent && !!recoveryCount && <section><Recoveries scopeKeys={scopeKeys} {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
+      {activity?.Recurring?.slice(0,1).map(r=><small key={r.Key}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次 · 恢复 {r.Recovered} 次</small>)}
+      {showRecent && !!recoveryCount && <section><Recoveries inStage={inStage} scopeKeys={scopeKeys} {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
       <div className="between projectLabel">
         <div className="row"><h2>项目状态</h2><small>最近 24 小时{!query && shown.length>5 && ' · 共 '+scopeCount(titles)+'，优先显示告警、风险和响应较慢的前 5 个'}</small></div>
         <button onClick={()=>go('projects')}>全部项目 ({projects.filter(p=>!p.parent).length}) <ArrowRight/></button>
@@ -990,7 +1001,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       {!!activity?.Recurring?.length && <details>
         <summary>近 24 小时反复告警 · 同一资源同一原因至少 3 次，最多列出前三项</summary>
         {activity.Recurring.map(r => <div key={JSON.stringify([r.Key, r.Message])}>
-          <button onClick={() => go('resources', r.Key)}>{index.get(r.Key)?.name}{sharedLabel(r.Key)} · {r.Message} · {r.Count} 次 <ArrowRight /></button>
+          <button onClick={() => go('resources', r.Key)}>{index.get(r.Key)?.name}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次 · 恢复 {r.Recovered} 次 <ArrowRight /></button>
         </div>)}
       </details>}
       {resources.length > 0 && <div className="between row">

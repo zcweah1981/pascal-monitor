@@ -310,17 +310,20 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       const service=platforms[app.Provider][0]
       const scope=app.Provider==='vercel' && snap.ScopeLabel?.includes('team_')?'团队':snap.ScopeLabel
       const name=snap.Alias || snap.Name || owner?.title || service
+      const identity=app.Provider!=='database' && !project
       const projectLabel=owner && scopeLabel(owner)
       return <details key={app.ID} onToggle={e => {
         if (e.target===e.currentTarget && !e.currentTarget.open) e.currentTarget.querySelectorAll('details[open]').forEach(el=>el.removeAttribute('open'))
       }}>
         <summary className="sourceLine"><Cloud/><span><b>{name}</b>
           <small>{[service,scope,snap.Label].filter(Boolean).join(' · ')}</small>
+          {identity && !snap.Alias && <small>未设备注 · 连接 #{id.slice(-8)}</small>}
           {!!pendingDomains && <small className="warn">{pendingDomains} 个域名待确认</small>}</span><span>{projectLabel || snap.Domains?.[0]}</span>
           <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'最近同步成功':'等待同步')}
             <small>{app.Provider==='supabase'?'仅平台健康，未验证 SQL 查询':app.Provider==='supabase_public'?'仅公开接口检查':app.Provider==='database'?'只读查询':providerGroup(app.Provider)==='DNS'?'区域与记录同步':'部署状态与网站访问分开检查'}</small></strong></summary>
         <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':app.Checked?'最近同步时授权可用':'授权待验证'} · {service} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>
         {items.length>1 && <small>此连接包含 {items.length} 项服务 · {items.map(a=>a.Snapshot.Name).join('、')}</small>}
+        {identity && <small>{snap.Alias?'连接备注 · '+snap.Alias:'未设置连接备注'} · 未取得登录账号，请核对下方连接标识。</small>}
         <small>已接入范围 · {[projectLabel,snap.Name,scope,snap.Label].filter(Boolean).join(' · ')}</small>
         {app.Provider!=='database' && <small>授权期限 · {app.Snapshot.TokenExpires ? date(app.Snapshot.TokenExpires*1000) : '平台未提供可核实的到期时间'}</small>}
         <div className="hostedBody">

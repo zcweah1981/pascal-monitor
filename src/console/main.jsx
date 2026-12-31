@@ -757,9 +757,11 @@ function App() {
   }
   const [sourceNotice, setSourceNotice] = useState('')
   function go(p, focus = '', record = true, notice = '', space = data?.Space) {
-    const returnEpisode = p==='daily' && page==='projects' && workbench.current.space===space && workbench.current.fromDaily ? workbench.current.originEvent : ''
+    const returning = p==='daily' && page==='projects' && workbench.current.space===space && workbench.current.fromDaily
+    const returnEpisode = returning ? workbench.current.originEvent : ''
+    const dailyStage = returning || (page==='daily' && p==='projects' && data?.Space===space) ? workbench.current.dailyStage : null
     if (p!=='projects' || !focus || /^@(impact|metric)\//.test(focus) || workbench.current.space!==data?.Space)
-      workbench.current={space:data?.Space,episode:record?.episode,returnEpisode}
+      workbench.current={space:data?.Space,episode:record?.episode,returnEpisode,dailyStage}
     if (!record && p==='projects' && space && history.state?.workbench?.space===space)
       workbench.current={...history.state.workbench}
     if (record && p==='projects' && focus && page!=='projects') Object.assign(workbench.current,{fromDaily:page==='daily',originEvent:page==='daily'?record?.episode:undefined})

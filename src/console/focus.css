@@ -208,6 +208,19 @@
 .live .accessDrawer button[aria-pressed=true] {color:var(--accent);background:var(--tinted)}
 @media(max-width:700px) {
   .live .pointerHint {display:none}
+  .live button.discoverLink {display:flex;flex-wrap:nowrap;text-align:left;gap:8px}
+  .live .discoverLink svg {flex:none}
+  .live .issueLine>b>small>span {white-space:nowrap}
+  .live .briefIssues .issueLine {padding:12px;gap:5px 8px;text-align:left}
+  .live .briefIssues .issueLine>b {grid-column:2/-1}
+  .live .briefIssues .issueLine>span:last-child {grid-row:2;align-self:start;white-space:nowrap}
+  .live .briefIssues .issueLine>small {grid-column:2/-1}
+  .live .scanTabs.hostBar {flex-wrap:wrap;gap:4px 12px}
+  .live .hostBar button {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .live summary.sourceLine {display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:6px 10px}
+  .live summary.sourceLine>svg {width:36px;height:36px}
+  .live summary.sourceLine>span:nth-of-type(2),.live summary.sourceLine>strong {display:block;width:auto;grid-column:2;text-align:left}
+  .live summary.sourceLine:after {grid-column:3;grid-row:1}
   .live .touchHint {display:inline}
   .live .globalBar .barLinks button[aria-label="事件通知"] svg {display:block}
   .live .incidentCompare :is(td,th) {padding:6px 3px;font-size:12px;white-space:normal}

@@ -23,8 +23,8 @@ type resourceActivity struct {
 }
 
 type recurrence struct {
-	Key, Message string
-	Count        int
+	Key, Message     string
+	Count, Recovered int
 }
 
 type channelCoverage struct {
@@ -75,6 +75,7 @@ func (db *Store) readBrief(tx *sql.Tx, o *overview, now int64) error {
 		item.RecoveryGroups += groups
 		b.RecoveryGroups += groups
 		if r.Count >= 3 {
+			r.Recovered = recovered
 			if len(item.Recurring) < 3 {
 				item.Recurring = append(item.Recurring, r)
 			}

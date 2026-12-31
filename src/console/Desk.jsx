@@ -642,6 +642,10 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             </details>
           })}
           {!!picks.length && (!perHost || canSwitch) && <div className="row">
+            {!perHost && !useRecommended && (!!suggested.Picks.length || all) && <small>
+              当前范围推荐 {suggested.Picks.length} 项，已选 {picks.length} 项。
+              {all && '合并仅扩大查看范围，保留原选择。'}预览只包含已选项。
+            </small>}
             {!perHost && <small>{remaining ? '另有 '+remaining+' 项未选，可暂时跳过。':'当前待确认项已全部选中。'}</small>}
             {!!canSwitch && <button disabled={busy} onClick={()=>{
               const withTests = matchesDraft(recommend(false))

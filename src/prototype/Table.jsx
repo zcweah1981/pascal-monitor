@@ -1,9 +1,9 @@
 import React, { useState } from 'react'
 import { ArrowsLeftRight } from '@phosphor-icons/react'
 
-export function useTable(rows, columns, values, filterKey, pageSize = 10) {
+export function useTable(rows, columns, values, filterKey, pageSize = 10, initialIndex = 0) {
   const [sort, order] = useState(null)
-  const [cursor, move] = useState({ page: 0 })
+  const [cursor, move] = useState({ key: filterKey, page: Math.floor(initialIndex / pageSize) })
   const pages = Math.ceil(rows.length / pageSize)
   const page = cursor.key === filterKey ? Math.max(0, Math.min(cursor.page, pages - 1)) : 0
   if (cursor.page !== page) move({ key: filterKey, page })
