@@ -510,8 +510,8 @@ function Library({ reviewing, search, workbench, rescan, startReview, catalog, d
       list.some(source => source.key === e.from))) : []
   const health = project && graph ? projectHealth(model.nodes, catalog.events) : null
   const node = model.nodes.find((n) => n.key === key) || (health && projectReadings(model.nodes).target) || health?.issues[0] || model.nodes.find(n=>n.checks?.length && summary([n])==='外部异常') || model.nodes.find((n) => n.kind === 'site') || model.nodes[0]
-  function choose(p) {
-    go('projects', p?.id || '')
+  function choose(p,node,episode) {
+    go('projects',node ? '@impact/'+p.id+'/'+node.key : p?.id || '',{episode})
   }
   async function save() {
     lock(true)

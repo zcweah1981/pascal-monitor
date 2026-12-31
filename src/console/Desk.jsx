@@ -285,7 +285,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
     focus('待处理')
     search('')
     preview(null)
-  }, [sourceHost,platformScope?.category])
+  }, [sourceHost,platformScope?.category,platformScope?.term])
   const [local, set] = useState(null)
   const [editing, baseVersion] = useState(null)
   const [trial, preview] = useState(null)
@@ -521,6 +521,9 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   const shownKeys=new Set([...groups.values()].flat().map(n=>n.key))
   const hiddenPicks=picks.filter(p=>!shownKeys.has(p.Key)).length
   const emptyHost=perHost && scope==='待处理' && !pending.length && !picks.length && !filter
+  const restricted=!!platformScope
+  const narrowed=scope!=='待处理' || !!filter
+  const hiddenSelection=narrowed && (!!hiddenPicks || !picks.length && suggested.Picks.some(p=>!shownKeys.has(p.Key)))
   const remaining = pending.filter(n=>!selected.has(n.key)).length
   const monitored = perHost ? catalog.resources.filter(n => n.host === sourceHost && n.checks?.length && !n.lifecycle) : []
   const hostTabs = perHost && <div className="scanTabs" aria-label="发现状态">
@@ -577,21 +580,21 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         {perHost ? hostTabs : <h2 ref={heading}>
           <TreeStructure /> {(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
         </h2>}
-        {scoped && !validTrial && !emptyHost && <button className="border" onClick={() => { if (useRecommended) change(suggested); showAll(!all); focus('待处理'); search('') }}>
+        {scoped && !restricted && !validTrial && !emptyHost && <button className="border" onClick={() => { if (useRecommended) change(suggested); showAll(!all); focus('待处理'); search('') }}>
           {all ? '仅看当前来源' : '合并核对所有来源'}
         </button>}
       </div>
       {!validTrial && outside &&
-        <p role="status">草稿包含其他来源的资源。请合并核对所有来源后再预览。</p>}
+        <p role="status">{restricted?'草稿包含筛选外的资源。清空平台搜索并选择全部，再核对草稿。':'草稿包含其他来源的资源。请合并核对所有来源后再预览。'}</p>}
       {collected && !notice && !validTrial && <small role="status">{collected}</small>}
-      {!validTrial && !outside && !!hiddenPicks && <small role="status" className="warn">筛选外已选 {hiddenPicks} 项。预览包含全部 {picks.length} 项选择。 <button onClick={()=>{focus('待处理');search('')}}>返回待确认</button></small>}
+      {!validTrial && !outside && !!hiddenPicks && <small role="status" className="warn">筛选外已选 {hiddenPicks} 项，返回核对全部选择后再预览。 <button onClick={()=>{focus('待处理');search('')}}>返回待确认</button></small>}
       {!emptyHost && !validTrial && !!(!perHost || picks.length || suggested.Picks.length || rows.some(n=>n.service) || deploymentGroups(uncertain).length || reusable.length || dnsOnly.length) && (
         <div className={perHost?'hostHints':'taskSummary'}>
           {!perHost && <div className="between">
             <b>{pending.length
               ? picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 · ${titles.length} 个项目范围` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
               : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
-            {!picks.length && suggested.Picks.length > 0 && !tooMany &&
+            {!picks.length && !hiddenSelection && suggested.Picks.length > 0 && !tooMany &&
               <button className="primary" disabled={busy} onClick={() => run('preview', {proposal: suggested})}>预览推荐方案</button>}
           </div>}
           {hasTest && !picks.length && <label className="endpoint">
@@ -617,7 +620,6 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             </details>
           })}
           {!!picks.length && (!perHost || canSwitch) && <div className="row">
-            {!perHost && <button className="primary" disabled={busy || !!invalid || outside} onClick={()=>run('preview',useRecommended?{proposal:suggested}:{})}>预览已选项目</button>}
             {!perHost && <small>待确认中还有 {remaining} 项未选，可展开调整。</small>}
             {!!canSwitch && <button disabled={busy} onClick={()=>{
               const withTests = matchesDraft(recommend(false))
@@ -630,7 +632,8 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             {Object.keys(suggested.Parents).length > 0 && ` · ${Object.keys(suggested.Parents).length} 组生产与测试环境`}
           </small>}
           <div className="row">
-            {uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
+            {narrowed && !hiddenPicks && <button onClick={()=>{focus('待处理'); search('')}}>返回待确认</button>}
+            {!narrowed && uncertain.length > 0 && (!perHost || uncertain.length!==pending.length) && <button className="border" disabled={busy} onClick={() => {
               focus('待核对')
               search('')
             }}>只看待核对 · {uncertain.length}</button>}
@@ -669,7 +672,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
               {trial && <p className="warn">预览已失效，请重新预览。</p>}
               <div className={'reviewFlow'+(perHost?' hostReview':'')}>
                 <div className="row">
-                  {perHost && scope==='待处理' && !filter && !!pending.length && <b>{groups.size} 组待确认{useRecommended && ` · 按推荐预选 ${picks.length} 项`}</b>}
+                  {perHost && scope==='待处理' && !filter && !!pending.length && <b>{titles.length>0 && `${titles.length} 个项目范围 · `}{pending.length} 项待确认{useRecommended && ` · 推荐 ${picks.length} 项`}</b>}
                   <details><summary>筛选与发现记录 · {scope}</summary>{failedRuns.length>0 && <span className="warn"> · 快照中 {failedRuns.length} 项任务失败（非实时）</span>}
                   <div className="row">
                     {desk.Reviewed>0 && !!changes.length && <button onClick={()=>focus('新增或变更')}>查看 {changes.length} 项新增或变更</button>}
@@ -989,14 +992,14 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                     <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
                       {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
                   </div>}
-                  <button hidden={perHost && !local} disabled={busy || !local} onClick={() => run('save')}>
+                  <button hidden={!local} disabled={busy || !local} onClick={() => run('save')}>
                     保存草稿
                   </button>
-                  <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
+                  {!hiddenSelection && (perHost || !!picks.length) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
                     {perHost?'预览并确认':'批量预览拓扑'}
-                  </button>
+                  </button>}
                   <small>
-                    {outside ? '请合并核对所有来源后再预览。' : invalid && picks.length
+                    {hiddenSelection?'返回待确认后再预览。':outside ? restricted?'请先清空筛选。':'请合并核对所有来源后再预览。' : invalid && picks.length
                       ? '请为每项选择归属'+(picks.some(p=>p.Key.startsWith('https://'))?'，独立网址每批最多 32 个。':'。')
                       : !picks.length && !useRecommended ? '尚未选择，未选资源保留待确认。' : local
                         ? '直接预览即可，稍后继续可保存草稿。'

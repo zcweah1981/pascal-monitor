@@ -210,13 +210,23 @@ function Timeline({ workbench, backToTrend, focus, board, list, query, jump, cat
     workbench.episode=active
     history.replaceState({workbench},'')
   },[active,workbench])
+  const records=new Map(catalog?.events?.map(e=>[e.ID,e]))
+  const subject=steps=>records.get(steps[0].ID)?.Message || steps.at(-1).Message || rules[steps[0].Rule]
   const batches = new Map()
   for (const steps of groups) {
-    const key=JSON.stringify([steps[0].Key,steps[0].Rule,steps.at(-1).Message])
+    const key=JSON.stringify([steps[0].Key,steps[0].Rule,subject(steps)])
     if (!batches.has(key)) batches.set(key,[])
     batches.get(key).push(steps)
   }
   const page = useTable([...batches.values()], [], null, query)
+  const origin = React.useRef(workbench?.episode)
+  const selected = React.useRef(null)
+  useEffect(()=>{
+    if (selected.current && origin.current===active) {
+      selected.current.scrollIntoView({block:'start'})
+      origin.current=null
+    }
+  },[active,board])
   return <section className="scanPage">
     {!catalog && <h2>故障时间线</h2>}
     {focus && <div className="scanTabs">
@@ -234,8 +244,8 @@ function Timeline({ workbench, backToTrend, focus, board, list, query, jump, cat
       const last = steps[0]
       const first = steps.at(-1)
       const node = nodes.get(last.Key)
-      const event = catalog?.events?.find(e => e.ID === last.ID)
-      const title = /HTTP\s*30[1278]/i.test(first.Message) ? '网站跳转检查失败' : first.Message || rules[last.Rule] || '外部探针'
+      const event = records.get(last.ID)
+      const title = /HTTP\s*30[1278]/i.test(subject(steps)) ? '网站跳转检查失败' : subject(steps) || '外部探针'
       const tree=(records=[]) => {
         const notices=records.filter(r=>r.notice)
         const points=[...steps].reverse().concat(records.filter(r=>!r.notice)).sort((a,b)=>a.At-b.At)
@@ -254,16 +264,16 @@ function Timeline({ workbench, backToTrend, focus, board, list, query, jump, cat
           </li>
         })}</ol>
       }
-      return <details className="incidentSteps" key={last.ID} name="incident" open={active===last.ID}
+      return <details className="incidentSteps" key={last.ID} name="incident" ref={active===last.ID?selected:null} open={active===last.ID}
         onToggle={e => { if (e.currentTarget.open) setActive(last.ID); else setActive(old => old === last.ID ? '' : old) }}>
-        <summary className="focusIncident"><span><b>{title}</b><small>{last.Name || node?.name || '历史资源'} · {when(steps.at(-1).At)} — {event && !event.Ended?'至今':when(last.At)}</small></span><b className={last.Action.includes('恢复')?'good':'warn'}>{observing(event,node)?'恢复观察中':last.Action}</b></summary>
+        <summary className="focusIncident"><span><b>{title}</b><small>{last.Name || node?.name || '历史资源'} · {first.Action==='触发'?when(first.At):event?.Opened ? when(event.Opened)+'（此前触发）':'此前已触发'} — {event && !event.Ended?'至今':when(last.At)}</small></span><b className={last.Action.includes('恢复')?'good':'warn'}>{observing(event,node)?'恢复观察中':last.Action}</b></summary>
       {title==='网站跳转检查失败' && <p>跳转未得到预期结果。仅凭这次检查无法认定数据库或其他入口故障。</p>}
       {active===last.ID && event ? <IncidentBody key={last.ID} resource={node} {...{event,space,request,catalog,go,edit,reload}}>{tree}</IncidentBody> : tree()}
       </details>
       }
       const last=batch[0][0]
       return batch.length===1 ? episode(batch[0]) : <details key={last.ID} open={batch.some(steps=>steps[0].ID===active)}>
-        <summary>{last.Name || nodes.get(last.Key)?.name} · {batch[0].at(-1).Message || rules[last.Rule]} · 所选时段内反复发生 {batch.length} 次 · 最近{last.Action} {when(last.At)}</summary>
+        <summary>{last.Name || nodes.get(last.Key)?.name} · {subject(batch[0])} · 所选时段内 {batch.length} 次事件，恢复 {batch.filter(s=>s[0].Action==='恢复').length} 次 · 最近{last.Action} {when(last.At)}</summary>
         {batch.map(episode)}
       </details>
     })}
@@ -503,7 +513,7 @@ export function Workbench({ workbench, siteFocus, project, list, catalog, data, 
   const [resolution,precision] = useState(workbench.resolution || '')
   useEffect(()=>{
     const moment = view==='回放' && initial ? {ID:initial.ID, Key:initial.Key, At:initial.At, Version:initial.Version} : null
-    if (workbench.project!==project.id || workbench.focus!==focus) delete workbench.episode
+    if (workbench.project && (workbench.project!==project.id || workbench.focus!==focus)) delete workbench.episode
     Object.assign(workbench,{space:data.Space,project:project.id,site:siteFocus.current,focus,view,moment,period,hours,resolution})
     history.replaceState({workbench},'')
   },[view,focus,initial,period,hours,resolution,project.id,data.Space,workbench,siteFocus])

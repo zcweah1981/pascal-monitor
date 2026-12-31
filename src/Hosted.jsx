@@ -16,6 +16,12 @@ const platforms = {
   digitalocean: ['DigitalOcean DNS', '区域域名', '填写托管区域的根域名，使用仅有 domain:read 权限的令牌。读取前 200 条记录。', 'https://cloud.digitalocean.com/account/api/tokens'],
   dns: ['Cloudflare DNS', 'Zone ID', '限定站点，选择 Zone · Read 和 DNS · Read。读取前 100 条记录，仅使用 A、AAAA 和 CNAME 主机名。', cf],
 }
+export function matchesPlatform(a, catalog, query) {
+  const s=a.Snapshot
+  return !query.trim() || [platforms[a.Provider]?.[0],s.Connection || a.ID,s.Alias,s.Name,s.Label,s.ScopeLabel,
+    ...(s.Domains || []),catalog.projects.find(p=>p.id===a.Project)?.title].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+}
+
 export function providerGroup(provider) {
   if (['dns','digitalocean'].includes(provider)) return 'DNS'
   if (['supabase','supabase_public','database'].includes(provider)) return '数据服务'
@@ -158,14 +164,15 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
   const [alias,note]=useState('')
   const [localGroup,setLocalGroup]=useState('全部')
   const group=connect?.group || localGroup, filterGroup=connect?.filterGroup || setLocalGroup
-  const [match,search]=useState('')
+  const [localMatch,setMatch]=useState('')
+  const match=connect?.match ?? localMatch,search=connect?.search || setMatch
   const apps = (catalog.hosted || []).filter(a => !project || a.Project === project.id)
   const connections=new Map()
   for (const a of apps) {
     const kind=providerGroup(a.Provider)
     if (!project && group!=='全部' && group!==kind) continue
     const id=a.Snapshot.Connection || a.ID
-    if (!project && ![platforms[a.Provider][0],id,a.Snapshot.Alias,a.Snapshot.Name,a.Snapshot.Label,catalog.projects.find(p=>p.id===a.Project)?.title].join(' ').toLowerCase().includes(match.trim().toLowerCase())) continue
+    if (!project && !matchesPlatform(a,catalog,match)) continue
     if (!connections.has(id)) connections.set(id,[])
     connections.get(id).push(a)
   }
@@ -297,11 +304,13 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
       const first=items[0]
       const rows=items.map(app=>{
       const owner = catalog.projects.find(p => p.id === app.Project)
+      const pendingDomains=connect?.pendingDomains?.(app)
       return <details key={app.ID} onToggle={e => {
         if (!e.currentTarget.open) e.currentTarget.querySelector('details')?.removeAttribute('open')
       }}>
         <summary className="sourceLine"><Cloud/><span><b>{app.Snapshot.Alias || app.Snapshot.Name || owner?.title || platforms[app.Provider][0]}</b>
-          <small>{platforms[app.Provider][0]} · {app.Snapshot.Label}</small></span><span>{app.Snapshot.Alias ? app.Snapshot.Name : owner?.title || app.Snapshot.Domains?.[0]}</span>
+          <small>{[platforms[app.Provider][0],app.Snapshot.ScopeLabel,app.Snapshot.Label].filter(Boolean).join(' · ')}</small>
+          {!!pendingDomains && <small className="warn">{pendingDomains} 个域名待确认</small>}</span><span>{app.Snapshot.Alias ? app.Snapshot.Name : owner?.title || app.Snapshot.Domains?.[0]}</span>
           <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'同步正常':'等待同步')}</strong></summary>
         <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':'已连接'} · {platforms[app.Provider][0]} · 连接 #{id.slice(-8)}</small>
         {items.length>1 && <small>此连接包含 {items.length} 项服务 · {items.map(a=>a.Snapshot.Name).join('、')}</small>}

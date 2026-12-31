@@ -102,11 +102,12 @@ func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
 	}
 	// End and acknowledgement times may be in range even when the fault began earlier.
 	e = scanRows(tx, `WITH faults AS (
- SELECT i.* FROM incidents i WHERE i.space=? AND (i.ended=0 OR i.ended>=?)
+ SELECT i.*,CASE WHEN i.opened<? THEN coalesce(nullif(i.initial,''),i.message) ELSE '' END prior_title
+ FROM incidents i WHERE i.space=? AND (i.ended=0 OR i.ended>=?)
  ), steps AS (
  SELECT opened stamp,resource,id,'触发' action,coalesce(nullif(initial,''),message) message,rule,0 seq FROM faults
- UNION ALL SELECT a.at,f.resource,f.id,a.action,'',f.rule,a.id FROM faults f JOIN incident_actions a ON f.id=a.incident
- UNION ALL SELECT ended,resource,id,CASE phase WHEN 'disabled' THEN '停用' ELSE '恢复' END,'',rule,9223372036854775807 FROM faults WHERE ended>0
+ UNION ALL SELECT a.at,f.resource,f.id,a.action,f.prior_title,f.rule,a.id FROM faults f JOIN incident_actions a ON f.id=a.incident
+ UNION ALL SELECT ended,resource,id,CASE phase WHEN 'disabled' THEN '停用' ELSE '恢复' END,prior_title,rule,9223372036854775807 FROM faults WHERE ended>0
  ), matching AS (
  SELECT s.*,CASE WHEN stamp<v.at OR stamp=v.until THEN 0 ELSE v.id END version,json_extract(n.value,'$.name') name,
  row_number() OVER (PARTITION BY stamp,s.id,seq ORDER BY v.project=v.owner DESC,v.id DESC) AS priority
@@ -122,7 +123,7 @@ func (o *overview) projectBoard(tx *sql.Tx, in input, now int64) error {
 		}
 		b.Timeline = append(b.Timeline, t)
 		return nil
-	}, o.Space, b.From, o.Space, in.Target, b.From, now)
+	}, b.From, o.Space, b.From, o.Space, in.Target, b.From, now)
 	if len(b.Timeline) > 500 {
 		b.Truncated = true
 		b.Timeline = b.Timeline[:500]

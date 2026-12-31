@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { TreeStructure, Planet, Code, Globe, LockKey, Plugs, Database, Clock, Robot, CheckCircle, TerminalWindow } from '@phosphor-icons/react'
 import { JobEntry } from '../Jobs'
-import { Hosted, providerGroup } from '../Hosted'
+import { Hosted, providerGroup, matchesPlatform } from '../Hosted'
 import { infrastructureName } from './discovery.js'
 import { additions } from './findings.js'
 import { Review } from './Review.jsx'
@@ -55,7 +55,10 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   }, [data, request])
   const [group,filterGroup]=useState('全部')
   const category=cloud?group:'全部'
-  const matchesGroup=a=>category==='全部' || providerGroup(a.Provider)===category
+  const [match,search]=useState('')
+  const term=cloud?match.trim():''
+  const limited=category!=='全部' || !!term
+  const matchesGroup=a=>(category==='全部' || providerGroup(a.Provider)===category) && matchesPlatform(a,catalog,term)
   const sources = savedSources(desk)
   const scopedApps=(catalog.hosted || []).filter(matchesGroup)
   const scopedSources=sources.filter(matchesGroup)
@@ -136,7 +139,8 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
     <Review {...{ catalog, data, request, schedule, stacks, done, pending, collect }} {...props} />
   )
   const connect = {
-    review, collect, group:category, filterGroup,
+    review, collect, group:category, filterGroup, match, search,
+    pendingDomains: app=>app.Issue ? 0 : fresh.filter(r=>app.Snapshot.Domains?.includes(r.domain)).length,
     provider: ['database', 'dns', 'digitalocean', 'vercel', 'railway', 'supabase', 'pages'].includes(mode) ? mode : '',
     open: () => open(category==='DNS'?'dns':category==='数据服务'?'supabase':'vercel'),
     close: () => open(''),
@@ -293,8 +297,8 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
             查看项目拓扑 · {p.title}
           </button>)}
         </section>}
-        {desk ? (cloud ? !!sources.length || !!fresh.length || category!=='全部' : hasSources) && (
-          <Desk platformScope={category==='全部'?null:{category,sources:scopedSources,domains:new Set(fresh.map(r=>r.domain))}} sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
+        {desk ? (cloud ? !!sources.length || !!fresh.length || limited : hasSources) && (
+          <Desk platformScope={!limited?null:{category,term,sources:scopedSources,domains:new Set(fresh.map(r=>r.domain))}} sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}

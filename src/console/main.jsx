@@ -757,7 +757,7 @@ function App() {
   const [sourceNotice, setSourceNotice] = useState('')
   function go(p, focus = '', record = true, notice = '', space = data?.Space) {
     if (p!=='projects' || !focus || /^@(impact|metric)\//.test(focus) || workbench.current.space!==data?.Space)
-      workbench.current={space:data?.Space}
+      workbench.current={space:data?.Space,episode:record?.episode}
     if (!record && p==='projects' && space && history.state?.workbench?.space===space)
       workbench.current={...history.state.workbench}
     if (record && p==='projects' && focus && page!=='projects') workbench.current.fromDaily=page==='daily'

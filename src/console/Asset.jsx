@@ -496,7 +496,9 @@ export function Asset({ node: n, data, catalog, go, request, reload, close, loca
           <section className="resourceBlock">
           <h3>健康检查</h3>
           <small>{n.kind === 'job' ? '任务回执' : ['host', 'database', 'container', 'systemd'].includes(n.kind) ? 'Agent 采样' : '控制台探测'} · {schedule} · 最近采样 {when(n.latest?.At)}</small>
-          {recent && !recent.length && <p>暂无检查记录</p>}
+          {recent && !recent.length && <p>{n.latest?.At
+            ? '近 1 小时无新记录 · 最近一次检查：'+(n.latest.Text || ({ok:'正常',warn:'需关注',bad:'异常'})[n.latest.State] || '状态未知')
+            : '近 1 小时没有检查记录'}</p>}
           {recent?.slice().sort((a,b)=>b.At-a.At).slice(0,3).map(point=>
             <div key={point.At} className="between item"><span>{when(point.At)}</span>
               <b className={'signal-'+point.State}>{point.Text || ({ok:'正常',bad:'异常',warn:'需关注'})[point.State] || '未知'}</b></div>)}

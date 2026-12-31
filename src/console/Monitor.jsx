@@ -507,12 +507,12 @@ function incidentSamples(rows,event) {
 }
 
 function IncidentComparison({event,resource,space,request}) {
-  const [points,set]=useState()
+  const [comparison,set]=useState()
+  const points=comparison?.points
   const [metric,select]=useState('')
   const ended=event.Phase==='resolved' ? event.Ended : 0
   useEffect(()=>{
     let active=true
-    set(undefined)
     const load=cursor=>request('history',{space,target:event.Key,revision:1,cursor})
       .then(r=>(r.History || []).map(observationPoint))
     Promise.all([load(event.Opened),ended && load(ended)]).then(([start,end])=>{
@@ -520,18 +520,20 @@ function IncidentComparison({event,resource,space,request}) {
       const during=start.findLast(p=>p.At<=event.Opened)
       const before=start.findLast(p=>p.At<(during?.At ?? event.Opened) && p.State==='ok')
       const after=ended ? end.find(p=>p.At>=ended && p.State==='ok') : null
-      set([before,during,after])
+      const deviations=ended ? end.filter(p=>p.At>=ended && (!after || p.At<after.At) && ['warn','bad'].includes(p.State)) : []
+      set({points:[before,during,after],deviations})
     }).catch(()=>{if(active)set(null)})
     return ()=>{active=false}
-  },[space,event.Key,event.Opened,ended,request,ended && resource.latest?.At>=ended])
-  if(!points) return <p>{points===null?'读取历史采样失败':'正在读取历史采样…'}</p>
+  },[space,event.Key,event.Opened,ended,request,ended && resource.latest?.At>=ended && (points?.[2]?.At || resource.latest.At)])
+  if(!points) return <p>{comparison===null?'读取历史采样失败':'正在读取历史采样…'}</p>
   const waiting=ended && !points[2] && (resource.latest?.At ?? 0)<ended && Date.now()/1000-ended<(resource.latest?.Seconds||60)*2
   const metrics=Object.keys(fields).filter(k=>points.some(p=>p && value(p,k)!=null))
   if(!metrics.length) return <p>对应时段没有原始采样。</p>
   return <>
-    <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>恢复后{waiting?' · 等待首次采样':ended && !points[2]?' · 暂无正常样本':!ended?' · 尚未恢复':''}</th></tr></thead>
+    <table className="incidentCompare"><thead><tr><th>检查项</th><th>触发前</th><th>触发时</th><th>解除后首次正常{waiting?' · 等待首次采样':ended && !points[2]?' · 暂无正常样本':!ended?' · 尚未恢复':''}</th></tr></thead>
     <tbody>{metrics.map(k=><tr key={k}><td><button aria-expanded={metric===k} onClick={()=>select(metric===k?'':k)}>{fields[k][0]}</button></td>
     {points.map((p,i)=><td key={i}>{p && value(p,k)!=null ? <>{k==='State'?p.Text || (p.State==='ok'?'正常':'异常'):fixed(value(p,k))+' '+fields[k][1]}<small>{when(p.At)}</small></>:'—'}</td>)}</tr>)}</tbody></table>
+    {!!comparison.deviations.length && <small className="warn">解除后、{points[2]?'首次正常前':'当前查询时段内'}有 {comparison.deviations.length} 次异常采样，最近一次 {when(comparison.deviations.at(-1).At)} · {comparison.deviations.at(-1).Text || '读数异常'}。单次超限不一定触发新告警。</small>}
     <small>取触发前一次正常采样、触发时或之前最近一次采样、恢复后首次正常采样。时间窗内缺少记录显示 —。点击检查项看曲线。</small>
     {metric && <Trend key={metric} startMetric={metric} {...{resource,space,request}} cursor={event.Opened}/>}
   </>
@@ -644,6 +646,7 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
 }
 
 function Recoveries({data,request,catalog,go,edit}) {
+  const [picked,pick]=useState('')
   const [rows,setRows]=useState(null)
   const [active,select]=useState('')
   useEffect(()=>{
@@ -652,7 +655,7 @@ function Recoveries({data,request,catalog,go,edit}) {
       if(current) setRows((r.Catalog.events || []).filter(e=>e.Phase==='resolved' && e.Ended>=Date.now()/1000-86400).sort((a,b)=>b.Ended-a.Ended))
     }).catch(()=>{if(current)setRows(false)})
     return ()=>{current=false}
-  },[data.Space])
+  },[data.Space,catalog.brief?.Recovered])
   if (!rows?.length) return <p>{rows===null?'正在读取恢复记录…':rows===false?'读取失败':'当前事件列表中没有近期恢复记录'}</p>
   const batches = new Map()
   for (const event of rows) {
@@ -661,12 +664,22 @@ function Recoveries({data,request,catalog,go,edit}) {
     batches.get(k).push(event)
   }
   return <>{[...batches.values()].map(batch=>{
-    const event=batch[0]
+    const event=batch.find(e=>e.ID===picked) || batch[0]
     const resource=catalog.resources.find(n=>n.key===event.Key)
-    return <details key={event.ID} name="recoveries" className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
+    const locations=catalog.projects.filter(p=>projectNodes(catalog.resources,p).includes(resource))
+    return <details key={batch[0].ID} name="recoveries" className="incidentSteps" onToggle={e=>{if(e.currentTarget.open)select(event.ID);else select(old=>old===event.ID?'':old)}}>
       <summary className="focusIncident"><CheckCircle weight="fill" className="good"/><span><b>{event.Message}</b><small>{resource?.name} · {when(event.Opened)} — 恢复 {when(event.Ended)}{batch.length>1 && ' · 过去 24 小时同类恢复 '+batch.length+' 次'}</small></span><b className="good">已恢复</b></summary>
-      {active===event.ID && batch.length>1 && <button onClick={()=>go('events')}>查看全部事件 →</button>}
-      {active===event.ID && <IncidentBody {...{event,resource,request,catalog,go,edit}} space={data.Space}/>}
+      {active===event.ID && batch.length>1 && <label>同类恢复记录<select value={event.ID} onChange={e=>{pick(e.target.value);select(e.target.value)}}>
+        {batch.map(e=><option key={e.ID} value={e.ID}>{when(e.Opened)} — {when(e.Ended)}</option>)}
+      </select></label>}
+      {active===event.ID && <>
+        {locations.map(p=><div className="row" key={p.id}>
+          {scopeLabel(p)}
+          <button onClick={()=>go('projects','@impact/'+p.id+'/'+event.Key,{episode:event.ID})}>定位拓扑</button>
+          <button onClick={()=>go('projects','@metric/'+p.id+'/'+event.Key,{episode:event.ID})}>查看性能</button>
+        </div>)}
+        <IncidentBody key={event.ID} {...{event,resource,request,catalog,go,edit}} located={!!locations.length} space={data.Space}/>
+      </>}
     </details>
   })}</>
 }
@@ -781,7 +794,7 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
   const attention = shown.filter(g=>['异常','外部异常','有风险','超出参考范围'].includes(g.internal))
   const next = alerts.length ? shown.find(g=>g.nodes.some(n=>n.key===alerts[0].event.Key)) : shown.find(g=>g.target)
   const priority = alerts.length ? index.get(alerts[0].event.Key) : next?.target
-  const openProject = (p,target)=>go('projects',target ? '@impact/'+p.id+'/'+target.key : p.id)
+  const openProject = (p,target,episode)=>go('projects',target ? '@impact/'+p.id+'/'+target.key : p.id,{episode})
   const map = coverageMap(catalog)
   const review = sites.filter(n=>!n.checks.length && map.get(n.key)?.group!=='可复用检查')
   const checked = sites.filter(n=>n.checks.length)
@@ -853,8 +866,8 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
               <b>{resource?.name} · {phase[e.Phase]}</b>
               {locations.map(p=><div className="row" key={p.id}>
                 {scopeLabel(p)}
-                <button onClick={()=>go('projects','@impact/'+p.id+'/'+e.Key)}>定位拓扑</button>
-                <button onClick={()=>go('projects','@metric/'+p.id+'/'+e.Key)}>查看性能</button>
+                <button onClick={()=>go('projects','@impact/'+p.id+'/'+e.Key,{episode:e.ID})}>定位拓扑</button>
+                <button onClick={()=>go('projects','@metric/'+p.id+'/'+e.Key,{episode:e.ID})}>查看性能</button>
               </div>)}
               <IncidentBody located={!!locations.length} event={e} resource={resource} space={data.Space} {...{request,catalog,go,edit,reload}}/>
             </>}
@@ -863,7 +876,7 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
         {groupsPage.pager}
       </section>}
       <div className="row briefTools">
-        {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {catalog.brief?.RecoveryGroups ?? recovered} {showRecent?'⌃':'⌄'}</button>}
+        {!!recovered && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {catalog.brief?.RecoveryGroups ?? recovered} 组，共 {recovered} 次 {showRecent?'⌃':'⌄'}</button>}
       </div>
       {showRecent && !!recovered && <section><Recoveries {...{data,request,catalog,go,edit}}/></section>}
       <div className="between projectLabel">
@@ -962,11 +975,11 @@ export function Monitor({ pendingCounts, initial, catalog, data, query, request,
   )
 }
 
-export function HealthBadge({state,iconOnly}) {
+export function HealthBadge({state,iconOnly,label}) {
   const ok=state==='正常'
   const Icon=ok?CheckCircle:WarningCircle
   return <strong className={'healthBadge '+(ok?'good':['异常','外部异常'].includes(state)?'red':'warn')} title={state}>
-    <Icon weight="fill"/>{!iconOnly && (['访问偏慢','超出参考范围','有风险'].includes(state)?'需关注':state)}
+    <Icon weight="fill"/>{!iconOnly && (label || (['访问偏慢','超出参考范围','有风险'].includes(state)?'需关注':state))}
   </strong>
 }
 
@@ -974,17 +987,19 @@ export function ProjectRows({rows,catalog,choose}) {
   if (!rows.length) return <p>没有匹配的项目</p>
   return <div className="focusRows">{rows.map(({p,nodes,slowest})=>{
     const incident=catalog.events?.find(e=>['ack','open'].includes(e.Phase) && nodes.some(n=>n.key===e.Key))
+    const node=incident && nodes.find(n=>n.key===incident.Key)
     const state=incident?'有风险':summary(nodes)
+    const reason=incident ? observing(incident,node)?'恢复观察中':'活动告警' : state==='超出参考范围'?'超参考范围':state==='有风险'?'指标风险':state
     const samples=slowest && catalog.brief?.Trends?.[slowest.key]
     const labels=[...new Set(nodes.map(n=>n.provider || ({site:'网站',host:'服务器',container:'容器',database:'数据库'})[n.kind]).filter(Boolean))]
     const icons=[ChartBar,Storefront,Planet,ChatCircle,Lightning,Cloud,Globe,Cube,Database,Cpu,Newspaper]
     const Icon=icons[Math.max(0,catalog.projects.findIndex(item=>item.id===p.id))%icons.length]
-    return <button className="briefLine" key={p.id} onClick={()=>choose(p,incident?nodes.find(n=>n.key===incident.Key):undefined)}>
+    return <button className="briefLine" key={p.id} onClick={()=>choose(p,node,incident?.ID)}>
       <span className="tile"><Icon weight="duotone"/></span>
       <span><b>{p.parent ? scopeLabel(p) : p.title}</b><small>{labels.slice(0,3).join(' · ') || nodes.length+' 项资源'}</small></span>
       <span className="rowSpark">{samples?.length>1 && <Spark points={samples} metric="MS" small/>}</span>
       <span className="rowReading" title={slowest?.name}>{slowest ? <Reference node={slowest} mini/> : '—'}</span>
-      <HealthBadge state={state}/><CaretRight/>
+      <HealthBadge state={state} label={reason}/><CaretRight/>
     </button>
   })}</div>
 }

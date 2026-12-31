@@ -107,6 +107,13 @@ func TestProjectReplayAndLevels(t *testing.T) {
 	if len(timeline) != 5 || timeline[0].Action != "恢复" || timeline[2].Action != "确认" || timeline[3].Action != "静默" {
 		t.Fatal(timeline)
 	}
+	// A recovery may be the only transition within the selected window.
+	if err := o.projectBoard(tx, input{Target: "one", Revision: 1}, now+3600+42); err != nil {
+		t.Fatal(err)
+	}
+	if steps := o.Board.Timeline; len(steps) != 1 || steps[0].ID != id || steps[0].Message == "" || steps[0].Message != timeline[4].Message {
+		t.Fatalf("missing original title for boundary event: %+v", steps)
+	}
 	for offset, want := range map[int64]string{0: "unknown", 15: "ok", 16: "bad", 35: "bad", 46: "ok", 200: "unknown"} {
 		frame := boardAt(now + offset).Frame
 		if len(frame) != 2 || frame["web"].State != want {

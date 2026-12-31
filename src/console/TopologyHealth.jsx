@@ -51,10 +51,13 @@ export function ProjectEffects({ node, catalog, event, go, collapsed=false }) {
   const priority = status => status.includes('异常') ? 0 : /风险|偏慢/.test(status) ? 1 : 2
   effects.sort((a,b)=>priority(a.status)-priority(b.status))
   if (!effects.length) return collapsed ? null : <small>尚无已确认的项目归属或依赖路径。</small>
-  const normal = effects.filter(e => e.status === '关联入口正常').length
-  const abnormal = effects.filter(e => priority(e.status) === 0).length
+  const counts = new Map()
+  for (const {status} of effects) {
+    const label = status.includes('偏慢') ? '可访问但偏慢' : status
+    counts.set(label,(counts.get(label) || 0)+1)
+  }
   const list = <div className="impactList">
-    {effects.length > 1 && <b>当前关联的 {effects.length} 个项目或环境中，{abnormal} 个入口异常，{normal} 个入口正常，{effects.length-normal-abnormal} 个需核对</b>}
+    {effects.length > 1 && <b>当前关联 {effects.length} 个项目或环境 · {[...counts].map(([label,n])=>label+' '+n).join('，')}</b>}
     <small>{event?.Ended ? '以下为当前关系与读数，非事发快照。' : '按项目查看依赖路径。入口异常优先显示，不能据此判定整个项目中断。'}</small>
     {effects.map(({title,status,key,chain,count}) => {
       const project = catalog.projects.find(p => p.title === title)
