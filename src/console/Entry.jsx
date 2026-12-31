@@ -58,12 +58,13 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   const [match,search]=useState('')
   const term=cloud?match.trim():''
   const [account,selectAccount]=useState(null)
-  const connection=cloud && account?.id
-  const limited=category!=='全部' || !!term || !!connection
+  const resultFilter=cloud && account
+  const connection=resultFilter?.id
+  const limited=category!=='全部' || !!term || !!resultFilter
   const matchesGroup=a=>(category==='全部' || providerGroup(a.Provider)===category) && matchesPlatform(a,catalog,term)
   const sources = savedSources(desk)
   const scopedApps=(catalog.hosted || []).filter(matchesGroup)
-  const scopedSources=connection ? [] : sources.filter(matchesGroup)
+  const scopedSources=resultFilter ? [] : sources.filter(matchesGroup)
   const hostPending = new Map()
   if (desk && !home && !manualPage && !cloud)
     for (const n of deskRows(catalog,scans,sources,desk))
@@ -145,7 +146,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
     review, collect, group:category, match,
     filterGroup: value=>{selectAccount(null);filterGroup(value)},
     search: value=>{selectAccount(null);search(value)},
-    discover: id=>selectAccount({id}),
+    discover: (id,label)=>selectAccount({id,label}),
     pendingDomains: app=>app.Issue ? 0 : fresh.filter(r=>app.Snapshot.Domains?.includes(r.domain)).length,
     provider: ['database', 'dns', 'digitalocean', 'vercel', 'railway', 'supabase', 'pages'].includes(mode) ? mode : '',
     open: () => open(category==='DNS'?'dns':category==='数据服务'?'supabase':'vercel'),
@@ -244,14 +245,10 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
           </div>
           {!sources.length && !catalog.hosted?.length && <p>还没有连接云平台或 DNS 账号。</p>}
           {!!catalog.hosted?.length && <Hosted {...{ catalog, data, request, reload, go, attach, connect }} />}
-          {!!fresh.length && (
-            <details>
-              <summary><TreeStructure /> 仅核对平台域名 · {fresh.length}</summary>
-              <span>已连接平台中尚未开启 HTTPS 检查的域名。失效授权和归档项不参与推荐。</span>
-              <button className="border" onClick={() => open('changes')}>
-                查看增量发现
-              </button>
-            </details>
+          {!!fresh.length && !resultFilter && (
+            <button className="border" onClick={()=>selectAccount({label:'平台域名'})}>
+              <TreeStructure /> 仅核对平台域名 · {fresh.length}
+            </button>
           )}
         </> : <>
           <div className="scanTabs hostBar" ref={hostBar} aria-label="选择服务器">
@@ -304,7 +301,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
           </button>)}
         </section>}
         {desk ? (cloud ? !!sources.length || !!fresh.length || limited : hasSources) && (
-          <Desk platformScope={!limited?null:{category,term,account:cloud && account,clear:()=>selectAccount(null),
+          <Desk platformScope={!limited?null:{category,term,account:resultFilter,clear:()=>selectAccount(null),
             sources:scopedSources,domains:new Set(results.map(r=>r.domain))}} sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
@@ -398,7 +395,6 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
           </div>
         </form>
       )}
-      {mode === 'changes' && review({ domains: fresh.map((r) => r.domain), label: '增量发现', back: () => open('') })}
       {connect.provider && <Modal side close={connect.close}>
         <h2>新增外部平台账号</h2>
         <Hosted key={mode} {...{ catalog, data, request, reload, go, attach, connect }} />

@@ -336,20 +336,24 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   const useRecommended = sourceHost && (!all || sourceHost==='@sources') && !trial && !local &&
     !desk.Draft.Picks?.length && !tooMany && !!suggested.Picks.length
   const draft = useRecommended ? suggested : local?.draft || desk.Draft
-  const dirty = local && !local.preset
   const picks = draft.Picks || [],
     parents = draft.Parents || {},
     links = draft.Links || []
   const selected = new Map(picks.map((p) => [p.Key, p]))
   // Only offer a scope switch when the saved picks and relationships are still unedited.
   function matchesDraft(plan) {
-    return !links.length && plan.Picks.length === picks.length && plan.Picks.every(p => {
+    const edges = list => (list || []).map(l=>JSON.stringify([l.Project,l.From,l.To])).sort()
+    return (plan.Picks?.length || 0) === picks.length && (plan.Picks || []).every(p => {
       const saved = selected.get(p.Key)
       return saved && saved.Revision === p.Revision && saved.Host === p.Host &&
         JSON.stringify(saved.Projects) === JSON.stringify(p.Projects)
-    }) && JSON.stringify(plan.Parents) === JSON.stringify(parents)
+    }) && Object.keys(plan.Parents || {}).length === Object.keys(parents).length &&
+      Object.entries(parents).every(([child,parent])=>plan.Parents[child]===parent) &&
+      JSON.stringify(edges(plan.Links)) === JSON.stringify(edges(links))
   }
-  const showRecommendation = !picks.length || useRecommended && sourceHost==='@sources'
+  const dirty = local && !matchesDraft(local.base)
+  const cleared = !!local && !picks.length
+  const showRecommendation = !cleared && (!picks.length || useRecommended && sourceHost==='@sources')
   const canSwitch = !showRecommendation && hasTest && picks.length && (matchesDraft(suggested) || matchesDraft(recommend(!includeTest)))
   const projectNames = unique(suggested.Picks.flatMap(p => p.Projects))
   const shared = suggested.Picks.filter(p => p.Projects.length > 1).length
@@ -391,7 +395,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   }
   function change(delta) {
     if (!local) baseVersion(desk.Version)
-    set({draft:{ ...draft, ...delta }})
+    set({draft:{ ...draft, ...delta },base:local?.base || draft})
     warn('')
     tell('')
     preview(null)
@@ -460,7 +464,8 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
       })
       update(r.Desk)
       baseVersion(r.Desk.Version)
-      if (writes || action === 'confirm' || action === 'load') set(null)
+      if (action === 'save' && cleared) set({draft:r.Desk.Draft,base:r.Desk.Draft})
+      else if (writes || action === 'confirm' || action === 'load') set(null)
       preview(action === 'preview' ? { ...r.Catalog, previewID: r.Desk.PreviewID } : null)
       if (action === 'confirm') {
         const projects = r.Catalog.projects.filter((p) => titles.includes(p.title))
@@ -579,13 +584,13 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
       )}
       <div className="between">
         {perHost ? hostTabs : <h2 ref={heading}>
-          <TreeStructure /> {platformScope?.account && '连接 #'+platformScope.account.id.slice(-8)+' · '}{(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
+          <TreeStructure /> {platformScope?.account && platformScope.account.label+' · '}{(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
         </h2>}
-        {platformScope?.account && !validTrial && <button onClick={platformScope.clear}>返回平台列表结果</button>}
+        {platformScope?.account && !validTrial && <button onClick={platformScope.clear}>返回平台列表</button>}
         {scoped && !restricted && !validTrial && !emptyHost && <button className="border" onClick={() => {
           if (useRecommended && sourceHost!=='@sources') {
             baseVersion(desk.Version)
-            set({draft:suggested,preset:true})
+            set({draft:suggested,base:suggested,preset:true})
           } else if (local?.preset) set(null)
           showAll(!all); focus('待处理'); search('')
         }}>
@@ -609,8 +614,10 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         <button hidden={!dirty} disabled={busy || !dirty} onClick={() => run('save')}>
           保存草稿
         </button>
-        {(perHost || !showRecommendation) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
-          预览{previewScope}已选 {picks.length} 项
+        {cleared && !narrowed && !tooMany && suggested.Picks.length > 0 &&
+          <button className="border" disabled={busy} onClick={()=>change(suggested)}>恢复推荐选择</button>}
+        {(perHost || !showRecommendation) && <button className="primary" disabled={busy || !picks.length || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
+          {cleared ? '请选择资源后预览' : '预览'+previewScope+'已选 '+picks.length+' 项'}
         </button>}
         <small>
           {outside ? restricted?'请先清空筛选。':'请合并核对所有来源后再预览。' : invalid && picks.length
@@ -624,7 +631,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         <div className={perHost?'hostHints':'taskSummary'}>
           {!perHost && <div className="between">
             <b>{pending.length
-              ? picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 ${useRecommended?'可确认归属':'· '+titles.length+' 个项目范围'}` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
+              ? cleared ? '已选 0 项' : picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 ${useRecommended?'可确认归属':'· '+titles.length+' 个项目范围'}` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
               : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
             {useRecommended && <small>预览不会开启监控。</small>}
             {showRecommendation && !hiddenSelection && suggested.Picks.length > 0 && !tooMany &&

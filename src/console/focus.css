@@ -126,6 +126,8 @@
 .live .helpPoint {position:relative;display:inline-block}
 .live .helpPoint .readingHelp {display:none;left:-75px;right:auto}
 .live .helpPoint:is(:focus,:hover) .readingHelp {display:block}
+.live button.countHelp {padding:0;min-height:0;line-height:1.2}
+.live .countHelp .readingHelp {left:-105px;text-align:left;font-weight:400}
 .live .backProjects {align-self:flex-start}
 .live .entry .hostActions {grid-template-columns:minmax(0,1fr)}
 .live .entry .hostActions>div {display:flex}

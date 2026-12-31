@@ -933,7 +933,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       <div className="row briefTools">
         {!!recoveryCount && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {activity?.RecoveryGroups ?? recoveryCount} 组，共 {recoveryCount} 次 {showRecent?'⌃':'⌄'}</button>}
       </div>
-      {activity?.Recurring?.slice(0,1).map(r=><small key={r.Key} title={countHint}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次 · 恢复 {r.Recovered} 次</small>)}
+      {activity?.Recurring?.slice(0,1).map(r=><small key={r.Key}>近 24 小时反复告警 <button className="helpPoint countHelp" aria-label="触发和恢复次数说明" onClick={e=>e.currentTarget.focus()}>ⓘ<span className="readingHelp">{countHint}</span></button> · {index.get(r.Key)?.name || '资源'}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次 · 恢复 {r.Recovered} 次</small>)}
       {showRecent && !!recoveryCount && <section><Recoveries inStage={inStage} scopeKeys={scopeKeys} {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
       <div className="between projectLabel">
         <div className="row"><h2>项目状态</h2><small>最近 24 小时{!query && shown.length>5 && ' · 共 '+scopeCount(titles)+'，优先显示告警、风险和响应较慢的前 5 个'}</small></div>
