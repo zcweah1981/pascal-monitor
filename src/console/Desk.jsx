@@ -281,11 +281,14 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   const [all, showAll] = useState(false)
   useEffect(() => {
     showAll(false)
+    set(current=>current?.preset ? null : current)
     setIncludeTest(false)
     focus('待处理')
     search('')
     preview(null)
-  }, [sourceHost,platformScope?.category,platformScope?.term])
+    expand('')
+    if (platformScope?.account) heading.current?.scrollIntoView({block:'center'})
+  }, [sourceHost,platformScope?.category,platformScope?.term,platformScope?.account])
   const [local, set] = useState(null)
   const [editing, baseVersion] = useState(null)
   const [trial, preview] = useState(null)
@@ -332,7 +335,8 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
     unique(suggested.Picks.map(p => p.Host)).length > 32
   const useRecommended = sourceHost && (!all || sourceHost==='@sources') && !trial && !local &&
     !desk.Draft.Picks?.length && !tooMany && !!suggested.Picks.length
-  const draft = useRecommended ? suggested : local || desk.Draft
+  const draft = useRecommended ? suggested : local?.draft || desk.Draft
+  const dirty = local && !local.preset
   const picks = draft.Picks || [],
     parents = draft.Parents || {},
     links = draft.Links || []
@@ -387,7 +391,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   }
   function change(delta) {
     if (!local) baseVersion(desk.Version)
-    set({ ...draft, ...delta })
+    set({draft:{ ...draft, ...delta }})
     warn('')
     tell('')
     preview(null)
@@ -527,7 +531,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
     {[['待处理', '待确认', pending], ['已纳入监控', '已纳入监控', monitored], ['已暂缓', '已暂缓', deferred]].map(([id, title, items]) =>
       <button key={id} aria-pressed={scope === id} onClick={() => { focus(id); search('') }}>{title} · {items.length} 项</button>)}
   </div>
-  if (platformScope && !all && !platformScope.sources.length && !platformScope.domains.size) return null
+  if (platformScope && !platformScope.account && !all && !platformScope.sources.length && !platformScope.domains.size) return null
   if (perHost && scope === '已纳入监控') return <section className="desk">
     {hostTabs}
     <input type="search" aria-label="搜索已监控资源" placeholder="搜索资源或项目" value={filter} onChange={e => search(e.target.value)} />
@@ -575,9 +579,16 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
       )}
       <div className="between">
         {perHost ? hostTabs : <h2 ref={heading}>
-          <TreeStructure /> {(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
+          <TreeStructure /> {platformScope?.account && '连接 #'+platformScope.account.id.slice(-8)+' · '}{(!scoped || all) && '全部来源 · '}{pending.length ? `待确认 · ${pending.length} 项` : '发现结果'}
         </h2>}
-        {scoped && !restricted && !validTrial && !emptyHost && <button className="border" onClick={() => { if (useRecommended && sourceHost!=='@sources') change(suggested); showAll(!all); focus('待处理'); search('') }}>
+        {platformScope?.account && !validTrial && <button onClick={platformScope.clear}>返回平台列表结果</button>}
+        {scoped && !restricted && !validTrial && !emptyHost && <button className="border" onClick={() => {
+          if (useRecommended && sourceHost!=='@sources') {
+            baseVersion(desk.Version)
+            set({draft:suggested,preset:true})
+          } else if (local?.preset) set(null)
+          showAll(!all); focus('待处理'); search('')
+        }}>
           {all ? '仅看当前来源' : '合并核对所有来源'}
         </button>}
       </div>
@@ -587,7 +598,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
       {!validTrial && narrowed && !!hiddenPicks && <div className="row" role="status">
         <b>{scope==='待核对'?'待核对':'当前筛选'} · {groups.size} 组（{shownKeys.size} 项资源）</b>
         <small>另有 {hiddenPicks} 项已保留选择，返回全部结果后预览。</small>
-        {local && <button disabled={busy} onClick={() => run('save')}>保存草稿</button>}
+        {dirty && <button disabled={busy} onClick={() => run('save')}>保存草稿</button>}
         <button onClick={()=>{focus('待处理');search('')}}>返回待确认</button>
       </div>}
       {!emptyHost && !validTrial && !hiddenSelection && (perHost || !showRecommendation || local) && <div className={perHost?'row decisionBar':'row'}>
@@ -595,7 +606,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
           <small>{(scope!=='待处理'||filter) && '当前筛选 '+[...groups.values()].flat().length+' 项 · '}{useRecommended ? projectNames.slice(0,2).join('、') : titles.slice(0,2).join('、')}
             {(useRecommended || picks.length>0) && ' · '}本机剩余 {remaining} 项待判断</small>
         </div>}
-        <button hidden={!local} disabled={busy || !local} onClick={() => run('save')}>
+        <button hidden={!dirty} disabled={busy || !dirty} onClick={() => run('save')}>
           保存草稿
         </button>
         {(perHost || !showRecommendation) && <button className="primary" disabled={busy || outside || (!useRecommended && !!invalid)} onClick={() => run('preview',useRecommended?{proposal:suggested}:{})}>
@@ -604,7 +615,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         <small>
           {outside ? restricted?'请先清空筛选。':'请合并核对所有来源后再预览。' : invalid && picks.length
             ? '请为每项选择归属'+(picks.some(p=>p.Key.startsWith('https://'))?'，独立网址每批最多 32 个。':'。')
-            : !picks.length && !useRecommended ? '尚未选择，未选资源保留待确认。' : local
+            : !picks.length && !useRecommended ? '尚未选择，未选资源保留待确认。' : dirty
               ? '直接预览即可，稍后继续可保存草稿。'
               : '确认前不会开启监控。'}
         </small>
@@ -642,10 +653,6 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             </details>
           })}
           {!!picks.length && (!perHost || canSwitch) && <div className="row">
-            {!perHost && !useRecommended && (!!suggested.Picks.length || all) && <small>
-              当前范围推荐 {suggested.Picks.length} 项，已选 {picks.length} 项。
-              {all && '合并仅扩大查看范围，保留原选择。'}预览只包含已选项。
-            </small>}
             {!perHost && <small>{remaining ? '另有 '+remaining+' 项未选，可暂时跳过。':'当前待确认项已全部选中。'}</small>}
             {!!canSwitch && <button disabled={busy} onClick={()=>{
               const withTests = matchesDraft(recommend(false))
@@ -675,7 +682,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
             {(!perHost || tooMany) && <small>{tooMany ? '候选较多，请分批选择。' : uncertain.length
               ? '未确认的归属单独保留，不影响其他项目接入。' : '可以返回调整。'}</small>}
           </div>
-          {local && <small>草稿未保存</small>}
+          {dirty && <small>草稿未保存</small>}
         </div>
       )}
       {local && editing !== desk.Version && (

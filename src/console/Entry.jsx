@@ -57,11 +57,13 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   const category=cloud?group:'全部'
   const [match,search]=useState('')
   const term=cloud?match.trim():''
-  const limited=category!=='全部' || !!term
+  const [account,selectAccount]=useState(null)
+  const connection=cloud && account?.id
+  const limited=category!=='全部' || !!term || !!connection
   const matchesGroup=a=>(category==='全部' || providerGroup(a.Provider)===category) && matchesPlatform(a,catalog,term)
   const sources = savedSources(desk)
   const scopedApps=(catalog.hosted || []).filter(matchesGroup)
-  const scopedSources=sources.filter(matchesGroup)
+  const scopedSources=connection ? [] : sources.filter(matchesGroup)
   const hostPending = new Map()
   if (desk && !home && !manualPage && !cloud)
     for (const n of deskRows(catalog,scans,sources,desk))
@@ -87,6 +89,7 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
   const hasSources = sources.length > 0 || active.length > 0
   const pending = sources.filter((s) => !s.stale)
   const fresh = additions({...catalog,hosted:scopedApps}, pending.filter(matchesGroup))
+  const results = connection ? additions({...catalog,hosted:(catalog.hosted || []).filter(a=>(a.Snapshot.Connection || a.ID)===connection)}) : fresh
   async function collect(binding, digest, targets) {
     if (!desk) throw Error('请先刷新工作台。')
     let current = desk
@@ -139,7 +142,10 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
     <Review {...{ catalog, data, request, schedule, stacks, done, pending, collect }} {...props} />
   )
   const connect = {
-    review, collect, group:category, filterGroup, match, search,
+    review, collect, group:category, match,
+    filterGroup: value=>{selectAccount(null);filterGroup(value)},
+    search: value=>{selectAccount(null);search(value)},
+    discover: id=>selectAccount({id}),
     pendingDomains: app=>app.Issue ? 0 : fresh.filter(r=>app.Snapshot.Domains?.includes(r.domain)).length,
     provider: ['database', 'dns', 'digitalocean', 'vercel', 'railway', 'supabase', 'pages'].includes(mode) ? mode : '',
     open: () => open(category==='DNS'?'dns':category==='数据服务'?'supabase':'vercel'),
@@ -298,7 +304,8 @@ export function Entry({ setPending, page, initial, sourceNotice, scans, rescan, 
           </button>)}
         </section>}
         {desk ? (cloud ? !!sources.length || !!fresh.length || limited : hasSources) && (
-          <Desk platformScope={!limited?null:{category,term,sources:scopedSources,domains:new Set(fresh.map(r=>r.domain))}} sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
+          <Desk platformScope={!limited?null:{category,term,account:cloud && account,clear:()=>selectAccount(null),
+            sources:scopedSources,domains:new Set(results.map(r=>r.domain))}} sourceHost={cloud ? '@sources' : tab} {...{ desk, update, sources, scans, data, request, catalog, reload, go, rescan, page, finish: complete, collected: confirmed ? "" : saved || sourceNotice }} />
         ) : (
           <p>{failure ? '工作台读取失败，请刷新页面。' : '正在读取发现结果…'}</p>
         )}

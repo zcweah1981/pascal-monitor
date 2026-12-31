@@ -318,7 +318,7 @@ export function Hosted({ catalog, data, request, reload, go, attach, project, de
         <summary className="sourceLine"><Cloud/><span><b>{name}</b>
           <small>{[service,scope,snap.Label].filter(Boolean).join(' · ')}</small>
           {identity && !snap.Alias && <small>未设备注 · 连接 #{id.slice(-8)}</small>}
-          {!!pendingDomains && <small className="warn">{pendingDomains} 个域名待确认</small>}</span><span>{projectLabel || snap.Domains?.[0]}</span>
+          {!!pendingDomains && <small className="warn">{pendingDomains} 个域名待确认　<button type="button" onClick={e=>{e.preventDefault();connect.discover(id)}}>查看发现结果 →</button></small>}</span><span>{projectLabel || snap.Domains?.[0]}</span>
           <strong className={app.Issue||expiry(app)?'warn':'good'}>{app.Issue ? app.Issue==='denied'?'授权需核对':'同步需核对' : expiry(app)|| (app.Checked?'最近同步成功':'等待同步')}
             <small>{app.Provider==='supabase'?'仅平台健康，未验证 SQL 查询':app.Provider==='supabase_public'?'仅公开接口检查':app.Provider==='database'?'只读查询':providerGroup(app.Provider)==='DNS'?'区域与记录同步':'部署状态与网站访问分开检查'}</small></strong></summary>
         <small>{app.Provider==='database'?'直连检查':app.Issue==='denied'?'授权需核对':app.Issue?'授权状态待核实':app.Checked?'最近同步时授权可用':'授权待验证'} · {service} · 最近成功同步 {app.Checked ? date(app.Checked*1000) : '暂无记录'}</small>

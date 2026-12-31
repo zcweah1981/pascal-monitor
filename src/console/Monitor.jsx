@@ -11,6 +11,7 @@ import { compareChecks, localCheck, probeOverview } from './vantage.js'
 
 const phase = { open: '待处理', ack: '已确认', resolved: '已恢复', disabled: '已停用' }
 const channels = { relay: '异地接收端', wecom: '企业微信', feishu: '飞书', email: '邮件', webhook: 'Webhook', telegram: 'Telegram' }
+const countHint = '触发和恢复分别按发生时间统计，部分告警可能在 24 小时前就已触发。'
 const delivery = {
   pending: '等待投递',
   sending: '投递中',
@@ -610,6 +611,7 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
   const [log,setLog] = useState(null)
   useEffect(()=>{
     if (!edit) return
+    setLog(null)
     let current=true
     request('notifications',{space,operation:'incident',target:event.ID})
       .then(r=>{ if(current) setLog(r.Notify.Log || []) })
@@ -648,8 +650,8 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       <small>{event.Phase==='ack' ? '已确认，等待检查恢复。' : '确认表示已看到告警，检查恢复后才会解除。'}</small>
       {edit && reload && <IncidentActions key={event.ID} {...{event,space,request,reload}}/>}
     </div>}
-    {edit && <details><summary>本组投递 · {log===null?'读取中':log===false?'无法读取':log.length? (log[0].Receipt?'接收端已回执':delivery[log[0].Status]):'暂无记录'}</summary>
-      <small>渠道接受不代表最终收件。以下为同组通知。</small>
+    {edit && <details><summary>本组投递 · {log===null?'读取中':log===false?'无法读取':log.length? (log[0].Receipt?'接收端已回执':delivery[log[0].Status]):'无投递记录'}</summary>
+      <small>{log === false ? '读取失败，无法判断投递状态。' : log?.length === 0 ? '没有查到本组通知的发送记录，无法确认原因，不代表投递失败。' : '渠道接受不代表最终收件。以下为同组通知。'}</small>
       {log && log.map(r=><p key={r.ID}>{when(r.Created)} · {channels[r.Channel]} · {r.Receipt?'接收端已回执':delivery[r.Status]}</p>)}
     </details>}
     <button className="border" onClick={()=>go('events',event.ID)}>处理与投递记录</button>
@@ -931,7 +933,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       <div className="row briefTools">
         {!!recoveryCount && <button aria-expanded={showRecent} onClick={()=>recent(!showRecent)}>近期恢复 · {activity?.RecoveryGroups ?? recoveryCount} 组，共 {recoveryCount} 次 {showRecent?'⌃':'⌄'}</button>}
       </div>
-      {activity?.Recurring?.slice(0,1).map(r=><small key={r.Key}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次 · 恢复 {r.Recovered} 次</small>)}
+      {activity?.Recurring?.slice(0,1).map(r=><small key={r.Key} title={countHint}>近 24 小时反复告警 · {index.get(r.Key)?.name || '资源'}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次 · 恢复 {r.Recovered} 次</small>)}
       {showRecent && !!recoveryCount && <section><Recoveries inStage={inStage} scopeKeys={scopeKeys} {...{data,request,catalog,go,edit,restore,restoreRow}}/></section>}
       <div className="between projectLabel">
         <div className="row"><h2>项目状态</h2><small>最近 24 小时{!query && shown.length>5 && ' · 共 '+scopeCount(titles)+'，优先显示告警、风险和响应较慢的前 5 个'}</small></div>
@@ -1000,6 +1002,7 @@ export function Monitor({ workbench, pendingCounts, initial, catalog, data, quer
       </small>}
       {!!activity?.Recurring?.length && <details>
         <summary>近 24 小时反复告警 · 同一资源同一原因至少 3 次，最多列出前三项</summary>
+        <small>{countHint}</small>
         {activity.Recurring.map(r => <div key={JSON.stringify([r.Key, r.Message])}>
           <button onClick={() => go('resources', r.Key)}>{index.get(r.Key)?.name}{sharedLabel(r.Key)} · {r.Message} · 触发 {r.Count} 次 · 恢复 {r.Recovered} 次 <ArrowRight /></button>
         </div>)}
