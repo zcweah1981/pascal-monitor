@@ -222,6 +222,52 @@ func Restore(src, dst string) error {
 	return nil
 }
 
+// Check publication metadata only. Rehashing snapshots belongs to the backup job.
+func backupDays(root string, today time.Time) []string {
+	dir := filepath.Join(root, "backups")
+	days := []string{}
+	if !privatePath(dir, true) {
+		return days
+	}
+	for offset := -6; offset <= 0; offset++ {
+		date := today.AddDate(0, 0, offset).Format(dayLayout)
+		path := filepath.Join(dir, "daily-"+date)
+		if !privatePath(path, true) {
+			continue
+		}
+		file := filepath.Join(path, "sha256.json")
+		if !privatePath(file, false) {
+			continue
+		}
+		st, err := os.Stat(file)
+		if err != nil || st.Size() > 4096 {
+			continue
+		}
+		raw, err := os.ReadFile(file)
+		var hashes map[string]string
+		if err != nil || json.Unmarshal(raw, &hashes) != nil {
+			continue
+		}
+		valid := true
+		for _, name := range []string{"intake.sqlite", "channels.key", "notifications.json"} {
+			digest, ok := hashes[name]
+			if name == "notifications.json" && !ok {
+				continue
+			}
+			f := filepath.Join(path, name)
+			info, err := os.Lstat(f)
+			if len(digest) != 64 || err != nil || info.Size() == 0 || !privatePath(f, false) {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			days = append(days, date)
+		}
+	}
+	return days
+}
+
 func (db *Store) daily(ctx context.Context) error {
 	dir := filepath.Join(db.dir, "backups")
 	if e := os.Mkdir(dir, 0700); e != nil && !os.IsExist(e) {

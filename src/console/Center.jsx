@@ -58,8 +58,12 @@ function coverage(seconds) {
 
 function Health({ h, refresh }) {
   const at = (value) => value ? new Date(value * 1000).toLocaleString('zh-CN', {hour12:false}) : '等待首次检查'
-  const issue = h.Overdue || h.ProbeOverdue || h.Late || h.Failed || h.Uncertain || h.BackupFailed || h.DiskLow ||
+  const issue = h.Overdue || h.ProbeOverdue || h.Late || h.BackupFailed || h.DiskLow ||
     (h.Checked && h.At - h.Checked > 90) || (h.Backup && h.At - h.Backup > 90000)
+  const days = Array.from({length:7}, (_,i) => new Date((h.At-(6-i)*86400)*1000).toISOString().slice(0,10))
+  const today = days[6]
+  const published = h.BackupDays || []
+  const gaps = days.slice(0,6).filter(day=>!published.includes(day))
   const mib = (bytes) => (bytes / 1048576).toFixed(1)
   return (
     <section>
@@ -68,7 +72,7 @@ function Health({ h, refresh }) {
         <button type="button" className="border" onClick={refresh}>刷新健康状态</button>
       </div>
       <p className={issue ? 'red' : ''}>
-        {issue ? '需要排查' : h.Checked && h.Backup && h.DiskKnown ? '运行正常' : '部分状态待核对'} · {at(h.At)}
+        {issue ? '需要排查' : h.Checked && h.Backup && h.DiskKnown ? '当前巡检正常' : '部分状态待核对'} · {at(h.At)}
       </p>
       <div className="split policyGrid">
         <div>
@@ -76,13 +80,17 @@ function Health({ h, refresh }) {
           <p>数据库可读 · 状态目录可用空间{!h.DiskKnown ? '未检测' : h.DiskLow ? '不足 1 GiB' : ' ≥ 1 GiB'}</p>
           <p>最近巡检 · {at(h.Checked)}</p>
           <p>每日备份 · {h.Backup ? '最近生成 '+at(h.Backup) : '暂无完成记录'}</p>
+          <p>近 7 天（UTC）· 已生成 {published.length} 份 · {published.includes(today)?'今日已生成':h.BackupFailed?'今日备份异常':'今日待完成'}</p>
+          {!!gaps.length && <small className="warn">未见完整备份文件 · {gaps.join('、')}。仅核对文件和清单，不代表恢复验证。</small>}
           {h.BackupFailed && <p className="red">{h.BackupIssue || '备份未完成'}。系统将在一小时后重试。</p>}
         </div>
         <div>
           <h3>当前工作空间</h3>
           <p>{h.Checks} 项检查 · {h.Overdue} 项采样超时</p>
           {h.ProbeChecks > 0 && <p>外部探针另有 {h.ProbeChecks} 项检查 · {h.ProbeOverdue} 项采样超时</p>}
-          <p>投递中或排队 {h.Pending} · 超期 {h.Late} · 近 24 小时失败 {h.Failed} · 待核对 {h.Uncertain}</p>
+          <p>投递中或排队 {h.Pending} · 超期 {h.Late}</p>
+          <p className={h.Uncertain?'warn':''}>待核对 {h.Uncertain} · 近 24 小时投递失败 {h.Failed}</p>
+          {!!(h.Failed || h.Uncertain) && <small>请到通知中心核对收件记录。历史投递结果与当前巡检分开判断。</small>}
           <p>预计每日 {h.DailyRows.toLocaleString('zh-CN')} 条原始样本</p>
           <p>
             预计在线采样约 {mib(h.Estimate)} MiB

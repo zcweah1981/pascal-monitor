@@ -612,23 +612,27 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       .catch(()=>{ if (live) setReadings([]) })
     return ()=>{ live=false }
   },[includeCheck,space,event.Key,event.Opened,event.Ended])
-  const [log,setLog] = useState(null)
+  const [report,setReport] = useState(null)
+  const log = report ? (report.Log || []) : report
+  const cooldown = report?.CooldownAt
   useEffect(()=>{
     if (!edit) return
-    setLog(null)
+    setReport(null)
     let current=true
     request('notifications',{space,operation:'incident',target:event.ID})
-      .then(r=>{ if(current) setLog(r.Notify.Log || []) })
-      .catch(()=>{ if(current) setLog(false) })
+      .then(r=>{ if(current) setReport(r.Notify) })
+      .catch(()=>{ if(current) setReport(false) })
     return ()=>{current=false}
   },[space,event.ID,event.Phase,edit])
   const notices = (log || []).filter(r=>r.Created>=event.Opened).reverse()
   const currentBand = event.Ended>0 && resource?.latest?.State==='ok' ? referenceGrade(resource) : null
   const uncertainNotice = '无法确定接收端是否收到。请按时间和消息编号核对接收端记录，避免重复发送。'
-  const noticeText = r => (channels[r.Channel] || r.Channel)+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])
+  const kind = r => ({恢复:'恢复通知',提醒:'提醒',告警:'告警通知'})[r.Body?.split(' · ',1)[0]] || '通知'
+  const noticeText = r => kind(r)+' · '+(channels[r.Channel] || r.Channel)+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])
   const receiptLine = r => <li key={r.ID}>{when(r.Created)} · 同组通知 · {noticeText(r)}</li>
   return <>
     <p><b>{resource?.name || '历史资源'}</b> · {event.Message}{event.Phase==='resolved'?'，该告警条件已解除。':''}</p>
+    {!!cooldown && <p>{when(cooldown)} · 上次同类超限已通知并恢复，本次触发时处于冷却期，暂缓重复通知，检查继续。{event.Phase==='resolved' && !log.length && '本次已恢复，未产生新的投递记录。'}</p>}
     {currentBand?.grade>0 &&
       <p className="warn">当前{fields[currentBand.key][0]}为 {fixed(currentBand.x)} {fields[currentBand.key][1]}，超出参考范围，告警按实际策略判断。</p>}
     {trigger && <small>异常采样 {when(trigger.At)} · 入库 {when(trigger.Received)}<br/></small>}
@@ -657,10 +661,10 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
       <small>{event.Phase==='ack' ? '已确认，等待检查恢复。' : '确认表示已看到告警，检查恢复后才会解除。'}</small>
       {edit && reload && <IncidentActions key={event.ID} {...{event,space,request,reload}}/>}
     </div>}
-    {edit && <details><summary>本组投递 · {log===null?'读取中':log===false?'无法读取':log.length? (log[0].Receipt?'接收端已回执':delivery[log[0].Status]):'无投递记录'}</summary>
-      <small>{log === false ? '读取失败，无法判断投递状态。' : log?.length === 0 ? '没有查到本组通知的发送记录，无法确认原因，不代表投递失败。' : '渠道接受不代表最终收件。以下为同组通知。'}</small>
+    {edit && <details><summary>本组投递 · {log===null?'读取中':log===false?'无法读取':log.length ? [...new Set(log.map(r=>kind(r)+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])))].join('，') : cooldown?'同类超限冷却，未发送':'无投递记录'}</summary>
+      <small>{log === false ? '读取失败，无法判断投递状态。' : cooldown && !log.length ? '冷却期间仍记录异常和恢复。' : log?.length === 0 ? '没有查到本组通知的发送记录，无法确认原因，不代表投递失败。' : '渠道接受不代表最终收件。以下为同组通知。'}</small>
       {log && log.some(r=>r.Status==='uncertain') && <small className="warn">{uncertainNotice}</small>}
-      {log && log.map(r=><p key={r.ID}>{r.Status==='uncertain' && '消息编号 '+r.ID+' · '}{when(r.Created)} · {channels[r.Channel]} · {r.Receipt?'接收端已回执':delivery[r.Status]}</p>)}
+      {log && log.map(r=><p key={r.ID}>{r.Status==='uncertain' && '消息编号 '+r.ID+' · '}{when(r.Created)} · {noticeText(r)}</p>)}
     </details>}
     <button className="border" onClick={()=>go('events',event.ID)}>处理与投递记录</button>
   </>
@@ -1191,7 +1195,9 @@ export function Notifications({ data, request, Table, query, Modal, initial, go 
         </>}
         <button className="border" disabled={busy} onClick={load}>刷新投递记录</button>
       </div>
-      {view && !view.Log?.length && <small>{initial ? '本组暂无投递记录。请核对启用渠道、生效策略、静默和维护时间。' : '还没有投递记录。可先试发一条消息。'}</small>}
+      {view?.Reconciled && <p>最近一次恢复通知对账 · {view.Reconciled}</p>}
+      {!!view?.CooldownAt && <p>{when(view.CooldownAt)} · 同类超限进入通知冷却，监控继续。</p>}
+      {view && !view.CooldownAt && !view.Log?.length && <small>{initial ? '本组暂无投递记录。请核对启用渠道、生效策略、静默和维护时间。' : '还没有投递记录。可先试发一条消息。'}</small>}
       {view?.Log?.some((r) => r.Status === 'failed') && (
         <p className="warn">有消息投递失败。核对接收地址和权限后重新试发。投递失败仅表示通知异常。</p>
       )}

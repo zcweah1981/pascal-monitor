@@ -162,7 +162,14 @@ func notifyGroup(tx *sql.Tx, space, cluster string, p policy, now int64) error {
  AND i.phase='resolved' AND i.ended>? AND i.notified>0
  AND EXISTS (SELECT 1 FROM deliveries d WHERE d.space=i.space AND d.cluster=i.cluster
  AND d.created<=i.notified AND d.status='sent'))`, space, key, msg, now-int64(level.Cooldown)*60).Scan(&recent)
-			if err != nil || recent {
+			if err != nil {
+				return err
+			}
+			if recent {
+				_, err = tx.Exec(`INSERT INTO incident_actions(incident,at,action)
+ SELECT i.id,?,'同类超限冷却，暂缓通知' FROM incidents i
+ WHERE i.space=? AND i.cluster=? AND i.phase='open'
+ AND NOT EXISTS(SELECT 1 FROM incident_actions WHERE incident=i.id AND action='同类超限冷却，暂缓通知')`, now, space, cluster)
 				return err
 			}
 		}

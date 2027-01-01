@@ -44,6 +44,8 @@ type delivery struct {
 	Channel, Body, Status string
 }
 type notificationView struct {
+	CooldownAt                 int64
+	Reconciled                 string
 	GapNotify, CapacityNotify  bool
 	Available, Enabled, Custom []string
 	Log                        []delivery
@@ -139,6 +141,12 @@ func (db *Store) notificationAction(tx *sql.Tx, o *overview, op string, in input
 			}
 			query += " AND cluster<>'' AND cluster=(SELECT cluster FROM incidents WHERE space=? AND id=?)"
 			args = append(args, o.Space, in.Target)
+			if err := tx.QueryRow(`SELECT COALESCE(max(a.at),0) FROM incident_actions a JOIN incidents i ON i.id=a.incident
+ WHERE i.space=? AND i.id=? AND a.action='同类超限冷却，暂缓通知'`, o.Space, in.Target).Scan(&v.CooldownAt); err != nil {
+				return err
+			}
+		} else if err := tx.QueryRow("SELECT target FROM audit WHERE space=? AND action='reconcile-recovery' ORDER BY id DESC LIMIT 1", o.Space).Scan(&v.Reconciled); err != nil && err != sql.ErrNoRows {
+			return err
 		}
 		return scanRows(tx, query+" ORDER BY id DESC LIMIT 100", func(r *sql.Rows) error {
 			var a delivery

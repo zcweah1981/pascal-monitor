@@ -11,6 +11,7 @@ type retentionLimit struct {
 }
 
 type reliability struct {
+	BackupDays                                        []string
 	BackupIssue                                       string
 	At, Checked, Backup                               int64
 	BackupFailed, DiskKnown, DiskLow                  bool
@@ -24,6 +25,7 @@ type reliability struct {
 func (db *Store) reliability(tx *sql.Tx, space string, now int64, p policy) (*reliability, error) {
 	issue, _ := db.backupError.Load().(string)
 	h := &reliability{At: now, Checked: db.checked.Load(), Backup: db.backed.Load(), BackupFailed: issue != "", BackupIssue: issue}
+	h.BackupDays = backupDays(db.dir, time.Unix(now, 0).UTC())
 	free, ok := availableBytes(db.dir)
 	h.DiskKnown = ok
 	h.DiskLow = ok && free < 1<<30

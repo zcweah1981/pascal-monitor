@@ -62,6 +62,18 @@ func TestDailyBackup(t *testing.T) {
 	if len(entries) != 7 {
 		t.Fatal(len(entries))
 	}
+	if days := backupDays(dir, db.now()); len(days) != 7 || days[6] != db.now().Format(dayLayout) {
+		t.Fatal(days)
+	}
+	if days := backupDays(dir, db.now().AddDate(0, 0, 2)); len(days) != 5 {
+		t.Fatal(days)
+	}
+	if e = os.Remove(filepath.Join(dir, "backups", "daily-"+db.now().AddDate(0, 0, -2).Format(dayLayout), "channels.key")); e != nil {
+		t.Fatal(e)
+	}
+	if days := backupDays(dir, db.now()); len(days) != 6 {
+		t.Fatal(days)
+	}
 	dst := filepath.Join(dir, "restored")
 	if e = Restore(src, dst); e != nil {
 		t.Fatal(e)

@@ -133,6 +133,18 @@ func TestPressureAndNodeWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	count(1, 6)
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM incident_actions a JOIN incidents i ON i.id=a.incident WHERE i.ended=0 AND a.action='同类超限冷却，暂缓通知'").Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	var id string
+	if err := tx.QueryRow("SELECT id FROM incidents WHERE space='a' AND resource='web' AND ended=0").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	view := &overview{Space: "a"}
+	if err := db.notificationAction(tx, view, "notifications", input{Operation: "incident", Target: id}, now+899); err != nil || view.Notify.CooldownAt != now+660 || len(view.Notify.Log) != 0 {
+		t.Fatal(view.Notify, err)
+	}
 	if err := reminders(tx, now+900); err != nil {
 		t.Fatal(err)
 	}
