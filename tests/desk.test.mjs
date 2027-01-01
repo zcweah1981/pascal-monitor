@@ -309,3 +309,25 @@ test('简报按项目去重，来源角标按资源计，未知归属单列', ()
   assert.equal(pendingCounts('s',pair).decisions,1)
   assert.deepEqual(pendingCounts('s',rows), {space:'s',agent:2,cloud:1,projects:2,unassigned:1,decisions:1})
 })
+
+test('same project default names stay selectable without duplicate recommendations',()=>{
+ const app={...fixture('team','sample','production',['shop.example','app.vercel.app']),Project:'p'}
+ app.Snapshot.Deployment='deployment'
+ const c={...catalog,projects:[{id:'p',title:'Shop'}],resources:[{name:'shop.example',key:'site',kind:'site',protocol:'https',projects:['Shop'],checks:['http']}],hosted:[app,app]}
+ const rows=deskRows(c,[],[])
+ assert.equal(rows.length,1)
+ assert.equal(rows[0].coveredBy,'shop.example')
+ assert.equal(recommendedDraft(rows,c,true).Picks.length,0)
+ c.resources[0].checks=[]
+ assert.equal(deskRows(c,[],[]).some(r=>r.coveredBy),false)
+})
+test('one unlabelled sighting stays inspectable outside pending',()=>{
+ const {scan}=scanFor('west','Shop','shop.example')
+ const n={key:'west/instance/solo',instance:'solo',name:'single',kind:'container',projects:[],recommended:false,evidence:'no-compose-labels',firstSeen:true}
+ scan.graph.candidates=[n]
+ const list=()=>deskRows(catalog,[{scan,items:[]}],[])
+ assert.equal(list()[0].bucket,'临时容器')
+ assert.equal(pendingCounts('a',list()).agent,0)
+ n.firstSeen=false
+ assert.equal(pendingCounts('a',list()).agent,1)
+})

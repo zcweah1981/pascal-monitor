@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 func consecutive(tx *sql.Tx, space, key string, since, seconds int64, cur point, want int) (bool, error) {
@@ -71,13 +72,28 @@ func (db *Store) incident(tx *sql.Tx, space, key, rule string, bad bool, message
 			return e
 		}
 		if p.Merge && rule == "check" {
+			// Only transport failures before HTTP are shared by a homepage
+			// and its readiness endpoint. Never infer causality from two 5xx.
+			peer := ""
+			if message == "DNS 解析失败" || message == "连接失败" || message == "TLS 证书校验失败" {
+				root := strings.TrimSuffix(key, "/ready")
+				if name, ok := strings.CutPrefix(root, "@web/site/https/"); ok && name != "" && !strings.Contains(name, "/") {
+					peer = root
+					if key == root {
+						peer = root + "/ready"
+					}
+				}
+			}
 			// Follow each direction separately so sibling services are not merged via a shared proxy.
 			e = tx.QueryRow(`WITH RECURSIVE
  upstream(k,proof) AS (SELECT source,evidence FROM dependencies WHERE space=? AND target=? UNION SELECT source,evidence FROM dependencies JOIN upstream ON target=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence)),
  downstream(k,proof) AS (SELECT target,evidence FROM dependencies WHERE space=? AND source=? UNION SELECT target,evidence FROM dependencies JOIN downstream ON source=k WHERE space=? AND (proof NOT LIKE 'route:%' OR evidence NOT LIKE 'route:%' OR proof=evidence))
  SELECT cluster FROM incidents i WHERE space=? AND rule='check' AND ended=0 AND id<>?
  AND NOT `+plannedNode+` AND NOT EXISTS (SELECT 1 FROM project_environments g JOIN project_resources m ON g.space=m.space AND m.project IN (g.production,g.testing)
- WHERE g.space=i.space AND m.resource IN (i.resource,?) GROUP BY m.project HAVING count(*)=1) AND (resource IN (SELECT k FROM upstream) OR resource IN (SELECT k FROM downstream)) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id, now, key).Scan(&cluster)
+ WHERE g.space=i.space AND m.resource IN (i.resource,?) GROUP BY m.project HAVING count(*)=1) AND (resource IN (SELECT k FROM upstream) OR resource IN (SELECT k FROM downstream)
+ OR (resource=? AND message=? AND opened>=? AND EXISTS (
+ SELECT 1 FROM project_resources a JOIN project_resources b ON b.space=a.space AND b.project=a.project
+ WHERE a.space=i.space AND a.resource=i.resource AND b.resource=?))) ORDER BY opened,id LIMIT 1`, space, key, space, space, key, space, space, id, now, key, peer, message, now-120, key).Scan(&cluster)
 			if e == nil {
 				_, e = tx.Exec("UPDATE incidents SET cluster=? WHERE id=?", cluster, id)
 				return e

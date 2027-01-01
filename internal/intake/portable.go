@@ -37,41 +37,54 @@ func (db *Store) storageBytes() (int64, error) {
 	return f.Size(), nil
 }
 
-// Keep the serving connection only for the native page copy. Holding a
-// read transaction through VACUUM would make writers hit busy_timeout.
-// Using a separate incremental reader can restart indefinitely on writes.
+// Release the sole writer between bounded steps. A different source
+// connection would restart the copy on every concurrent commit.
 func (db *Store) copySQLite(ctx context.Context, target string, automatic bool) error {
-	// The Agent's uplink timeout is 10s. Manual offline copies can take
-	// longer, but must still terminate if another process keeps writing.
-	limit := 15 * time.Minute
-	if automatic {
-		limit = 8 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	c, err := db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	return c.Raw(func(raw any) error {
-		maker, ok := raw.(interface {
-			NewBackup(string) (*sqlite.Backup, error)
-		})
-		if !ok {
-			return invalid
+	var active *sqlite.Backup
+	for {
+		acquire := ctx
+		if active != nil {
+			// Even after cancellation we must finish on the owning connection.
+			acquire = context.Background()
 		}
-		b, err := maker.NewBackup(target)
+		conn, err := db.Conn(acquire)
 		if err != nil {
 			return err
 		}
-		for more := true; more && err == nil; {
-			if err = ctx.Err(); err == nil {
-				more, err = b.Step(1024)
+		more := false
+		err = conn.Raw(func(raw any) error {
+			c, ok := raw.(*guardedConn)
+			if !ok || c.copying != active {
+				return errors.New("backup connection unavailable")
 			}
+			if e := ctx.Err(); e != nil {
+				return errors.Join(e, c.finishCopy())
+			}
+			if active == nil {
+				b, e := c.NewBackup(target)
+				if e != nil {
+					return e
+				}
+				c.copying = b
+				active = b
+			}
+			var e error
+			more, e = active.Step(128)
+			if !more || e != nil {
+				return errors.Join(e, c.finishCopy())
+			}
+			return nil
+		})
+		conn.Close()
+		if err != nil || !more {
+			return err
 		}
-		return errors.Join(err, b.Finish())
-	})
+		if automatic {
+			time.Sleep(time.Millisecond)
+		}
+	}
 }
 
 func (db *Store) exportData(ctx context.Context, stage string, automatic bool) error {
@@ -82,7 +95,7 @@ func (db *Store) exportData(ctx context.Context, stage string, automatic bool) e
 		}
 		u := sqliteFile(tmp)
 		if e = db.copySQLite(ctx, u.String(), automatic); e != nil {
-			return e
+			return errors.Join(errBackupCopy, e)
 		}
 		// Compact the private copy and remove free pages before publishing.
 		u.RawQuery = "mode=ro"

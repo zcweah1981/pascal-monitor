@@ -21,6 +21,7 @@ type Preview struct {
 }
 
 type Candidate struct {
+	FirstSeen   bool     `json:"firstSeen,omitempty"`
 	Key         string   `json:"key"`
 	Kind        string   `json:"kind"`
 	Name        string   `json:"name"`

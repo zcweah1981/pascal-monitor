@@ -196,6 +196,19 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     })
   }
   const publicRows = additions(catalog, sources)
+  // Project domains do not prove execution against the same deployment.
+  const optional = new Map()
+  for (const app of catalog.hosted || []) {
+    const s = app.Snapshot
+    const suffix = app.Provider==='vercel' && s?.Env==='production' ? '.vercel.app'
+      : app.Provider==='railway' && s?.Label==='production' ? '.up.railway.app' : ''
+    if (!suffix || app.Issue || !s?.Deployment || !s.Domains?.length) continue
+    const owner = catalog.projects.find(p=>p.id===app.Project)?.title
+    const primary = catalog.resources.find(n=>n.kind==='site' && n.protocol==='https' && n.checks?.length &&
+      n.projects?.includes(owner) && !n.name.endsWith(suffix) && s.Domains.includes(n.name))
+    if (primary) for (const domain of s.Domains)
+      if (domain.endsWith(suffix)) optional.set(domain, primary.name)
+  }
   const matches = new Map(
     matchEndpoints(
       publicRows.map((r) => r.domain),
@@ -244,6 +257,7 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     rows.push({
       key: 'https://' + domain, name: domain, kind: 'site',
       collision: binding?.collision,
+      coveredBy: names.length===1 && !previewDomains.has(domain) && !binding?.reason && !stale ? optional.get(domain) : undefined,
       source: r.sources.join(' / '),
       titles: names.length === 1 ? names : [],
       dnsOnly: !binding && !names.length && !stale,
@@ -267,6 +281,7 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     const unit = n.kind === 'systemd' && (task || n.evidence === 'systemd-local')
     if (n.evidence === 'route-unresolved:redirect' && !n.memory && !n.titles.length)
       n.problem = '只发现跳转入口，目标未知。请核对域名归属。'
+    const observe = n.firstSeen && !n.titles.length && !n.projects?.length && !n.recommended && !testBatch(n) && n.evidence==='no-compose-labels'
     const temp = n.kind === 'container' && /^pm-(?:discovery-)?lab-[a-f0-9]{4}(?:-|$)/.test(n.name)
     const helper =
       (unit && /^(?:pascal-[a-f0-9]{16}|tat_agent)\.service$/.test(n.name)) ||
@@ -305,13 +320,14 @@ export function deskRows(catalog, scans, sources, desk = {}) {
     if (n.memory === 'defer') n.bucket = '暂不推荐'
     else if (task || n.memory === 'task') n.bucket = '单次任务'
     else if (n.stale || n.changed) n.bucket = '待核对'
-    else if (!n.memory && temp) n.bucket = '临时容器'
+    else if (!n.memory && (temp || observe)) n.bucket = '临时容器'
     else if (!n.memory && helper) n.bucket = '采集与运维'
     else if (!n.memory && n.dnsOnly) n.bucket = '仅解析记录'
     else if (duplicate) n.bucket = '可复用检查'
     else if (!n.titles.length || (n.problem && n.memory !== 'assign')) n.bucket = '待核对'
     else n.bucket = n.titles.length > 1 ? '共享资源' : '项目建议'
-    n.reason = duplicate && n.bucket === '可复用检查' ? n.problem : task
+    if (n.memory || n.changed) delete n.coveredBy
+    n.reason = observe && n.bucket==='临时容器' ? '首次发现且没有项目依据，下一次仍存在时再提示核对' : duplicate && n.bucket === '可复用检查' ? n.problem : task
       ? runLabel(n.run)
       : n.changed
         ? '依据已变化，请重新核对'
@@ -410,7 +426,7 @@ export function previewCoverage(nodes) {
 
 // The returned selection is a draft for the server's rollback-only preview.
 export function recommendedDraft(rows, catalog, owner, includeTest = true) {
-  const selected = rows.filter(n => ['项目建议','共享资源'].includes(n.bucket))
+  const selected = rows.filter(n => !n.coveredBy && ['项目建议','共享资源'].includes(n.bucket))
     .map(n => includeTest || n.test || n.titles.length < 2 ? n :
       { ...n, titles: n.titles.filter(t => !testingTitle(t, catalog)) })
     .filter(n => n.titles.length && (includeTest || !n.test))

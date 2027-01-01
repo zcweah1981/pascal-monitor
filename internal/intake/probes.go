@@ -237,11 +237,16 @@ func (db *Store) StartMonitoring(dir string) (func(), error) {
 	go func() {
 		defer wg.Done()
 		for ctx.Err() == nil {
-			db.backupError.Store(db.daily(ctx) != nil)
+			problem := backupProblem(db.daily(ctx))
+			db.backupError.Store(problem)
+			delay := 15 * time.Minute
+			if problem != "" {
+				delay = time.Hour
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(15 * time.Minute):
+			case <-time.After(delay):
 			}
 		}
 	}()

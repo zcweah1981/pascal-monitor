@@ -27,7 +27,7 @@ type Store struct {
 	dir                    string
 	postgres               bool
 	backed, checked        atomic.Int64
-	backupError            atomic.Bool
+	backupError            atomic.Value
 	now                    func() time.Time
 	channels               map[string]channels
 	channelKey             []byte
@@ -422,8 +422,8 @@ func (db *Store) save(token string, s discovery.Snapshot) (int, error) {
 	}
 	same := bytes.Equal(previous, payload)
 	// Older releases stored Docker enumeration order verbatim.
+	var prior discovery.Snapshot
 	if !same && rev > 0 {
-		var prior discovery.Snapshot
 		if err = json.Unmarshal(previous, &prior); err != nil {
 			return 0, err
 		}
@@ -438,6 +438,19 @@ func (db *Store) save(token string, s discovery.Snapshot) (int, error) {
 	}
 	if collected == last {
 		return rev, nil
+	}
+	// Identical fresh captures reuse the revision and clear FirstSeen.
+	// A replay already returned above and cannot promote a container.
+	if !same {
+		seen := map[string]bool{}
+		for _, v := range prior.Services {
+			seen[v.Instance] = true
+		}
+		for i, n := range graph.Candidates {
+			if n.Kind == "container" && n.Evidence == "no-compose-labels" && !n.Recommended && n.Instance != "" && !seen[n.Instance] {
+				graph.Candidates[i].FirstSeen = true
+			}
+		}
 	}
 	topology, err := json.Marshal(graph)
 	if err != nil {

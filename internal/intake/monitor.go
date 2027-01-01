@@ -35,6 +35,7 @@ END;
 PRAGMA user_version=5;`
 
 type point struct {
+	Received                         int64                 `json:",omitempty"`
 	RecordMismatch                   bool                  `json:",omitempty"`
 	MemoryTotal                      uint64                `json:",omitempty"`
 	Answers                          []string              `json:",omitempty"`

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,31 @@ import (
 	"runtime"
 	"time"
 )
+
+var (
+	errBackupCopy   = errors.New("copy SQLite")
+	errBackupSpace  = errors.New("backup disk space")
+	errBackupVerify = errors.New("backup verification")
+)
+
+func backupProblem(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return "复制超时，请检查数据库大小与磁盘读写负载"
+	case errors.Is(err, errBackupSpace):
+		return "可用空间不足，请预留两份数据库和 256 MiB 空间"
+	case errors.Is(err, errBackupCopy):
+		return "数据库复制失败，请检查数据库占用和磁盘读写"
+	case errors.Is(err, errBackupVerify):
+		return "副本校验失败，请保留上一份可用备份"
+	case errors.Is(err, os.ErrPermission):
+		return "权限不足，请检查备份目录和文件权限"
+	default:
+		return "备份未完成，请检查备份目录及保留文件"
+	}
+}
 
 const dayLayout = "2006-01-02"
 
@@ -144,7 +170,7 @@ func (db *Store) backup(ctx context.Context, dst string, automatic bool) error {
 		return e
 	}
 	if e = verifyCopy(stage); e != nil {
-		return e
+		return errors.Join(errBackupVerify, e)
 	}
 	b, e := manifest(stage)
 	if e != nil {
@@ -207,10 +233,27 @@ func (db *Store) daily(ctx context.Context) error {
 	now := db.now().UTC()
 	dst := filepath.Join(dir, "daily-"+now.Format(dayLayout))
 	if !privatePath(dst, true) {
+		if db.backed.Load() == 0 {
+			// A restart must not erase the last published date during a failed run.
+			entries, _ := os.ReadDir(dir)
+			for i := len(entries) - 1; i >= 0; i-- {
+				name := entries[i].Name()
+				path := filepath.Join(dir, name)
+				if datedBackup.MatchString(name) && path < dst && privatePath(path, true) && privatePath(filepath.Join(path, "intake.sqlite"), false) {
+					if st, e := os.Lstat(filepath.Join(path, "sha256.json")); e == nil && st.Mode().IsRegular() {
+						db.backed.Store(st.ModTime().Unix())
+						break
+					}
+				}
+			}
+		}
 		if free, ok := availableBytes(db.dir); ok {
 			size, e := db.storageBytes()
-			if e != nil || free < size*2+(256<<20) {
-				return invalid
+			if e != nil {
+				return e
+			}
+			if free < size*2+(256<<20) {
+				return errBackupSpace
 			}
 		}
 		if e := db.backup(ctx, dst, true); e != nil {
@@ -229,7 +272,7 @@ func (db *Store) daily(ctx context.Context) error {
 		want, e := os.ReadFile(file)
 		got, err := manifest(dst)
 		if e != nil || err != nil || !bytes.Equal(got, want) {
-			return invalid
+			return errBackupVerify
 		}
 		db.backed.Store(stamp.ModTime().Unix())
 	}

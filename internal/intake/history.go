@@ -136,10 +136,10 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 		}
 		from, to = in.Cursor-1800, min(now+20, in.Cursor+1800)
 	}
-	query := "SELECT at,payload FROM samples WHERE space=? AND resource=? AND at BETWEEN ? AND ?"
+	query := "SELECT at,payload,received FROM samples WHERE space=? AND resource=? AND at BETWEEN ? AND ?"
 	width := max(int64(1), in.Revision*3600/240)
 	if period != 0 {
-		query = "SELECT at,payload FROM aggregates WHERE space=? AND resource=? AND at BETWEEN ? AND ? AND period=" + strconv.Itoa(period)
+		query = "SELECT at,payload,0 FROM aggregates WHERE space=? AND resource=? AND at BETWEEN ? AND ? AND period=" + strconv.Itoa(period)
 		if period == 86400 {
 			from = (now/86400 - in.Revision/24 + 1) * 86400
 			width = 86400
@@ -150,9 +150,9 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 	var last int64
 	var evidence *signals
 	return scanRows(tx, query+" ORDER BY at", func(r *sql.Rows) error {
-		var at int64
+		var at, received int64
 		var raw []byte
-		if e := r.Scan(&at, &raw); e != nil {
+		if e := r.Scan(&at, &raw, &received); e != nil {
 			return e
 		}
 		var p point
@@ -176,6 +176,9 @@ func sampleHistory(tx *sql.Tx, o *overview, in input, now int64) error {
 			evidence.observe(p)
 		} else {
 			evidence.merge(p.Signals)
+		}
+		if in.Cursor != 0 {
+			p.Received = received
 		}
 		p.Signals = evidence
 		o.History[len(o.History)-1] = p

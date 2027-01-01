@@ -497,13 +497,13 @@ function IncidentActions({event,request,reload,space}) {
 
 // Only include the failure run adjacent to this alert, never another outage in the same hour.
 function incidentSamples(rows,event) {
-  const before = rows.filter(p=>p.At<=event.Opened)
+  const before = rows.filter(p=>p.At<=event.Opened && (!p.Received || p.Received<=event.Opened))
   const failures = before.slice(before.findLastIndex(p=>p.State!=='bad')+1)
   if (!failures.length) return []
   const nearby = rows.filter(p=>p.At>event.Opened && (!event.Ended || p.At<=event.Ended))
   const recovered = nearby.find(p=>p.State==='ok')
   return [failures[0],...(recovered?[recovered]:[])].map(p=>({
-    At:p.At,Message:(p.State==='ok'?'访问成功':'首次检查失败')+' · '+(p.Text || (p.Code?'HTTP '+p.Code:'网站检查')),
+    At:p.At,Message:'采样 · '+(p.State==='ok'?'访问成功':'首次检查失败')+(p.Received?' · 入库 '+when(p.Received):'')+' · '+(p.Text || (p.Code?'HTTP '+p.Code:'网站检查')),
     repeats:p.State==='bad'?failures.slice(1):[] }))
 }
 
@@ -598,16 +598,20 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
   const [tab, switchTab] = useState('时间树')
   event = catalog.events?.find(e=>e.ID===event.ID) || event
   const seconds = Math.max(0, Math.floor((event.Ended || Date.now()/1000)-event.Opened))
-  const [samples, setSamples] = useState(null)
-  const includeSite = typeof children==='function' && resource?.kind==='site' && event.Rule==='check'
+  const [readings, setReadings] = useState(null)
+  const includeCheck = !!resource && event.Rule==='check'
+  const includeSite = includeCheck && resource.kind==='site'
+  const samples = includeSite && readings ? incidentSamples(readings,event) : null
+  const trigger = readings?.find(p=>p.Received===event.Opened && ['warn','bad'].includes(p.State))
   useEffect(()=>{
-    if (!includeSite) return
+    if (!includeCheck) return
+    setReadings(null)
     let live = true
     request('history',{space,target:event.Key,revision:1,cursor:event.Opened})
-      .then(r=>{ if (live) setSamples(incidentSamples(r.History || [],event)) })
-      .catch(()=>{ if (live) setSamples([]) })
+      .then(r=>{ if (live) setReadings(r.History || []) })
+      .catch(()=>{ if (live) setReadings([]) })
     return ()=>{ live=false }
-  },[includeSite,space,event.Key,event.Opened,event.Ended])
+  },[includeCheck,space,event.Key,event.Opened,event.Ended])
   const [log,setLog] = useState(null)
   useEffect(()=>{
     if (!edit) return
@@ -620,13 +624,15 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
   },[space,event.ID,event.Phase,edit])
   const notices = (log || []).filter(r=>r.Created>=event.Opened).reverse()
   const currentBand = event.Ended>0 && resource?.latest?.State==='ok' ? referenceGrade(resource) : null
+  const uncertainNotice = '无法确定接收端是否收到。请按时间和消息编号核对接收端记录，避免重复发送。'
   const noticeText = r => (channels[r.Channel] || r.Channel)+' · '+(r.Receipt?'接收端已回执':delivery[r.Status])
   const receiptLine = r => <li key={r.ID}>{when(r.Created)} · 同组通知 · {noticeText(r)}</li>
   return <>
     <p><b>{resource?.name || '历史资源'}</b> · {event.Message}{event.Phase==='resolved'?'，该告警条件已解除。':''}</p>
     {currentBand?.grade>0 &&
       <p className="warn">当前{fields[currentBand.key][0]}为 {fixed(currentBand.x)} {fields[currentBand.key][1]}，超出参考范围，告警按实际策略判断。</p>}
-    <small>触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : observing(event,resource)?'读数已回落，等待连续检查确认恢复':'仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
+    {trigger && <small>异常采样 {when(trigger.At)} · 入库 {when(trigger.Received)}<br/></small>}
+    <small>告警触发 {when(event.Opened)} · {event.Ended ? phase[event.Phase]+' '+when(event.Ended) : observing(event,resource)?'读数已回落，等待连续检查确认恢复':'仍在持续'} · 告警持续 {seconds>=60 ? Math.floor(seconds/60)+' 分 ' : ''}{seconds%60} 秒</small>
     <br/><small>当前关联 · {resource?.projects?.join('、') || '未取得项目关联'}。事发时的关联请查看拓扑回放。</small>
     <div className="row incidentTabs">{['时间树','拓扑回放','性能变化'].map(t=>
       <button key={t} aria-pressed={tab===t} onClick={()=>switchTab(t)}>{t}</button>)}</div>
@@ -637,9 +643,10 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
     {typeof children==='function' ? children([
       ...(samples || []),
       ...notices.map(r=>({notice:true,receipt:r.Receipt,At:r.Created,Message:'同组通知 · '+noticeText(r)}))
-    ]) : children || <ol><li>{when(event.Opened)} · {event.Message}</li>
+    ]) : children || <ol>{samples?.filter(s=>s.At<=event.Opened).map(s=><li key={s.At}>{when(s.At)} · {s.Message}</li>)}<li>{when(event.Opened)} · 告警触发 · {event.Message}</li>
       {notices.filter(r=>!event.Ended || r.Created<event.Ended).map(receiptLine)}
       {event.Actor && <li>{event.Actor} 已确认</li>}
+      {samples?.filter(s=>s.At>event.Opened).map(s=><li key={s.At}>{when(s.At)} · {s.Message}</li>)}
       {!!event.Ended && <li>{when(event.Ended)} · {phase[event.Phase]}</li>}
       {!!event.Ended && notices.filter(r=>r.Created>=event.Ended).map(receiptLine)}</ol>}
     </>}
@@ -652,7 +659,8 @@ export function IncidentBody({event, resource, space, request, catalog, go, edit
     </div>}
     {edit && <details><summary>本组投递 · {log===null?'读取中':log===false?'无法读取':log.length? (log[0].Receipt?'接收端已回执':delivery[log[0].Status]):'无投递记录'}</summary>
       <small>{log === false ? '读取失败，无法判断投递状态。' : log?.length === 0 ? '没有查到本组通知的发送记录，无法确认原因，不代表投递失败。' : '渠道接受不代表最终收件。以下为同组通知。'}</small>
-      {log && log.map(r=><p key={r.ID}>{when(r.Created)} · {channels[r.Channel]} · {r.Receipt?'接收端已回执':delivery[r.Status]}</p>)}
+      {log && log.some(r=>r.Status==='uncertain') && <small className="warn">{uncertainNotice}</small>}
+      {log && log.map(r=><p key={r.ID}>{r.Status==='uncertain' && '消息编号 '+r.ID+' · '}{when(r.Created)} · {channels[r.Channel]} · {r.Receipt?'接收端已回执':delivery[r.Status]}</p>)}
     </details>}
     <button className="border" onClick={()=>go('events',event.ID)}>处理与投递记录</button>
   </>

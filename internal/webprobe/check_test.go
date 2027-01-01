@@ -263,3 +263,19 @@ func TestPinnedLoginRedirect(t *testing.T) {
 		}
 	}
 }
+
+func TestHomepageNegotiatesHTML(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+			w.WriteHeader(503)
+		}
+	}))
+	defer s.Close()
+	q := Target{Kind: "http", Scheme: "https", Domain: strings.TrimPrefix(s.URL, "https://")}
+	for _, path := range []string{"/", "/ready"} {
+		r := checkMethod(t.Context(), q, s.Client(), path, Assertion{}, "")
+		if (path == "/" && r.Code != 200) || (path == "/ready" && r.Code != 503) {
+			t.Fatal(path, r)
+		}
+	}
+}

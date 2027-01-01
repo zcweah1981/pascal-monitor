@@ -585,3 +585,38 @@ func TestRescanPendingAndIgnoreOnly(t *testing.T) {
 	scanCount(t, db, 2, "SELECT count(*) FROM checks")
 	scanCount(t, db, 1, "SELECT count(*) FROM topology_versions")
 }
+
+func TestUnlabelledContainerNeedsFreshSecondScan(t *testing.T) {
+	db := fleetStore(t)
+	token, s := scanDevice(t, db, "a", "west")
+	s.Services = append(s.Services, discovery.Service{Name: "temporary", Instance: "temp", State: "running"})
+	for i := 0; i < 3; i++ {
+		if i == 2 {
+			s.CollectedAt = s.CollectedAt.Add(time.Second)
+		}
+		rev, err := db.save(token, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b []byte
+		if err = db.QueryRow("SELECT topology FROM scans WHERE workspace='a' AND host='west' AND revision=?", rev).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		var g discovery.Preview
+		if err = json.Unmarshal(b, &g); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, n := range g.Candidates {
+			if n.Instance == "temp" {
+				found = true
+				if n.FirstSeen != (i < 2) {
+					t.Fatal(i, n)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing container")
+		}
+	}
+}

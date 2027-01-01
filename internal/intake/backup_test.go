@@ -134,3 +134,87 @@ func TestSQLiteBackupYieldsWriter(t *testing.T) {
 	defer after.Close()
 	scanCount(t, after, 1, "SELECT count(*) FROM spaces WHERE id='retry'")
 }
+
+func TestDailyOnlineWriterRestore(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err = db.loadKey(dir); err != nil {
+		t.Fatal(err)
+	}
+	blocks := 12
+	if os.Getenv("PASCAL_LARGE_RESTORE") == "1" {
+		blocks = 2304
+	}
+	if _, err = db.Exec("CREATE TABLE fill(id INTEGER PRIMARY KEY, data BLOB); INSERT INTO spaces VALUES('live','live',0)"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < blocks; i++ {
+		if _, err = tx.Exec("INSERT INTO fill VALUES(?,zeroblob(1048576))", i); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	begin := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- db.daily(t.Context()) }()
+	var longest time.Duration
+	writes := 0
+	var beforeFinish int
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+loop:
+	for {
+		select {
+		case err = <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			break loop
+		case <-ticker.C:
+			start := time.Now()
+			if _, err = db.Exec("UPDATE spaces SET generation=generation+1 WHERE id='live'"); err != nil {
+				t.Fatal(err)
+			}
+			longest = max(longest, time.Since(start))
+			writes++
+			if blocks > 100 {
+				ticker.Reset(100 * time.Millisecond)
+			}
+		}
+	}
+	dst := filepath.Join(dir, "restored")
+	list, err := os.ReadDir(filepath.Join(dir, "backups"))
+	if err != nil || len(list) != 1 {
+		t.Fatal(err)
+	}
+	if err = Restore(filepath.Join(dir, "backups", list[0].Name()), dst); err != nil {
+		t.Fatal(err)
+	}
+	after, err := Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer after.Close()
+	scanCount(t, after, blocks, "SELECT count(*) FROM fill WHERE length(data)=1048576")
+	if err = after.QueryRow("SELECT generation FROM spaces WHERE id='live'").Scan(&beforeFinish); err != nil {
+		t.Fatal(err)
+	}
+	t.Log(blocks, "MiB", writes, "writes", beforeFinish, "in copy", longest, "max write", time.Since(begin), "total")
+	if beforeFinish == 0 || beforeFinish > writes || longest >= 5*time.Second {
+		t.Fatal("writer blocked or inconsistent backup")
+	}
+}

@@ -326,6 +326,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   const pending = rows.filter(pendingReview)
   const reusable = rows.filter(n => n.bucket === '可复用检查')
   const dnsOnly = rows.filter(n => n.bucket === '仅解析记录')
+  const optional = pending.filter(n=>n.coveredBy)
   const uncertain = pending.filter(n => n.bucket === '待核对')
   const [includeTest, setIncludeTest] = useState(false)
   const hasTest = rows.some(n=>n.test && ['项目建议','共享资源'].includes(n.bucket))
@@ -357,7 +358,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
   const canSwitch = !showRecommendation && hasTest && picks.length && (matchesDraft(suggested) || matchesDraft(recommend(!includeTest)))
   const projectNames = unique(suggested.Picks.flatMap(p => p.Projects))
   const shared = suggested.Picks.filter(p => p.Projects.length > 1).length
-  const changes = hashes && desk.Reviewed ? inventory.filter((n, i) => !known.has(hashes[i]) && visible(n) && n.bucket !== '长测资源') : []
+  const changes = hashes && desk.Reviewed ? inventory.filter((n, i) => !known.has(hashes[i]) && visible(n) && !['临时容器','长测资源'].includes(n.bucket)) : []
   const deferred = rows.filter(n => n.memory === 'defer')
   const failedRuns = rows.filter((n) => n.run?.state === 'failed')
   const categories = new Map([
@@ -631,7 +632,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
         <div className={perHost?'hostHints':'taskSummary'}>
           {!perHost && <div className="between">
             <b>{pending.length
-              ? cleared ? '已选 0 项' : picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 ${useRecommended?'可确认归属':'· '+titles.length+' 个项目范围'}` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : '发现了候选资源，请先确认项目归属'
+              ? cleared ? '已选 0 项' : picks.length ? `${useRecommended?'按推荐预选':'已选'} ${picks.length} 项 ${useRecommended?'可确认归属':'· '+titles.length+' 个项目范围'}` : suggested.Picks.length ? `${projectNames.length} 个项目范围 · 推荐 ${suggested.Picks.length} 项，已选 0 项` : optional.length && optional.length===pending.length ? '平台地址可选，按需勾选后预览' : '发现了候选资源，请先确认项目归属'
               : rows.length ? '没有新的归属需要核对' : '连接后，在这里查看自动归类结果'}</b>
             {useRecommended && <small>预览不会开启监控。</small>}
             {showRecommendation && !hiddenSelection && suggested.Picks.length > 0 && !tooMany &&
@@ -769,7 +770,9 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                       const host = perHost && items.every(n=>n.host===sourceHost) ? sourceHost : ''
                       const title = host && name.endsWith(' · '+host) ? name.slice(0,-host.length-3) : name
                       const hint = items.find(n=>n.kind==='site' || n.kind==='domain')?.name || (!host && (items[0].host || items[0].source))
-                      const problem = items.every(n=>n.problem===items[0].problem) && items[0].problem
+                      const problem = items.every(n=>n.coveredBy && n.coveredBy===items[0].coveredBy)
+                        ? '同项目已监控 '+items[0].coveredBy+'。平台地址可选，主站检查不代表这些地址可访问。'
+                        : items.every(n=>n.problem===items[0].problem) && items[0].problem
                       const quick = name.startsWith('待确认归属') && items.every(n=>n.bucket==='待核对') &&
                         items.every(n=>!n.stale && !n.changed && !n.run && n.host && !n.memory &&
                           n.name===items[0].name && n.host===items[0].host && ['domain','site','systemd'].includes(n.kind))
@@ -804,6 +807,7 @@ export function Desk({ platformScope, sourceHost, desk, update, sources, scans, 
                               {problem && <small>{problem}</small>}
                             </>}
                           </summary>
+                          {items.some(n=>n.coveredBy) && !items.every(n=>n.coveredBy) && <small>可选平台地址 · {items.filter(n=>n.coveredBy).map(n=>n.name+'（同项目已监控 '+n.coveredBy+'）').join('、')}</small>}
                           {expanded===scope+name && scope==='待处理' && !items[0].batch && <CandidateMap {...{items,scans,selected}}/>}
                           {perHost && problem && <small>{problem}</small>}
                           <div className="row">

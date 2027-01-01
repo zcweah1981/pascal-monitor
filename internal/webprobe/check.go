@@ -271,6 +271,11 @@ func checkMethod(ctx context.Context, q Target, client *http.Client, path string
 		return p
 	}
 	req.Header.Set("User-Agent", "PascalMonitor/1")
+	// A plain site root checks the page. Explicit API assertions retain
+	// their original content negotiation, as does the readiness endpoint.
+	if q.Kind == "http" && (path == "/" || path == "") && req.Method == "GET" && a == (Assertion{}) {
+		req.Header.Set("Accept", "text/html, */*;q=0.8")
+	}
 	if q.Kind == "http" && q.Scheme == "https" && !a.redirect() {
 		var id [16]byte
 		rand.Read(id[:])

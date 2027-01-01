@@ -187,3 +187,45 @@ func TestProjectReplayAndLevels(t *testing.T) {
 		}
 	}
 }
+
+func TestPageReadinessTransportGroup(t *testing.T) {
+	db := fleetStore(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO devices VALUES('a','dev',NULL,1,1); INSERT INTO scans VALUES('a','dev',1,1,1,'{}','{}'); INSERT INTO projects VALUES('a','one','A')"); err != nil {
+		t.Fatal(err)
+	}
+	for i, msg := range []string{"连接失败", "HTTP 503"} {
+		root := "@web/site/https/" + []string{"one.example", "two.example"}[i]
+		for _, key := range []string{root, root + "/ready"} {
+			if _, err = tx.Exec("INSERT INTO resources VALUES('a',?,'',NULL,'{}')", key); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tx.Exec("INSERT INTO project_resources VALUES('a','one',?)", key); err != nil {
+				t.Fatal(err)
+			}
+			if err = db.incident(tx, "a", key, "check", true, msg, 1900000000); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err = tx.Exec("INSERT INTO samples VALUES('a',?,1899999981,1900000000,?)", root, []byte(`{"At":1899999981,"State":"bad"}`)); err != nil {
+			t.Fatal(err)
+		}
+		o := &overview{Space: "a"}
+		if err = sampleHistory(tx, o, input{Target: root, Revision: 1, Cursor: 1900000000}, 1900000060); err != nil || len(o.History) != 1 || o.History[0].Received-o.History[0].At != 19 {
+			t.Fatal("missing clock", err)
+		}
+		var groups int
+		if err = tx.QueryRow("SELECT count(distinct cluster) FROM incidents WHERE space='a' AND resource IN (?,?)", root, root+"/ready").Scan(&groups); err != nil || groups != i+1 {
+			t.Fatal(groups, err)
+		}
+		for _, k := range []string{root, root + "/ready"} {
+			if err = db.incident(tx, "a", k, "check", false, "ok", 1900000060); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

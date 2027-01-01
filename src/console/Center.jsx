@@ -75,7 +75,8 @@ function Health({ h, refresh }) {
           <h3>服务与备份</h3>
           <p>数据库可读 · 状态目录可用空间{!h.DiskKnown ? '未检测' : h.DiskLow ? '不足 1 GiB' : ' ≥ 1 GiB'}</p>
           <p>最近巡检 · {at(h.Checked)}</p>
-          <p>每日备份 · {h.BackupFailed ? '备份异常，请检查磁盘和目录权限' : at(h.Backup)}</p>
+          <p>每日备份 · {h.Backup ? '最近生成 '+at(h.Backup) : '暂无完成记录'}</p>
+          {h.BackupFailed && <p className="red">{h.BackupIssue || '备份未完成'}。系统将在一小时后重试。</p>}
         </div>
         <div>
           <h3>当前工作空间</h3>

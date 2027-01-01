@@ -37,10 +37,27 @@ func (c *sqliteConnector) Connect(context.Context) (driver.Conn, error) {
 		raw.Close()
 		return nil, errors.New("incompatible SQLite driver")
 	}
-	return guardedConn{conn}, nil
+	return &guardedConn{sqliteConn: conn}, nil
 }
 
-type guardedConn struct{ sqliteConn }
+// The online backup belongs to this exact native connection. SQLite
+// mirrors intervening writes from it into pages already copied.
+type guardedConn struct {
+	sqliteConn
+	copying *sqlite.Backup
+}
+
+func (c *guardedConn) finishCopy() error {
+	if c.copying == nil {
+		return nil
+	}
+	b := c.copying
+	c.copying = nil
+	return b.Finish()
+}
+func (c *guardedConn) Close() error {
+	return errors.Join(c.finishCopy(), c.sqliteConn.Close())
+}
 
 func (c guardedConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
